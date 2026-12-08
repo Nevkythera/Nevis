@@ -83,6 +83,12 @@ Debug 构建无需签名凭据。
 
 ---
 
+## 版权声明
+
+应用图标中的人物形象（`ic_main_person`，含其像素画素材）的**著作权归 Nevkythera 所有**。未经授权，不得将该人物形象单独提取、复制或用于其他用途。
+
+---
+
 ## 许可证
 
 本项目采用 **GNU General Public License v3.0 (GPL-3.0)** 开源，详见 [LICENSE](LICENSE)。
