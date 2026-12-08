@@ -24,7 +24,8 @@ Nevis 面向 Android 11（API 30）的类原生 ROM（如 crDroid / OnyxUI），
 - **杂项**：全屏手势栏、免打扰、隐藏标志位等修复与增强。
 
 ### Framework / 设置 / 时钟
-- 全局强制可爱/沉浸模式相关修复（`DisableFlagSecure`、immersive）。
+- **禁用 FLAG_SECURE**：允许在标记为隐私的界面截图/录屏，并关闭 Android 14+ 截图检测、Android 15+ 录屏检测（照搬 LSPosed/DisableFlagSecure 的 AOSP 实现，仅保留类原生分支）。
+- **全屏沉浸修复**：hook `forcesImmersive`，修复全屏状态下状态栏/导航栏异常折叠的问题（`fix_fullscreen_collapse_bars`）。
 - 设置主页入口定制、桌面时钟（DeskClock）增强。
 
 > 模块内置应用本体提供图形化设置界面，含 20+ 个设置页、近 300 个配置项，支持搜索、草稿编辑、作用域确认后统一生效。
