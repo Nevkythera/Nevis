@@ -276,7 +276,7 @@ fun MainScreen() {
     // ★ 改为「点击按钮后先刷新、再切页」：
     //   - 点击底栏按钮：在启动切页动画【之前】先递增目标页信号 → 目标页先行复位，
     //     切过去即是干净的初始态，消除"切完才跳回顶部"的观感跳变。clickSwitchTarget
-    //     记录本次点击目标，settled 时跳过重复复位，避免打断使用者切页后立即滚动。
+    //     记录本次点击目标，settled 时跳过重复复位，避免打断切页后立即滚动。
     //   - 左右滑动手势：不经过按钮，仍在动画停稳（settledPage 变化）后复位目标页。
     var homeReset by remember { mutableIntStateOf(0) }
     var featureReset by remember { mutableIntStateOf(0) }
@@ -697,7 +697,7 @@ private fun HomePage(
  * 状态卡片（照 CSE 的 `StatusCard`，Nevis 扩展为六态）。
  *
  * 优先级：**未激活 > 作用域缺失 > Hook 未响应 > root 不可用 > 正常**。
- * 「未激活」不谈作用域（服务都没绑定），先引导使用者启用模块。
+ * 「未激活」不谈作用域（服务都没绑定），先引导启用模块。
  *
  * - 作用域缺失态整卡可点击 → 向 LSPosed 申请缺失作用域；
  * - Hook 未响应态（黄色强调）整卡可点击 → 弹修复对话框（先热重载，失败再手动强杀）。
@@ -1448,7 +1448,7 @@ private fun AboutPage(
 
         // ── 应用配置 ──
         // ★ 「显示桌面图标」入口已移除：其显隐依赖 PackageManager.setComponentEnabledSetting，
-        //   在目标 ROM（Android 11）上不可用，故不再向使用者暴露该开关。
+        //   在目标 ROM（Android 11）上不可用，故不再暴露该开关。
         SplicedColumnGroup(title = stringResource(R.string.group_app_config)) {
             entry("verbose_log") {
                 SwitchWidget(
@@ -1524,7 +1524,7 @@ private fun AboutPage(
             // ★ 「动态取色」开关与「取色来源」已删除：
             //   · 动态取色**必须开启**，没有关闭的余地（本模块的存在意义就是莫奈取色）；
             //   · 取色来源固定为 `SEED_SOURCE_ROM`（跟随 ROM 移植的取色器），
-            //     不再让使用者选 —— 这两个常量在数据层保留默认值，只是 UI 不再暴露。
+            //     不再开放选择 —— 这两个常量在数据层保留默认值，只是 UI 不再暴露。
             entry("palette_style") {
                 // 9 种风格：对话框里的列表可滚动，比"点一下换一个"直观得多。
                 ChoiceWidget(

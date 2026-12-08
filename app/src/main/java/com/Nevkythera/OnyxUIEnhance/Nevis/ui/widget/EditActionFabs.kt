@@ -37,7 +37,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
  *
  * @param onApply 应用草稿：把草稿值直写偏好、立即生效。
  * @param onRevert 撤销更改：丢弃草稿，恢复为已应用值。
- * @param dirty 当前是否有未应用的草稿改动；使用者一更改设置即为 true，两个 FAB 随即显示。
+ * @param dirty 当前是否有未应用的草稿改动；设置一有更改即为 true，两个 FAB 随即显示。
  */
 data class EditActions(
     val onApply: () -> Unit,
@@ -56,7 +56,7 @@ private enum class PendingEdit { APPLY, REVERT }
  * 后再用 [applyOffsetX] / [revertOffsetX] 平移到自己的稳定槽位。
  *
  * 槽位（从右到左）：应用 → 撤销更改 →（NevisPage 随后渲染的）返回顶部由调用方 offset 让位。
- * 显隐由 [appearProgress]（0f→1f）驱动：使用者一更改设置即显示，撤销/应用后自动隐藏。
+ * 显隐由 [appearProgress]（0f→1f）驱动：设置一有更改即显示，撤销/应用后自动隐藏。
  *
  * ★★ 动画一致性：两个 FAB **常驻组合**，alpha/scale 直接绑定 [appearProgress]，而该进度
  *   与返回顶部 FAB、让位 offset 由 NevisPage 在**同一帧**用相同 200ms FastOutSlowIn 驱动。

@@ -73,7 +73,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 3. `installLayoutFrameHook` 里的动画边沿 `restoreAll()` 也会在误判时清掉残留缩放。
  *
  * 修复：三处门控全部移除，`desktopAnimating()` 降级为**仅日志**字段（`anim=`），
- * 不再阻止任何一帧下发。动画优先级仍成立且更可靠：QS 下拉与手势导航是互斥的使用者
+ * 不再阻止任何一帧下发。动画优先级仍成立且更可靠：QS 下拉与手势导航是互斥的
  * 动作，progress>0 时不可能正在跑桌面动画；手势开始时 QS 已收起、progress=0，
  * 我们只下发 identity，完全不干扰 ROM 动画；手指停住 1.5s 超时自动归零还原。
  *
@@ -128,7 +128,7 @@ import java.util.concurrent.ConcurrentHashMap
  * v210 为了治卡顿删掉布局帧补发时，依据是「ROM 每帧都会调 setMatrixInTransaction，
  * matrix hook 足够」—— **这个依据是错的**：下拉时应用窗口自身没有矩阵变化，
  * `prepareSurfaceLocked` 会跳过 `setMatrixInTransaction`，matrix hook 根本不触发。
- * v209 的布局帧补发才是连续跟随的真正来源（当时使用者只反馈「卡顿 + 有时硬切」，
+ * v209 的布局帧补发才是连续跟随的真正来源（当时只观察到「卡顿 + 有时硬切」，
  * 并未说完全不跟随），删掉它等于删掉了唯一持续且不被覆盖的下发路径。
  *
  * v211：**恢复布局帧补发，但把 v209 的三重下发收敛成一重** ——
@@ -178,7 +178,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * ## v229：只换「跟踪源」，渲染一字不动
  *
- * 使用者判断 v213~v215 的 QS / shade 展开回调 + qsSession / qsCollapseLatch 状态机
+ * 实测确认 v213~v215 的 QS / shade 展开回调 + qsSession / qsCollapseLatch 状态机
  * 合成出来的线性进度不适合驱动应用窗口缩放，要求改回原 0.2.47 的
  * **跟随模糊半径动态下沉**。
  *
@@ -530,7 +530,7 @@ object FrameworkWindowSink {
             }
 
             // ★ 主路径：SurfaceControl 的**实例**方法（不是静态方法，也不是 Transaction）
-            // v204 实机用它 + setMatrixInTransaction 叠加，使用者确认「缩放确实发生了」。
+            // v204 实机用它 + setMatrixInTransaction 叠加，已确认「缩放确实发生了」。
             mScSetMatrix = runCatching {
                 sc.getMethod(
                     "setMatrix",
@@ -725,7 +725,7 @@ object FrameworkWindowSink {
      * ★★ v240：短路 AMS [ActivityManagerService.checkBroadcastFromSystem] 对本模块
      * `ACTION_PROGRESS` 广播的 `Slog.wtf("Sending non-protected broadcast ...")` 日志。
      *
-     * 使用者实机现象：开启「QS 下拉下沉」后，ActivityManager 每帧刷一条 error 级日志
+     * 实机现象：开启「QS 下拉下沉」后，ActivityManager 每帧刷一条 error 级日志
      * `Sending non-protected broadcast com.nevkythera.nevis.action.SHADE_SINK_PROGRESS
      * from system uid ... pkg com.android.systemui`，下拉时约 60 条/秒，非常烦人。
      *
@@ -1174,7 +1174,7 @@ object FrameworkWindowSink {
      * 绕**窗口自身中心**缩放：矩阵以表面左上角为原点，故位置向内收 size*(1-s)/2。
      * 必须叠加窗口基准位置 bx/by（v204 原样，实机验证可出帧）：
      * 收起态还原到 (bx, by)，而不是 (0,0)，否则窗口会跳到左上角。
-     * 使用者反馈的「不居中」根因是 v204 把系统窗口也一起缩了造成的整体错位，
+     * 「不居中」的根因是 v204 把系统窗口也一起缩了造成的整体错位，
      * 本版已用 isAppWindow 把桌面 / SystemUI / 壁纸 / 输入法全部排除。
      */
     private fun applySurface(sc: Any, w: Int, h: Int, bx: Float, by: Float, s: Float) {

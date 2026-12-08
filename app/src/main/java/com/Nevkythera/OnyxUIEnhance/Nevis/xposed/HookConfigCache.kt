@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
  * ## 为什么需要它（「勾上应用、重启后划卡还是不删进程」的根因）
  *
  * 配置原本只有一条通道：App 侧 `XposedService.getRemotePreferences()` 写 →
- * Hook 侧 `XposedModule.getRemotePreferences()` 读同一份文件。但实测在使用者的
+ * Hook 侧 `XposedModule.getRemotePreferences()` 读同一份文件。但实测在部分
  * 设备/框架组合上存在两个断点：
  *  1. daemon 向模块 App 推送服务 binder 静默失效 → App 拿不到 `XposedService`，
  *     `remotePrefs` 恒为 null，`setString()` 只写了 App 本地偏好；

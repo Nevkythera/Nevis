@@ -41,7 +41,7 @@ import java.lang.reflect.Field
  * > setId=nevis_screen_on_unlock / priority=0x2E，与跨 Activity(0x32) 白名单不重叠，互不覆盖。
  *
  * ## 动画语义（单段：只调起点，落点固定原生）
- * 使用者明确要求：**落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
+ * **落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
  * 只需修改动画起点**。因此本 hook 构造的 AnimationSet 只有一组「起点→原生」关键帧：
  *  - translate：from(fromX%屏宽, fromY%屏高) → (0,0)
  *  - rotate：from 配置角 → 0°（绕锚点）
@@ -270,7 +270,7 @@ object ScreenOnUnlockAnimHooks {
      * 构造单段自定义动画：起点可调 → 落点固定原生 (0,0,100%,0°,100%)。
      *
      * @param miuiPreset true=MIUI 档(preset=0)，贝塞尔/缩放/不透明度缺省回落到 MIUI 基准；
-     *        false=旋转落下档(preset=1)，缺省回落到中性基准。使用者 su_ 值始终优先覆盖。
+     *        false=旋转落下档(preset=1)，缺省回落到中性基准。su_ 值始终优先覆盖。
      */
     private fun buildAnimation(
         module: XposedModule,
@@ -290,7 +290,7 @@ object ScreenOnUnlockAnimHooks {
         // ★ v377：与息屏 hook 对称修复——缺省统一为预设基准(5/50/10/100)，不再随 preset 回落 -1。
         //   根因同息屏：ConfigStore 默认恰等于预设值 → 选预设时这几个 key 不 dirty → 从不落盘；
         //   hook 读缺省若为 -1（中性曲线）就与 UI 预览的 5/50/10/100 永远不一致。
-        //   落盘的使用者值（含主动设的 -1 跟随系统）仍优先覆盖。
+        //   落盘的配置值（含主动设的 -1 跟随系统）仍优先覆盖。
         val y1 = readInt(module, NevisConfig.KEY_SU_BY1, DEF_BY1)
         val y2 = readInt(module, NevisConfig.KEY_SU_BY2, DEF_BY2)
         val x1 = readInt(module, NevisConfig.KEY_SU_BX1, DEF_BX1)

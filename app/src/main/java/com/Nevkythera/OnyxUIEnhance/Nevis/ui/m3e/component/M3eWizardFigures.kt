@@ -149,7 +149,7 @@ fun M3eWizardFigures(
         val smallR = largeR * SMALL_RATIO
         val smallCx = w * 0.70f
         // 小图形静止最高点（圆心 y）。v231 初版误把"上移 50dp"实现成 +50dp（下移），
-        // 使用者纠正应为**上移 50dp**：从原始 25dp 改为 -25dp（圆心移到屏幕上方之外）。
+        // 实际应为**上移 50dp**：从原始 25dp 改为 -25dp（圆心移到屏幕上方之外）。
         // 这样小图形从屏外上方坠入、碰撞大图形、再弹回屏外，下落/回弹全程在屏内可见、
         // 且落程更长更有"下落"观感（仿 Pixel 向导从顶部坠入）。
         val restTopY = -25f * density

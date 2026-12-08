@@ -32,7 +32,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
  *  - 右侧开关复用 M3E 组件库同款 [Switch]（带 check/close 拇指图标 + 触感反馈），
  *    与其它设置卡片观感一致；
  *  - 文字与开关之间由 [BaseWidget] 的 `trailingDivider` 画一条 32dp 竖线，
- *    让使用者看出「左边这块可以点」。
+ *    提示「左边这块可以点」。
  *
  * Compose 的事件分发：点到 Switch 时由它自身消费（`onTrailingClick` 未设时，
  * 开关放在独立的 trailing 容器里，点击不会冒泡到整卡 [onClick]），

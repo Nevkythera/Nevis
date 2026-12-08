@@ -68,7 +68,7 @@ import java.lang.reflect.Method
  * KEYGUARD / OFF / PULSING / UNINITIALIZED / UNLOCKED`。
  *
  * 旧实现的接管门控是**枚举白名单** [scrimManagedStates]（KEYGUARD + AOD +
- * PULSING + dozing 关键字兜底）。当使用者把设备设成「息屏后不立即锁定」
+ * PULSING + dozing 关键字兜底）。当设备设为「息屏后不立即锁定」
  * （延时锁定 / 息屏不锁屏）时，屏幕超时后 `KeyguardStateController.isShowing()`
  * 仍为 false，`ScrimController` 停在 `OFF` / `UNLOCKED` 而不切到 `AOD`；
  * AOD 画面由 `DozeMachine` 单独绘制。这两个枚举恰好不在白名单里，于是 behind
@@ -76,7 +76,7 @@ import java.lang.reflect.Method
  * 表现为「AOD 的 scrim 不显示」；锁定后切回 KEYGUARD 才恢复。
  *
  * 本版在枚举白名单之外叠加 **dozing 兜底** [isScrimTakeoverState]：只要设备
- * 确实处于息屏（非交互），无论当前 `ScrimState` 是什么枚举都维持使用者设定的
+ * 确实处于息屏（非交互），无论当前 `ScrimState` 是什么枚举都维持配置指定的
  * 绝对不透明度。dozing 信号来自 [isDozing]：
  *  - 由 ACTION_SCREEN_OFF / SCREEN_ON / USER_PRESENT 维护；
  *  - 原来只在「双击时钟息屏」路径里懒注册，本功能开启而双击功能关闭时根本没注册，
@@ -87,7 +87,7 @@ import java.lang.reflect.Method
  *  - 亮屏 / 解锁后 isDozing=false，接管自动交还 ROM，不误伤其它界面。
  *
  * 配套修掉一个既有残留：`installWallpaperScrimBase` 会改写 `mDefaultScrimAlpha`
- * （ROM 只设一次的 lerp 基准），旧代码从不还原，退出锁屏后基准一直是使用者值。
+ * （ROM 只设一次的 lerp 基准），旧代码从不还原，退出锁屏后基准一直是配置值。
  * 250 在首次回调、任何写入前缓存 ROM 原值，非接管态还原它。
  *
  * ## 252 修复：上游改的 alpha 全被 `updateScrims()` 冲掉（250 无效的真因）
@@ -104,7 +104,7 @@ import java.lang.reflect.Method
  * 也就是说：设备「息屏不立即锁定」时 ScrimController 停在 `OFF` / `UNLOCKED`，
  * `applyExpansionToAlpha()` 把 behind 写成 0，`updateScrims()` 又可能写成 1.0；
  * 250 在 `getBehindAlpha()` 里加的 dozing 兜底**根本不在最终应用链上**，值随后
- * 必被冲掉 —— 这就是使用者实测「锁屏 scrim 还是没修好」的原因，不是枚举白名单
+ * 必被冲掉 —— 这就是「锁屏 scrim 还是没修好」的原因，不是枚举白名单
  * 漏了状态，而是**落点层级错了**。
  *
  * 252 新增 [installWallpaperScrimFinal]，两层落点配合，缺一不可：
@@ -114,7 +114,7 @@ import java.lang.reflect.Method
  *     `getCurrentScrimAlpha(view)`，而它读的是**字段 `mBehindAlpha`**，不是入参。
  *     `updateScrims()` 先强制 `mBehindAlpha=1.0` 再调本方法，所以仅在
  *     `updateScrims()` 后置写 `setViewAlpha` 会被 ValueAnimator 逐帧拉回 1.0。
- *     前置钩在 `proceed()` 之前同时改**字段**与**入参**为使用者值，于是动画终点、
+ *     前置钩在 `proceed()` 之前同时改**字段**与**入参**为配置值，于是动画终点、
  *     `updateScrimColor` 直写、`dispatchScrimState` 三者全部收敛到目标值，
  *     完全不与 ROM 动画抢写，也不会每帧硬切。只对 `mScrimBehind` 那一次
  *     调用生效，inFront / bubble 原样放行。
@@ -134,16 +134,16 @@ import java.lang.reflect.Method
  *
  * ## 253 真因：252 的落点没错，是被本模块另一个 hook 截断了
  *
- * 使用者第三轮反馈「scrim 遮罩还是没修复」后重新全局排查，发现项目里存在**两套**
+ * 针对「scrim 遮罩还是没修复」重新全局排查，发现项目里存在**两套**
  * 都作用于 `ScrimView.setViewAlpha(F)` 的 hook：
  *
  * | 模块 | 行为 |
  * |---|---|
- * | 本文件（250/252） | 把 `scrim_behind` 的 alpha 钉到使用者设定的绝对不透明度 |
+ * | 本文件（250/252） | 把 `scrim_behind` 的 alpha 钉到配置指定的绝对不透明度 |
  * | `MonetQSHooks.installScrimBehindHide` | 非 KEYGUARD 时把 `scrim_behind` 的 `setViewAlpha` 入参**强制改成 `0f`**；`refreshScrim` 还有第二道「每帧主动写 0」（`forcingBehindAlpha` 绕过 hook） |
  *
  * `MonetQSHooks.install()` 在 `NevisModule.onPackageReady("com.android.systemui")`
- * 里**无条件调用**，这两个钩子不看任何配置开关。使用者场景「屏幕超时息屏、
+ * 里**无条件调用**，这两个钩子不看任何配置开关。场景「屏幕超时息屏、
  * 设备没有锁定」⇒ NPC.mBarState != 1 ⇒ `isKeyguardNow() == false` ⇒ 走压 0 分支；
  * 而本文件 252 的后置兜底 `applyBehindViewAlpha()` 正是反射调 `setViewAlpha`，
  * 同样经过那个 hook，值被改成 0f。前置钩改字段 / 入参后 ROM 的
@@ -279,17 +279,17 @@ object LockScreenHooks {
 
     /**
      * 锁屏壁纸遮罩（scrim_behind）托管：直接从 `ScrimState.getBehindAlpha()` 源头把
-     * **锁屏相关状态**的不透明度替换为使用者设定的绝对不透明度（见
+     * **锁屏相关状态**的不透明度替换为配置指定的绝对不透明度（见
      * [installWallpaperScrimTakeover]）。不创建 overlay、不每帧覆盖 setViewAlpha、
      * 不把原生层置 0——密码界面 / 解锁后等其它界面的原生遮罩保持原样。
      * ★ 252：因 `updateScrims()` 会强制 `mBehindAlpha=1.0`，最终值另由
      *   [installWallpaperScrimFinal] 的 setScrimAlpha 前置钩 + updateScrims 后置钩兜底；
-     *   仍不逐帧抢写，只是把 ROM 动画的目标值改成使用者设定值。
+     *   仍不逐帧抢写，只是把 ROM 动画的目标值改成配置值。
      *
      * ★ 纳入的状态不只是 KEYGUARD：屏幕超时会先进入 AOD / PULSING（dozing），约 5 秒后
      *   才锁定为 KEYGUARD。旧实现只管 KEYGUARD，AOD 阶段 behind 遮罩交还 ROM，出现
      *   「息屏后 scrim 消失、露出壁纸，锁定后才恢复」。现把 AOD / PULSING 一并纳入
-     *   [scrimManagedStates]，让整个息屏→锁定过程 behind 遮罩始终维持使用者设定值。
+     *   [scrimManagedStates]，让整个息屏→锁定过程 behind 遮罩始终维持配置值。
      */
     /** `ScrimState.KEYGUARD` 枚举实例（锁屏时钟界面状态）：精确门控用，不依赖合成类名。 */
     private var keyguardStateInstance: Any? = null
@@ -322,7 +322,7 @@ object LockScreenHooks {
 
     /**
      * 250：ROM 原始的 `mDefaultScrimAlpha`（首次 `applyExpansionToAlpha` 回调、
-     * 任何写入之前捕获）。退出接管态时把基准还原回去，避免使用者设定的绝对
+     * 任何写入之前捕获）。退出接管态时把基准还原回去，避免配置指定的绝对
      * 不透明度残留到解锁后的 QS 下拉等界面。
      */
     @Volatile private var romDefaultScrimAlpha: Float? = null
@@ -534,7 +534,7 @@ object LockScreenHooks {
      *
      * 模块开关开启但该键缺失 / 为 0 时一律不生效，避免模块比 ROM 自己的
      * 「双击息屏」设置更激进。读取失败（权限、键不存在）保守按未开启处理。
-     * 不缓存：使用者可能随时在 ROM 设置里切换，双击时才读一次，开销可忽略。
+     * 不缓存：该值可能随时在 ROM 设置里切换，双击时才读一次，开销可忽略。
      */
     private fun systemDoubleTapSleepEnabled(ctx: Context): Boolean = runCatching {
         android.provider.Settings.System.getInt(
@@ -1115,13 +1115,13 @@ object LockScreenHooks {
      * `applyExpansionToAlpha` 以 `state.getBehindAlpha()` 作为 behind alpha 基准，
      * 静止态 / 展开插值 / 状态切换三条路径都用它。因此从这里介入：把 [scrimManagedStates]
      * 内的状态（`KEYGUARD` + 息屏显示 `AOD` / `PULSING` 等）的 `getBehindAlpha()` 返回值
-     * 直接换成使用者设定的**绝对不透明度**（不透明度 / 100），其余状态（BOUNCER 密码界面 /
+     * 直接换成配置指定的**绝对不透明度**（不透明度 / 100），其余状态（BOUNCER 密码界面 /
      * 亮屏后的 UNLOCKED 等）一律返回 ROM 原值。★ 250：门控用
      * [isScrimTakeoverState]（枚举白名单 + dozing 兜底），未锁定息屏也纳入。
      *
      * 这样做的好处：
      *   · 滑块是「绝对值」：100% = 完全压暗(alpha 1.0)，0% = 不压暗，不再相对默认不透明度
-     *     （旧实现 `不透明度×(1−qsExpansion)` 在 100% 时等于系统默认，正是使用者反馈的问题）；
+     *     （旧实现 `不透明度×(1−qsExpansion)` 在 100% 时等于系统默认，正是问题所在）；
      *   · 平滑无硬切：ROM 自身的状态机与动画（transitionTo / applyExpansionToAlpha 的插值）继续
      *     驱动过渡，我们只是改了「目标值」，不每帧覆盖 setViewAlpha，所以不会出现硬切；
      *   · 不被 blur 顶掉：不再与 ROM 的模糊层 / 每帧 setViewAlpha 抢着写 alpha，互不冲突；
@@ -1137,7 +1137,7 @@ object LockScreenHooks {
      *   （AOD / PULSING），约 5 秒后才真正锁定切回 KEYGUARD。旧实现只认 KEYGUARD，
      *   AOD 阶段 behind 遮罩交还 ROM（dozing 下 ROM 常把 behind 置 0、靠 front 黑遮盖屏），
      *   于是「息屏后 scrim 消失、壁纸露出来，锁定后才恢复」。纳入后整个息屏→锁定过程
-     *   behind 遮罩始终维持使用者设定值；只改 behind / lerp 基准，不碰 front alpha，
+     *   behind 遮罩始终维持配置值；只改 behind / lerp 基准，不碰 front alpha，
      *   AOD 原生黑遮不受影响。
      */
     private fun installWallpaperScrimTakeover(module: XposedModule, cl: ClassLoader) {
@@ -1186,7 +1186,7 @@ object LockScreenHooks {
      * 时，锁屏静止态压暗恒为系统默认——表现为「滑块相对/无效/硬切」。
      *
      * 本 hook 在 `applyExpansionToAlpha` 执行前，把 `ScrimController.mDefaultScrimAlpha` 这个
-     * lerp 基准同步成使用者设定的**绝对不透明度**（[scrimManagedStates] 内的状态，与
+     * lerp 基准同步成配置指定的**绝对不透明度**（[scrimManagedStates] 内的状态，与
      * [installWallpaperScrimTakeover] 完全同口径，否则 AOD 静止态仍会用系统默认值而露出壁纸）。这样：
      *   · 静止态：mBehindAlpha = lerp(我们的alpha, getBehindAlpha(), 0) = 我们的 alpha（绝对、受滑块控制）；
      *   · 下拉 QS 展开：随 fraction 平滑过渡到 getBehindAlpha()（同样被我们接管为绝对 alpha），无硬切；
@@ -1228,14 +1228,14 @@ object LockScreenHooks {
                 ensureScrimInteractiveReceiver()
                 // ★ 250：首次回调、任何写入之前记录 ROM 原始 lerp 基准。
                 //   mDefaultScrimAlpha 是 ROM 只设一次的字段，我们改过之后必须
-                //   在非接管态还原，否则解锁后的界面会残留使用者设定值。
+                //   在非接管态还原，否则解锁后的界面会残留配置值。
                 if (romDefaultScrimAlpha == null) {
                     runCatching { romDefaultScrimAlpha = fDefault.getFloat(self) }
                 }
                 if (fScrimMState != null) {
                     val state = runCatching { fScrimMState!!.get(self) }.getOrNull()
                     // ★ 与 getBehindAlpha 完全同门控：KEYGUARD + AOD/PULSING +
-                    //   dozing 兜底都同步 lerp 基准，AOD 静止态也维持使用者绝对
+                    //   dozing 兜底都同步 lerp 基准，AOD 静止态也维持配置绝对
                     //   不透明度，scrim 不会在息屏瞬间消失。
                     if (isScrimTakeoverState(state)) {
                         // 滑块最左（0 / -1）= 跟随系统，不同步基准。
@@ -1312,7 +1312,7 @@ object LockScreenHooks {
                 val op = lockscreenScrimOpacity(module)
                 if (op > 0 && isScrimTakeoverState(state)) {
                     val alpha = op / 100f
-                    // 同步字段：ROM 后续若启动 alpha 动画，目标值也是使用者设定值。
+                    // 同步字段：ROM 后续若启动 alpha 动画，目标值也是配置值。
                     runCatching { fBehindAlpha?.setFloat(self, alpha) }
                     applyBehindViewAlpha(self, alpha)
                 }
@@ -1323,7 +1323,7 @@ object LockScreenHooks {
         //   的入参。updateScrims() 内部先强制 mBehindAlpha=1.0 再调 setScrimAlpha，
         //   若只做后置 setViewAlpha，ValueAnimator 会在后续帧把 alpha 逐帧拉回 1.0。
         //   故在 setScrimAlpha「前置」同时修正字段与入参：动画终点（TAG_END_ALPHA）、
-        //   直写路径 updateScrimColor、dispatchScrimState 三者全部收敛到使用者设定值，
+        //   直写路径 updateScrimColor、dispatchScrimState 三者全部收敛到配置值，
         //   完全不与 ROM 动画抢写，也不会出现每帧硬切。
         val scrimViewCls = runCatching { fScrimBehind?.type }.getOrNull()
         val setScrimAlpha = if (scrimViewCls != null) runCatching {
@@ -1486,7 +1486,7 @@ object LockScreenHooks {
      * 锁定」时，屏幕超时后 keyguard 未 showing，ScrimController 停在这两个状态
      * 而非切到 AOD（AOD 画面由 DozeMachine 单独画），恰好落在旧白名单之外 →
      * 「AOD 的 scrim 不显示」。因此只要设备确实息屏（[isDozing] = 非交互），
-     * 无论当前枚举是什么都维持使用者设定的绝对不透明度。
+     * 无论当前枚举是什么都维持配置指定的绝对不透明度。
      *
      * [isDozing] 由屏幕交互广播维护（见 [ensureScrimInteractiveReceiver] /
      * [ensureInteractiveReceiver]），亮屏 / 解锁即置 false，接管自动交还 ROM，

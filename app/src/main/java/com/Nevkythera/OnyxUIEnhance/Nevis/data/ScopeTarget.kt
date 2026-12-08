@@ -6,14 +6,14 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.R
  * 模块作用域（与 `META-INF/xposed/scope.list` **逐行一致**）。
  *
  * 本枚举是「热重载门控」的基础设施 —— 后面写功能时，每个配置项都要声明它**影响
- * 哪些作用域**（打标记）；使用者在界面上改配置时先不生效，等点右上角重启图标 →
+ * 哪些作用域**（打标记）；在界面上改配置时先不生效，等点右上角重启图标 →
  * 选「热重载作用域」/「重启作用域」→ 确认后，才把改动应用到这些作用域上。
  *
  * @param scopeKey 写给 LSPosed 的作用域条目名。**系统框架的条目名是 `system`**
  *   （不是 `android`），写错会静默失效。
  * @param hotReloadable 框架热重载（`XposedService.hotReloadModule`）是否可用：
  *   - true  —— 普通应用进程（Settings / SystemUI / Launcher / DeskClock），
- *              可以只重载模块代码、不杀进程，使用者几乎无感；
+ *              可以只重载模块代码、不杀进程，几乎无感；
  *   - false —— system_server：重载它等于软重启系统（zygote 重启），
  *              必须走「重启」而不是「热重载」。
  * @param processName 进程名，用于 root 兜底时 `kill`/`pkill` 定位。
@@ -54,7 +54,7 @@ enum class ScopeTarget(
     /**
      * 是否常驻的"普通应用"进程 —— 它们理应一直在运行，缺席 runningTargets 即视为 Hook 没挂上。
      *
-     * systemui / launcher 开机后常驻；settings / deskclock 只在使用者打开时才运行，不能因
+     * systemui / launcher 开机后常驻；settings / deskclock 只在打开时才运行，不能因
      * "没在 runningTargets 里"就判未响应（会误报）。system_server 例外：它是框架服务宿主、
      * 通常不出现在 runningTargets，由 XposedRepo.probeAliveScopes 单独按"服务绑定即响应"
      * 判定，不依赖本属性。

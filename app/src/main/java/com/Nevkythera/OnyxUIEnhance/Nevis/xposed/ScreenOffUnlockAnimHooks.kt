@@ -300,7 +300,7 @@ object ScreenOffUnlockAnimHooks {
         // ★ v377 修复「息屏曲线怎么调都不生效」：缺省统一为预设基准(5/50/10/100)，
         //   不再随 preset 回落 -1。根因：ConfigStore 默认恰等于预设值 → 选预设时这几个 key
         //   不 dirty → applyAll 从不落盘；hook 读缺省若为 -1（中性曲线）就与 UI 预览的
-        //   5/50/10/100 永远不一致。落盘的使用者值（含主动设的 -1 跟随系统）仍优先覆盖。
+        //   5/50/10/100 永远不一致。落盘的配置值（含主动设的 -1 跟随系统）仍优先覆盖。
         val y1 = readInt(module, NevisConfig.KEY_SO_BY1, DEF_BY1)
         val y2 = readInt(module, NevisConfig.KEY_SO_BY2, DEF_BY2)
         val x1 = readInt(module, NevisConfig.KEY_SO_BX1, DEF_BX1)

@@ -12,7 +12,7 @@ import android.util.Log
  * Magisk 的 su 是运行时挂载进 mount namespace 的，KernelSU 的在
  * `/data/adb/ksu/bin`，APatch 的在 `/data/adb/ap` —— 这些在普通应用进程里
  * 常常根本看不到。旧实现就因此被判成“没有 root”，静默回落到普通 `sh`，
- * 命令全被拒绝，而函数照样返回 true：使用者看到“已重启”，实际什么都没发生。
+ * 命令全被拒绝，而函数照样返回 true：显示"已重启"，实际什么都没发生。
  */
 object SystemUiRestarter {
 
@@ -75,7 +75,7 @@ object SystemUiRestarter {
     /**
      * 重启桌面（Launcher）。
      *
-     * 桌面是常驻进程：杀掉的瞬间系统会把它重新拉起，使用者侧观感是
+     * 桌面是常驻进程：杀掉的瞬间系统会把它重新拉起，观感上是
      * 「桌面闪一下、回到默认桌屏页」，设置随即生效。仅对 launcher 进程内
      * 生效的 hook（如 v283 锁屏进入桌面动画）必须用这个入口重启。
      *

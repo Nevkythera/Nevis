@@ -51,7 +51,7 @@ object RomMonetBridge {
 
     /** 种子色来源（界面上可展示，便于判断"有没有真的对上系统"）。 */
     enum class SeedOrigin {
-        /** 使用者自定义。 */
+        /** 自定义。 */
         CUSTOM,
 
         /** ROM 的取色覆盖包（A12 标准键 / ROM 自定义键）—— 与系统同一口径。 */

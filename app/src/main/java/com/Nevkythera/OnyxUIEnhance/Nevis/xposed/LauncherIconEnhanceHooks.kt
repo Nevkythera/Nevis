@@ -184,7 +184,7 @@ object LauncherIconEnhanceHooks {
                 if (readBool(module, NevisConfig.KEY_ICON_FILL_LEGACY)) {
                     val args = chain.args.toTypedArray()
                     val raw = (args.getOrNull(0) as? Float) ?: 0f
-                    // 抵消内部 ×0.46669 后再乘使用者倍率：100 → mScale≈raw（完全铺满），50→半倍，200→2 倍。
+                    // 抵消内部 ×0.46669 后再乘配置倍率：100 → mScale≈raw（完全铺满），50→半倍，200→2 倍。
                     val scale = readInt(module, NevisConfig.KEY_ICON_FILL_LEGACY_SCALE, 85) / 100f
                     if (args.isNotEmpty()) args[0] = raw / LEGACY_ICON_SCALE * scale
                     chain.proceed(args)

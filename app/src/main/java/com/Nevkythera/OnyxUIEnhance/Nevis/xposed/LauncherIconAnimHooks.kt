@@ -118,7 +118,7 @@ object LauncherIconAnimHooks {
 
     /**
      * 读数值子项。★ 总门控关闭时一律返回 [def]（-1=跟随系统），使曲线/速度 hook 全部走
-     * 原生放行路径——数值虽已存储但不生效，直到使用者在设置页打开总门控。
+     * 原生放行路径——数值虽已存储但不生效，直到在设置页打开总门控。
      */
     private fun readInt(module: XposedModule, key: String, def: Int = -1): Int {
         if (!masterOn(module)) return def
@@ -228,7 +228,7 @@ object LauncherIconAnimHooks {
     //     play(ObjectAnimator.ofInt/Float(originalView, ALPHA, 0→1))
     //   caller（lambda$getFloatingIconView$2 line 551）：mFadeAnimatorSet = createFadeAnimation(...); start()
     //
-    // 这才是「退出图标淡出 → 桌面图标淡入」这段使用者可见动画，ROM 固定 200ms。
+    // 这才是「退出图标淡出 → 桌面图标淡入」这段可见动画，ROM 固定 200ms。
     // $6/$9 的 mIconAlpha/mAlpha 只是窗口 alpha，改它们不影响这段图标自身的淡入淡出。
     // hook 返回的 AnimatorSet，把 duration 改成 200×rate（rate=时间倍率，越大越缓），
     // 与 $6/$9 共享同一个 KEY_LAUNCHER_ICON_ANIM_ICON_FADE 值，语义一致。
@@ -381,7 +381,7 @@ object LauncherIconAnimHooks {
                             }
                         }
                     } else if (rate > 0f && dur > 0f) {
-                        // ★ v311 修正「倍率方向」：使用者要的是**时间倍率**——数值越大动画越缓，
+                        // ★ v311 修正「倍率方向」：此处为**时间倍率**——数值越大动画越缓，
                         //   ROM 原生时长 × 倍率。旧代码 dur/rate 语义反了：拖大反而变快。
                         //   现改为 dur×rate：1.00x=原生、5.00x=慢5倍、0.01x=快100倍。
                         //   delay 是相位偏移，不随倍率缩放（缩放会让慢速档相位巨大、启动延迟）。

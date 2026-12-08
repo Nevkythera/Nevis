@@ -7,10 +7,10 @@ import androidx.core.content.edit
 import org.json.JSONObject
 
 /**
- * pending 区（`nevis_pending`）：使用者改了但**还没确认应用**的配置改动。
+ * pending 区（`nevis_pending`）：已改动但**还没确认应用**的配置。
  *
  * 与 committed 区（`nevis_prefs`，Hook 侧可见）完全隔离 —— 只有
- * [PendingScopesActivity] 里使用者确认后才由 [commitAll] 批量合并进 committed
+ * [PendingScopesActivity] 里确认后才由 [commitAll] 批量合并进 committed
  * 并推送远程。详细设计见 docs/热重载门控设计.md。
  *
  * 存储格式：每个键一条 JSON（`{"t":"b|s|f|l","v":...}`）——SharedPreferences
@@ -166,7 +166,7 @@ object PendingStore {
         prefs(repo).edit { clear() }
         // ★ 248：确认动作常常紧跟着整机重启 / 杀进程。上面的 setBoolean 与这里的
         //   clear 都走 `edit {}`（apply 异步写盘），reboot 直接杀 zygote 时异步写盘
-        //   可能来不及，committed 在重启后又变回旧值 —— 这正是使用者反馈的「点了重启
+        //   可能来不及，committed 在重启后又变回旧值 —— 这正是「点了重启
         //   系统，改动还是不生效」。同步落盘，保证「先生效、再重启」。
         repo.flushToDisk()
         tick.value++

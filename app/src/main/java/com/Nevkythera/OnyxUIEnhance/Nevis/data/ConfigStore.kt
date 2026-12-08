@@ -48,7 +48,7 @@ object BarLayoutRuntime {
  *
  * 本类目前只提供**一区**（`nevis_prefs` = 已生效配置）。
  * 门控落地后会再加一区 `nevis_pending`：
- *  - 使用者改配置 → 写 pending，**不写** committed；
+ *  - 改动配置 → 写 pending，**不写** committed；
  *  - 点「热重载作用域」/「重启作用域」→ 列出受影响作用域 → 确认 →
  *    pending 合并进 committed（写本地 + 推远程）→ 触发框架热重载或进程重启。
  *
@@ -186,14 +186,14 @@ class NevisConfig {
     var launcherBlurRadius: Int = 0
     /**
      * 「划卡结束进程」应用白名单：以 `\n` 分隔的包名字符串（与 CSE `scopePackages` 同口径）。
-     * 应用列表页只展示使用者应用（系统应用与系统桌面已被过滤）。
+     * 应用列表页只展示第三方应用（系统应用与系统桌面已被过滤）。
      *
      * ★ 这个列表非空即开启；改动登记进 [SCOPE_TAGS]（[ScopeTarget.LAUNCHER]），
      *   走 pending 门控：勾选后进「具体改动」清单，重启菜单确认时统一应用并重启桌面。
      */
     var launcherSwipeKillPackages: String = ""
     // ---- Launcher3 过渡动画调节（三组：启动 / 退出 / 一般）----
-    // 统一语义：-1 = 跟随系统（Hook 完全放行，零开销）；>= 0 = 使用者自定义值。
+    // 统一语义：-1 = 跟随系统（Hook 完全放行，零开销）；>= 0 = 自定义值。
     // 时长类 = 倍率（百分数，10 = 0.10x，100 = 1.00x）。
     // 【启动组】= 贝塞尔曲线初曲度/末曲度（0~100），控制点纵坐标锁 [0,1]，单调无回弹；
     // 【退出组】= 真实物理弹簧 stiffness（1~2000f）/ damping（1~250%，物理比=值÷100）。
@@ -264,7 +264,7 @@ class NevisConfig {
     var exitSpeed: Int = -1
     /**
      * 触摸不打断退出动画：手势上滑回桌面的退出动画（RectFSpringAnim）播放期间，
-     * 使用者触摸桌面不应立刻销毁动画。开启后拦截由「新触摸输入消费者」触发的那一次
+     * 触摸桌面不应立刻销毁动画。开启后拦截由「新触摸输入消费者」触发的那一次
      * cancel，让三条弹簧自然播完。作用于桌面进程（com.android.launcher3）。
      */
     var exitAnimTouchKeep: Boolean = false
@@ -384,7 +384,7 @@ class NevisConfig {
     //   跨设备/横竖屏占屏比例恒定（dp 在不同屏宽设备上观感不一致，故改为倍率）。
     // ★ 系统默认（预设 1）出厂值 = 模拟原生 A10~A12 观感：窗口不位移 + 轻微缩放 +
     //   淡入淡出；前景/下层淡变时长各自独立（原生两者不同）。系统默认档位 hook 放行
-    //   原生动画，这些数值只用于本机数值展示/预览；使用者手改后切自定义，hook 才采用。
+    //   原生动画，这些数值只用于本机数值展示/预览；手改后切自定义，hook 才采用。
     /** 进入·新页起点 X 位移（%屏宽，100=满屏，正=从右侧；系统默认=0 不位移）。 */
     var atOpenFromX: Int = 0
     /** 进入·新页起点 Y 位移（%屏高，100=满屏，正=从下方）。 */
@@ -640,7 +640,7 @@ class NevisConfig {
         const val SEED_SOURCE_ROM = 0
         /** 应用内自己从壁纸取色（不读系统，完全本地口径）。 */
         const val SEED_SOURCE_WALLPAPER = 1
-        /** 使用者自定义种子色。 */
+        /** 自定义种子色。 */
         const val SEED_SOURCE_CUSTOM = 2
 
         // ---- 调色风格 ----
@@ -848,7 +848,7 @@ class NevisConfig {
         const val KEY_CUSTOM_ACTIVITY_TRANSITION = "custom_activity_transition"
         // ---- 自定义跨 Activity 动画数值（system_server 直读 committed，热重载）----
         const val KEY_AT_PRESET = "at_preset"
-        /** 预设卡片描述用：使用者在套用预设后是否手动改过任一数值（改过则显示「自定义」）。 */
+        /** 预设卡片描述用：套用预设后是否手动改过任一数值（改过则显示「自定义」）。 */
         const val KEY_AT_CUSTOMIZED = "at_customized"
         // 进入动画（OPEN）：新页起点可调，落点固定系统原生 (0,0,100%)。
         const val KEY_AT_OPEN_FROM_X = "at_open_from_x"
@@ -926,7 +926,7 @@ class NevisConfig {
         const val KEY_CUSTOM_TASK_TRANSITION = "custom_task_transition"
         // ---- 自定义跨 Task 动画数值（system_server 直读 committed，热重载）----
         const val KEY_TT_PRESET = "tt_preset"
-        /** 预设卡片描述用：使用者在套用预设后是否手动改过任一数值（改过则显示「自定义」）。 */
+        /** 预设卡片描述用：套用预设后是否手动改过任一数值（改过则显示「自定义」）。 */
         const val KEY_TT_CUSTOMIZED = "tt_customized"
         /**
          * 跨 Task 动画期间是否显示壁纸（0/1）。0=框架按纯黑背景填充（旧行为），
@@ -1152,7 +1152,7 @@ class NevisConfig {
          */
         fun migrateIfNeeded(repo: XposedRepo) {
             // ★ 位移单位 dp→倍率：独立标记、先于通用 schema 早退执行，
-            //   否则已是 schema 1 的老使用者会被开头的 return 跳过迁移。
+            //   否则 schema 1 的旧配置会被开头的 return 跳过迁移。
             migrateAtDisplacementToRatio(repo)
             if (repo.getInt(PREFS_SCHEMA_VERSION, 0) >= SCHEMA_VERSION_CURRENT) return
             migrateFollowKey(repo, KEY_LAUNCHER_APP_BLUR, hasOffset = true, max = 150)
@@ -1213,7 +1213,7 @@ class NevisConfig {
         /**
          * ★ 作用域标记表：键 → 该配置生效所依赖的作用域。
          *
-         * 门控落地后，使用者每改一项配置就按本表把作用域记进 pending 集合。
+         * 门控落地后，每改一项配置就按本表把作用域记进 pending 集合。
          * 现阶段（页面 UI 阶段）只声明、不消费。
          *
          * 说明：应用自身相关的项（取色 / 深浅色 / 桌面图标）不写进本表 ——
@@ -1245,14 +1245,14 @@ class NevisConfig {
             // 亮度条线性调节：改动登记进 pending，重启菜单 / 确认页可统一应用。
             KEY_BRIGHTNESS_LINEAR to setOf(ScopeTarget.SYSTEM_UI),
             // ★ 「划卡结束进程」应用白名单**走 pending 门控**：勾选应用后登记进本表的
-            //   [ScopeTarget.LAUNCHER] 作用域，落地到「待应用改动」确认页；使用者在重启菜单
+            //   [ScopeTarget.LAUNCHER] 作用域，落地到「待应用改动」确认页；在重启菜单
             //   确认后由 PendingStore.commitAll 合并进 committed 并广播到桌面进程。
             //   与其它作用域配置一致：改动不立即生效，需经重启作用域才应用到桌面。
             //   （此前为避免白名单卡在 pending 曾临时移出本表，现改回统一门控。）
             KEY_LAUNCHER_SWIPE_KILL_PACKAGES to setOf(ScopeTarget.LAUNCHER),
             // ---- Launcher3 过渡动画：数值子项已与 ConfigStore 解耦（DraftStore 草稿制）----
             // ★ 所有动画数值（启动组曲线 / 退出组弹簧 / 一般组速度）刻意**不登记** SCOPE_TAGS：
-            //   使用者在页面里改值只动草稿，「应用」时直写 committed + 广播热重载，立即生效，
+            //   在页面里改值只动草稿，「应用」时直写 committed + 广播热重载，立即生效，
             //   无需重启桌面；生效与否由总门控 KEY_LAUNCHER_ICON_ANIM 在 hook 侧统一拦截。
             //   仅总开关登记本表（默认关闭、确认后启用，保持「零侵入 + 可逆」的安全边界）。
             KEY_LAUNCHER_ICON_ANIM to setOf(ScopeTarget.LAUNCHER),
@@ -1307,7 +1307,7 @@ class NevisConfig {
          * ★ 配置清单：偏好键 → 界面显示名（字符串资源）。
          *
          * 「具体改动」清单（重启菜单 / 待应用确认页）靠本表把 pending 里的键翻译成
-         * 使用者看得懂的名称。**凡在 [SCOPE_TAGS] 登记的键都必须同时登记到本表**，
+         * 可读性好的名称。**凡在 [SCOPE_TAGS] 登记的键都必须同时登记到本表**，
          * 否则该改动在清单里会退化成显示键名，且 [scopeKeysWithoutLabel] 会报出来。
          *
          * 不进 pending 的项无需登记：应用自身配置（取色 / 主题 / 语言 / 桌面图标 /
@@ -2960,12 +2960,12 @@ class ConfigStore(private val repo: XposedRepo) {
      *
      * ★ 门控规则（docs/热重载门控设计.md）：
      *   - 键在 [NevisConfig.SCOPE_TAGS] 里 → 只写 pending，**不碰 committed**；
-     *     使用者在 PendingScopesActivity 确认后才由 [PendingStore.commitAll] 合并。
+     *     在 PendingScopesActivity 确认后才由 [PendingStore.commitAll] 合并。
      *   - 改回与 committed 相同的值 → 从 pending 移除（diff 为空不再计入改动）。
      *   - 不在表里的键（应用自身配置）→ 维持原路径：立即写本地 + 推远程。
      */
     private inline fun <reified T> update(key: String, value: T, apply: () -> Unit) {
-        // 套用预设后，使用者手动改动任一 at_ 数值 → 标记「自定义」，供预设卡片描述显示。
+        // 套用预设后，手动改动任一 at_ 数值 → 标记「自定义」，供预设卡片描述显示。
         // 排除 KEY_AT_PRESET / KEY_AT_CUSTOMIZED 本身，避免套用预设/清除标记时误置位。
         if (key.startsWith("at_") &&
             key != NevisConfig.KEY_AT_PRESET &&
@@ -2975,7 +2975,7 @@ class ConfigStore(private val repo: XposedRepo) {
             atCustomized.value = true
             repo.setBoolean(NevisConfig.KEY_AT_CUSTOMIZED, true)
         }
-        // 跨 Task：使用者手动改动任一 tt_ 数值 → 标记「自定义」。
+        // 跨 Task：手动改动任一 tt_ 数值 → 标记「自定义」。
         if (key.startsWith("tt_") &&
             key != NevisConfig.KEY_TT_PRESET &&
             key != NevisConfig.KEY_TT_CUSTOMIZED &&
@@ -3180,7 +3180,7 @@ class ConfigStore(private val repo: XposedRepo) {
          *   时长 90 段 500ms / 180 段 600ms；不位移、不缩放。hook 不再放行原生，直接套用本组数值。
          * - index=1「缩放」（来自 0.4.76 导出模板）：4 段均在中心(0,0)锚点，起点缩到 30%、基本不旋转
          *   （仅 s180x=50°），曲线 (5,50)→(20,100)，时长 90 段 500ms / 180 段 600ms。
-         *   使用者手改任一数值即切「自定义」。
+         *   手改任一数值即切「自定义」。
          */
         fun raPresetValues(index: Int): Map<String, Int> {
             val windmill = index == 0
@@ -3250,7 +3250,7 @@ class ConfigStore(private val repo: XposedRepo) {
          *   起点不透明（alpha=100/fade=100），不位移不旋转，曲线 (5,50)→(10,100)，时长 400ms。
          * - index=1「旋转落下」（来自 0.4.75 导出模板）：窗口从 200% 缩放并旋转 +30° 落到原生，
          *   起点半透明（alpha=50/fade=15），曲线 (5,50)→(10,100)，时长 400ms。hook 两档均直接套用。
-         *   使用者手改任一数值即切「自定义」。
+         *   手改任一数值即切「自定义」。
          */
         fun suPresetValues(index: Int): Map<String, Int> {
             val miuiZoom = index == 0
@@ -3278,7 +3278,7 @@ class ConfigStore(private val repo: XposedRepo) {
          *   起点不透明（alpha=100/fade=100），不位移不旋转，曲线 (5,50)→(10,100)，时长 400ms。
          * - index=1「旋转落下」（来自 0.4.75 导出模板）：窗口从 200% 缩放并旋转 +30° 落到原生，
          *   起点半透明（alpha=50/fade=15），曲线 (5,50)→(10,100)，时长 400ms。hook 两档均直接套用。
-         *   使用者手改任一数值即切「自定义」。
+         *   手改任一数值即切「自定义」。
          */
         fun soPresetValues(index: Int): Map<String, Int> {
             val miuiZoom = index == 0

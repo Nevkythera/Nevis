@@ -111,7 +111,7 @@ import kotlin.math.sqrt
  * ## 卡片分类
  * [CardKind] 三类：WLAN(`WifiTile$WifiDetailAdapter`) / BT(`BluetoothTile$BluetoothDetailAdapter`)
  * / PLAIN（其余全部）。设计要求**加载条与定制外壳只出现在 WLAN 和 BT**；PLAIN 卡片
- * （移动数据 / 屏幕缩放 / 投屏 / DND / 使用者 / 天气…）一律按 ROM 默认列表行为：开关等控件
+ * （移动数据 / 屏幕缩放 / 投屏 / DND / 账户切换 / 天气…）一律按 ROM 默认列表行为：开关等控件
  * 留在 ROM 自己的列表里，不在顶部固定，不改背景 / padding / 可见性 / 图标，仅外套
  * `ScrollView(fillViewport=true)` 保证超长内容可滑动。
  *
@@ -616,7 +616,7 @@ internal object QsTileDetailCardHooks {
      * 浮层根：额外监听「窗口不再可见」与「被 detach」。
      *
      * 动画期间会把真实 QS 磁贴 alpha 置 0（由 ghost 代替它参与变换）。正常关闭有
-     * [removeHostImmediate] 恢复，但使用者可能直接上滑收起整个通知栏、或 ROM 重建 QS 面板，
+     * [removeHostImmediate] 恢复，但可能直接上滑收起整个通知栏、或 ROM 重建 QS 面板，
      * 这些路径不会回调我们的关闭逻辑 —— 若不恢复，磁贴会永久「消失」。这里在窗口隐藏/detach
      * 时主动把整个浮层清掉（进而恢复磁贴 alpha），兜住所有异常路径。
      */
@@ -1067,7 +1067,7 @@ internal object QsTileDetailCardHooks {
         if (real != null) {
             runCatching { (real.parent as? ViewGroup)?.removeView(real) }
             if (!wlanBt) {
-                // PLAIN（移动数据 / 屏幕缩放 / 投屏 / DND / 使用者 / 天气…）
+                // PLAIN（移动数据 / 屏幕缩放 / 投屏 / DND / 账户切换 / 天气…）
                 // 一律按 ROM 默认行为：不改 background / padding / 可见性 / 图标，
                 // 开关等控件留在 ROM 自己的列表里（例如屏幕缩放的 DisplayDensityPicker），
                 // 不在顶部固定。外套 ScrollView(fillViewport=true) 仅为保证超长内容可滑动。
@@ -1675,7 +1675,7 @@ internal object QsTileDetailCardHooks {
      *    `UserTile`、`WeatherTile$WeatherDetailAdapter` … 这些卡片的开关/选项都放在
      *    ROM 自己的列表内容里（例如屏幕缩放由 DisplayDensityPicker 生成）。
      *
-     * 使用者明确要求：加载条与定制外壳**只出现在 WLAN 和 BT**；其余卡片一律按 ROM
+     * 加载条与定制外壳**只出现在 WLAN 和 BT**；其余卡片一律按 ROM
      * 默认行为处理 —— 不在顶部固定开关、不改背景 / padding / 可见性 / 图标，
      * 仅外套 ScrollView(fillViewport) 保证超长内容可滑动。
      */

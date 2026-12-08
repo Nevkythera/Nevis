@@ -82,7 +82,7 @@ import java.util.WeakHashMap
  * 但 `LockScreenHooks` 的锁屏壁纸遮罩（含 AOD）最终也必须落到同一个
  * `ScrimView.setViewAlpha(F)` 上，反射调用同样经过本文件的 hook ⇒ 被改成 0f。
  *
- * 使用者场景「屏幕超时息屏、设备**没有锁定**」时 NPC.mBarState != 1，锁屏豁免不成立，
+ * 场景「屏幕超时息屏、设备**没有锁定**」时 NPC.mBarState != 1，锁屏豁免不成立，
  * 于是 250 / 252 在 LockScreenHooks 里改上游字段、改动画终点、加后置兜底全被截断
  * —— 这不是落点层级问题，而是**本模块内两个 hook 互相打架**。已锁定（KEYGUARD）
  * 时豁免生效，所以只有「未锁定息屏」这个场景坏，与实测完全吻合。
@@ -792,7 +792,7 @@ object MonetQSHooks {
      *
      * ★ 为什么必须加这个判定（「息屏未锁定时 AOD 的 scrim 不显示」的真因）：
      *   [installScrimBehindHide] 与 [refreshScrim] 会把 ROM 的 `scrim_behind` 整层压成
-     *   alpha=0，唯一豁免是 [isKeyguardNow]。而使用者场景是「屏幕超时息屏、设备**没有**
+     *   alpha=0，唯一豁免是 [isKeyguardNow]。而目标场景是「屏幕超时息屏、设备**没有**
      *   锁定」⇒ NPC.mBarState != 1 ⇒ isKeyguardNow() == false ⇒ 走压 0 分支。
      *   另一边 LockScreenHooks 的锁屏壁纸遮罩（250/252）最终都要落到
      *   `ScrimView.setViewAlpha(F)`，反射调用同样经过本文件的 hook，被无条件改成 0f
@@ -912,7 +912,7 @@ object MonetQSHooks {
                 forcingBehindAlpha = false
             }
         }
-        // 遮罩透明度 = 使用者配置 × 面板展开比例（getExpandedFraction，0 收起 → 1 全展开）。
+        // 遮罩透明度 = 配置值 × 面板展开比例（getExpandedFraction，0 收起 → 1 全展开）。
         // ★ 不再间接依赖 ROM scrim_behind 的 setViewAlpha 捕获值（ROM 未必每帧调用，
         //   捕获值滞留会让遮罩「固定在某一透明度、滑块怎么改都不动」——实测根因）。
         //   展开比例由 setExpandedHeight / setQsExpansion 钩子逐帧驱动刷新，同样平滑无硬切。
@@ -942,7 +942,7 @@ object MonetQSHooks {
      * bouncer 是 mQsFrame 之外的独立视图，锚定 mQsFrame 子层天然不会染到它）。
      *
      * **不透明度跟随 QS 下拉程度（getQsExpansionFraction）连续变化**：由 updateQsExpansion 钩子在
-     * 下拉过程中逐帧驱动，alpha = 使用者配置不透明度 × 展开比例，随模糊一起平滑淡入淡出——
+     * 下拉过程中逐帧驱动，alpha = 配置不透明度 × 展开比例，随模糊一起平滑淡入淡出——
      * 全程用 View.alpha 连续过渡，**绝不做 GONE/VISIBLE 瞬切**（那是先前版本「硬切」的根因）。
      * 展开比例为 0 时 alpha→0 自然隐去，但 View 仍 VISIBLE，因此从收起到展开无任何跳变。
      */
@@ -1213,10 +1213,10 @@ object MonetQSHooks {
      * ★ 217：footer 不透明度的**主源** —— ROM 系统设置 `qs_tile_inactive_alpha`。
      * ROM 用 `Settings.System.getIntForUser(cr, key, 35, -2)`（QSTileBaseView:469），
      * 而原 0.2.47 的 `systemTileAlpha()` 用不带 user 的 `getInt`，在这台 ROM 上可能读不到
-     * 使用者设定值而恒为默认 35 —— 216 注释里记的「透明度没变化」老 bug 即源于此。
+     * 配置值而恒为默认 35 —— 216 注释里记的「透明度没变化」老 bug 即源于此。
      * 故优先反射 `getIntForUser` 与 ROM 完全一致；hidden API 被拦时退回 `getInt`；
      * 两者都失败才由调用方兜底到真实磁贴字段。每次调用现场读、不缓存，
-     * 保证使用者在 ROM 设置里改完透明度后 footer 立即跟随。
+     * 保证在 ROM 设置里改完透明度后 footer 立即跟随。
      */
     private fun systemTileInactiveAlpha(ctx: Context): Float? {
         val cr = ctx.contentResolver
@@ -1681,7 +1681,7 @@ object MonetQSHooks {
     /**
      * 沿父链向上关闭 [android.view.ViewGroup.setClipChildren] / `clipToPadding`
      * 并保存原值（去激活时经 [restoreAncestorClip] 恢复）。
-     * 使用者实证亮度条裁切来自父容器，解除后 onDraw 内容不再被容器边界裁掉。
+     * 实测亮度条裁切来自父容器，解除后 onDraw 内容不再被容器边界裁掉。
      */
     private fun disableAncestorClip(sb: android.widget.SeekBar, state: BState) {
         val saved = ArrayList<Pair<android.view.ViewGroup, Triple<Boolean, Boolean, Boolean>>>()
@@ -1886,7 +1886,7 @@ object MonetQSHooks {
 
         val paint = m3ePaint
         // 左右两段色块：外端保持全胶囊圆角（radius = 半高），靠竖条一侧的
-        // 内角改用小圆角（0.125×色块高，使用者反馈内角全胶囊太大）；
+        // 内角改用小圆角（0.125×色块高，原内角全胶囊过大）；
         // 拉满时未激活段宽度 ≤ 0 直接跳过，避免残缺。
         val innerR = trackH * 0.125f
         if (inactiveLeft < w) {

@@ -115,7 +115,7 @@ private fun DeveloperOptionsPage(
 ) {
     val context = LocalContext.current
 
-    // 「导出转场动画配置」：SAF 让使用者选保存位置，拿到 Uri 后写入完整 JSON 快照。
+    // 「导出转场动画配置」：经 SAF 选择保存位置，拿到 Uri 后写入完整 JSON 快照。
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -133,7 +133,7 @@ private fun DeveloperOptionsPage(
         }
     }
 
-    // 「导入转场动画配置」：SAF 让使用者选 JSON 文件，读入全文后按 type/schema 校验并写回 committed。
+    // 「导入转场动画配置」：经 SAF 选择 JSON 文件，读入全文后按 type/schema 校验并写回 committed。
     //   与导出对称：数值走 XposedRepo.setInt 直写 committed + 推远程 + 广播热重载，hook 实时生效。
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent(),
@@ -262,7 +262,7 @@ private fun DeveloperOptionsPage(
                     },
                 )
             }
-            // 「导入转场动画配置」：从 JSON（导出文件或使用者编辑的模板）恢复五种动画参数与精细曲线。
+            // 「导入转场动画配置」：从 JSON（导出文件或编辑过的模板）恢复五种动画参数与精细曲线。
             //   导入即生效（直写 committed + 广播热重载），不动总开关。
             entry("dev_import_anim_config") {
                 OptionWidget(

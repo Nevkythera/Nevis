@@ -17,7 +17,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig;
  * <p><b>关键：配置键必须指向 UI 侧的 {@code NevisConfig}</b>。早期恢复桩曾写成
  * {@code "shade_sink_enabled"} / {@code "shade_sink_factor"}，与界面写入的
  * {@code "qs_app_window_sink"} / {@code "qs_app_window_sink_factor"} 不一致，
- * 会导致使用者拨动开关后 hook 永远读到默认值。此处已按原包修正。
+ * 会导致拨动开关后 hook 永远读到默认值。此处已按原包修正。
  */
 public final class ShadeAppSinkState {
     public static final ShadeAppSinkState INSTANCE = new ShadeAppSinkState();

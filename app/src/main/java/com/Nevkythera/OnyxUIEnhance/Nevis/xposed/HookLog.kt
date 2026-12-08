@@ -19,7 +19,7 @@ import io.github.libxposed.api.XposedModule
  * 开关 `verbose_log` **不在** [NevisConfig.SCOPE_TAGS] 里：它只影响日志、不影响行为，
  * 所以写完立即推远程偏好、无需重载任何作用域；Hook 侧每次输出时实时读取，改完即生效。
  *
- * 日志最终走 [XposedModule.log]，写入 LSPosed 模块日志，便于使用者导出排查。
+ * 日志最终走 [XposedModule.log]，写入 LSPosed 模块日志，便于导出排查。
  */
 object HookLog {
 
@@ -30,7 +30,7 @@ object HookLog {
     /**
      * 实时读取「详细日志」开关。
      *
-     * ★ 优先走广播缓存 [HookConfigCache]：使用者拨动开关后 App 经定向广播把
+     * ★ 优先走广播缓存 [HookConfigCache]：开关拨动后 App 经定向广播把
      * `verbose_log` 推到各作用域进程，Hook 侧**立即**命中，门控当下生效；
      * 远程偏好在某些进程是只读实现（读不到 / 读到的还是旧值），不依赖它。
      * 缓存里没有该键时（广播尚未到达的极短窗口）回落远程偏好兜底，读失败按关闭处理。
@@ -50,7 +50,7 @@ object HookLog {
      *
      * 此前只有 framework 侧的 [com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog] 带版本后缀，
      * 走 LSPosed 文件日志的各 hook（SystemUI / Launcher / Settings 等全部经本类输出）
-     * 一行都没有 v=，导致使用者导出 modules 日志后**无法判断跑的是哪个构建**
+     * 一行都没有 v=，导致导出 modules 日志后**无法判断跑的是哪个构建**
      * （实测 197 的导出包里 SystemUI 侧 30+ 行日志全无 v=）。
      * 在这里统一补上，版本号直接读 BuildConfig，跟着 APK 走。
      */

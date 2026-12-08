@@ -45,7 +45,7 @@ import java.util.Locale
 
 /*
  * ============================================================================
- * 作者彩蛋（Easter Egg）Activity —— 实现规则（★ 非使用者需要禁止在优化代码时删除 ★）
+ * 作者彩蛋（Easter Egg）Activity —— 实现规则（★ 禁止在优化代码时删除 ★）
  * ----------------------------------------------------------------------------
  * 1. 触发方式：在「关于」页连续点击【模块作者】卡片 5 次，打开本 Activity。
  *    连续点击指两次点击间隔不超过 1500 毫秒，超时则计数清零重数（逻辑在 MainScreen）。
@@ -63,26 +63,26 @@ import java.util.Locale
  *    - 正文文本**忽略第一行**（首行与紧随其后的空行均不算正文）；
  *    - 若首行不是 `*...*` 格式，详情页大标题栏退而用文件名标题。
  *    - ★ 卡片名与详情大标题栏是**两个独立字段**（[EggCard.cardTitle] / [EggCard.detailTitle]），
- *      不可混用：此前误把首行当作卡片名，使用者已明确要求改为跟随文件名。
+ *      不可混用：卡片名取文件名，而非首行。
  * 6. 点击卡片打开对话内容：点击某张卡片，以 Activity 形式展示该 txt 的正文内容。
  *    ★ 多个卡片共用同一个 Activity（EasterEggActivity）：通过 Intent extra `card`
  *      传入文件名（唯一 key）来切换要显示的内容，无需为每张卡片新建 Activity。
  *      - `card` extra 为空 → 展示卡片列表；
  *      - `card` extra 非空 → 展示该卡片的对话内容，并提供返回到列表的方式
  *        （系统返回键 / 顶栏返回箭头 finish()）。
- * 7. 语言规则（★ 使用者明确要求）：本界面**仅中文、不可翻译**。
+ * 7. 语言规则（★ 强制）：本界面**仅中文、不可翻译**。
  *    - 大标题栏固定显示「碎碎念」；卡片标题、正文全部取自 assets 原始中文文本，
  *      不进入任何 strings 资源、不做国际化；
- *    - attachBaseContext 强制 zh-CN，即使使用者在「设置」里选了英文，本界面仍为中文；
+ *    - attachBaseContext 强制 zh-CN，即使全局语言设为英文，本界面仍为中文；
  *    - ★ 说明对话框**只在「主列表页」弹**：本界面用同一 Activity 复用，`card` extra
  *      为空 = 主列表、「点击卡片进入的分支详情页」（`card` 非空）**不弹**，避免每进
  *      一层详情就重复弹出（规则 6）。
  *    - ★ 判定范围收紧为「非中文语言」才弹：简体中文、繁体中文（zh-Hant / TW / HK /
  *      MO）一律**不弹**；只有英文、日文等其它语言才弹。中文原句：「这是一个彩蛋，
  *      但我们很抱歉该界面无法使用其他语言。」对话框按设计要求显示该句的**英文翻译**
- *      （硬编码，不进 strings —— 本界面强制 zh-CN，走资源只会取到中文，非中文使用者看不懂）。
+ *      （硬编码，不进 strings —— 本界面强制 zh-CN，走资源只会取到中文，非中文环境下不可读）。
  * 8. rules.md 是规则说明文件，**不是**卡片，加载时按文件名显式排除，不参与展示。
- * 9. 当前 txt / json 内容由使用者通过压缩包提供（如「碎碎念.zip」）。代码只需保证
+ * 9. 当前 txt / json 内容由压缩包提供（如「碎碎念.zip」）。代码只需保证
  *    按上述规则读取、排序、展示；新增/修改内容只需替换 assets/easteregg/ 下的文件，无需改代码。
  * 10. 本注释与规则为彩蛋业务逻辑契约，非性能/样式代码，禁止在「优化代码」时删除。
  * ============================================================================
@@ -151,7 +151,7 @@ private data class EggCard(
 class EasterEggActivity : ComponentActivity() {
 
     /**
-     * 使用者**实际使用**的语言是否为「非中文」（在 [attachBaseContext] 强制中文之前记录）。
+     * 实际使用的语言是否为「非中文」（在 [attachBaseContext] 强制中文之前记录）。
      * 仅用于：非中文语言 + 主列表页时弹一次说明对话框（见规则 7）。
      * 本界面的卡片标题/正文仍强制中文（规则 7），不受此标志影响。
      */
@@ -160,7 +160,7 @@ class EasterEggActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: Context) {
         // ★ 规则 7：本界面强制中文，不随系统/应用语言切换。
         val locale = Locale.forLanguageTag("zh-CN")
-        // ★ 在覆盖语言之前，先记录使用者实际语言（用于判断是否弹提示）。
+        // ★ 在覆盖语言之前，先记录实际语言（用于判断是否弹提示）。
         //   判定为「非中文」才弹：简体中文、繁体中文（zh-Hant/TW/HK/MO）都不弹；
         //   且弹窗只在主列表页出现（见 [onCreate] 中 selectedCard 是否为空的判定）。
         val baseConfig = newBase.resources.configuration
@@ -234,12 +234,12 @@ class EasterEggActivity : ComponentActivity() {
 private fun EasterEggScreen(
     context: Context,
     selectedCard: String?,
-    /** 使用者实际语言是否为「非中文」：为 true 且处于主列表页时弹一次说明对话框（本界面内容仍强制中文，见规则 7）。 */
+    /** 实际语言是否为「非中文」：为 true 且处于主列表页时弹一次说明对话框（本界面内容仍强制中文，见规则 7）。 */
     userNeedsLanguageNotice: Boolean,
     onCardClick: (String) -> Unit,
     onBack: () -> Unit,
 ) {
-    // ★ 规则 7 配套：不是简体中文就弹说明。提示是给非简中使用者看的，
+    // ★ 规则 7 配套：不是简体中文就弹说明。提示面向非简体中文环境，
     //   故按设计要求显示中文原句的英文翻译（硬编码、不进 strings，避免被 zh-CN 覆盖）。
     var showLanguageNotice by remember { mutableStateOf(userNeedsLanguageNotice) }
     if (showLanguageNotice) {
@@ -261,7 +261,7 @@ private fun EasterEggScreen(
                     Text(
                         // 中文原句（项目约定，规则 7）：
                         // 「这是一个彩蛋，但我们很抱歉该界面无法使用其他语言。」
-                        // 按设计要求翻译后显示 —— 界面强制 zh-CN，提示必须能被非简中使用者读懂。
+                        // 按设计要求翻译后显示 —— 界面强制 zh-CN，提示需在非简体中文环境下可读。
                         text = "This is an Easter egg, but we're sorry that this page " +
                             "isn't available in other languages.",
                         style = MaterialTheme.typography.bodyMedium,

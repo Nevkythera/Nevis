@@ -41,7 +41,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.rememberAppIconPainter
  *
  * 重启菜单里点「热重载作用域」/「重启作用域」后进入本页：把 pending 改动按
  * [NevisConfig.SCOPE_TAGS] 聚合出的作用域以列表形式展示（应用名 + 包名 + 改动
- * 条数），使用者点「确认」后才真正执行：
+ * 条数），点「确认」后才真正执行：
  *
  *  1. [PendingStore.commitAll] —— pending 合并进 committed（本地 + 推远程），
  *     Hook 侧从此读到新值；

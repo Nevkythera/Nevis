@@ -94,7 +94,7 @@ import kotlinx.coroutines.launch
  * 原生落点。与跨 Activity 动画(transit 6/7)、整屏旋转、CSE 参考项目的进桌面逐图标动画物理隔离。
  *
  * ## 动画语义（单段：只调起点，落点固定原生）
- * 使用者明确要求：落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
+ * 落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
  * 只需修改动画起点。因此本页只有一组「起点」参数，落点不提供任何调节项：
  *  - 位移 / 旋转 / 缩放 / 不透明度：起点可调 → 落点固定原生；
  *  - 贝塞尔曲线 + 时长：控制这段「起点 → 原生」的运动节奏。
@@ -397,7 +397,7 @@ private fun OffUnlockEnterPreview(get: (String) -> Int) {
         // ★ 播放节拍：
         //   播放 → 等 200ms → 500ms 黑幕淡入到纯黑 →【全黑下静默回起点】→
         //   500ms 黑幕淡出 → 等 200ms → 播放 → …。
-        //   回起点藏在纯黑期，使用者看不到「跳回起点」；黑幕只覆盖动画预览区，不盖下方控制按钮。
+        //   回起点藏在纯黑期，「跳回起点」不可见；黑幕只覆盖动画预览区，不盖下方控制按钮。
         // 重启（specKey 变化）时先归零到干净首帧，scrim 归透明，避免残留上轮末态。
         scrimT.snapTo(0f)
         mainT.snapTo(0f); fadeT.snapTo(0f)
@@ -558,7 +558,7 @@ private fun OffUnlockEnterPreview(get: (String) -> Int) {
         // 轮次切换遮罩：挂到无 padding 的 wrapper 层，matchParentSize 覆盖整块动画预览区（含四周 padding），
         //   层级最高；控制栏 Row 在 wrapper 之外不受遮挡。
         // 取容器同色 previewContainerColor（莫奈，随深浅色模式切换），alpha=scrimK（0 透明→1 纯容器色）；
-        // 完全不透明时整块预览区连同四周被同色盖满、无遗漏，回到起点使用者看不到跳变。
+        // 完全不透明时整块预览区连同四周被同色盖满、无遗漏，回到起点无跳变。
         if (scrimK > 0f) {
             Box(
                 Modifier.matchParentSize().graphicsLayer { alpha = scrimK }

@@ -49,7 +49,7 @@ object LocaleManager {
      *   尤其 setApplicationLocales 在 API<33（目标 ROM 是 Android 11）走 AndroidX 兼容层，
      *   会抢先触发配置变更 / 状态保存，使随后手动 recreate() 被吞，或重建后的
      *   attachBaseContext 仍读到旧值 —— 界面保持旧语言；杀进程重启后冷启动重新读盘才生效，
-     *   正是使用者看到的现象。
+     *   正是所观察到的现象。
      *   加这层同步内存真源后，任何时刻（含重建瞬间、含彩蛋 Activity 的语言判定）读到的
      *   都是刚选中的语言，不再受异步落盘 / AndroidX 排队影响；冷启动由持久化偏好兜底。
      *   null = 本进程尚未切换过语言（走持久化读取）。
@@ -180,7 +180,7 @@ object LocaleManager {
         return when (Locale.forLanguageTag(raw).language.lowercase(Locale.ROOT)) {
             "zh" -> "zh-CN"
             "en" -> "en"
-            // 其他语言（含使用者手动改系统设置选的语言）一律当「跟随系统」处理
+            // 其他语言（含手动改系统设置选的语言）一律当「跟随系统」处理
             else -> TAG_FOLLOW_SYSTEM
         }
     }

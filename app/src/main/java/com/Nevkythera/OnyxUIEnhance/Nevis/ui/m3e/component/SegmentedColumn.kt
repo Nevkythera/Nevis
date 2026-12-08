@@ -122,7 +122,7 @@ private val RadiusHoldExpandSpec = tween<Float>(600, easing = FastOutSlowInEasin
  *   本函数改用 `drawWithContent { clipPath(...) { drawContent() } }`：在**每次绘制回调里**
  *   即时对 Canvas 裁剪（标准 Canvas.clipPath，全版本稳定），不碰 RenderNode 持久状态。
  *   点击水波纹是 clickable 的 indication，与背景/内容都在同一段 drawContent 里绘制，
- *   因此**水波纹同样被圆角裁切**（满足使用者"不牺牲水波纹圆角裁切"的要求）。
+ *   因此**水波纹同样被圆角裁切**（保留水波纹圆角裁切）。
  */
 internal fun Modifier.clipWithShape(shape: Shape): Modifier = drawWithContent {
     // 捕获外层 ContentDrawScope：clipPath 的尾 lambda receiver 只是 DrawScope，
