@@ -96,11 +96,11 @@ object FineCurve {
      * 预设模板切换时同步的「精细模式中性基线」。
      *
      * 预设本质上是**总体调节**时代的模板（一条曲线 + 淡变倍率），它只描述总体参数。
-     * 解藕后若用户在精细模式下选预设，hook 读的是 `_fc_*` 精细键、与预设无关 —— 表现为
+     * 解藕后若使用者在精细模式下选预设，hook 读的是 `_fc_*` 精细键、与预设无关 —— 表现为
      * 「选了预设动画却没变」。因此每个 presetValues 都叠加本基线：
      *  - mode 复位为总体（0）⇒ 预设立即生效可见，分段开关同步切回「总体调节」；
      *  - 总时长对齐该段 preset 时长；
-     *  - 5 路控制点全部 -1（跟随系统）+ 速率 1x ⇒ 精细模式是干净起点，用户再逐路搭建。
+     *  - 5 路控制点全部 -1（跟随系统）+ 速率 1x ⇒ 精细模式是干净起点，使用者再逐路搭建。
      *
      * @param duration 该段预设的时长（ms），即原总体曲线时长。
      */
@@ -140,7 +140,7 @@ object FineCurve {
 
         /**
          * 取某路的 (插值器, 时长)：精细模式用该路自身曲线与速率；
-         * 总体模式回退到调用方给的单曲线 `fallbackInterpolator` / `fallbackDuration`。
+         * 总体模式调整到调用方给的单曲线 `fallbackInterpolator` / `fallbackDuration`。
          */
         fun use(dim: String, fallbackInterpolator: Interpolator, fallbackDurationMs: Long): Pair<Interpolator, Long> =
             if (isFine) {
@@ -153,7 +153,7 @@ object FineCurve {
 
     /**
      * hook 侧：把某一路的 (插值器, 时长) 套用到一个子动画上，并统一 fill 语义。
-     * 总体模式回退到调用方给的 `fallbackInterpolator` / `fallbackDurationMs`（= 旧行为），
+     * 总体模式调整到调用方给的 `fallbackInterpolator` / `fallbackDurationMs`（= 旧行为），
      * 精细模式用该路自身曲线与 `总时长 × rate`。
      */
     fun style(

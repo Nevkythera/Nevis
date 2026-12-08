@@ -19,7 +19,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateMap
  *  - 页面先把该卡片滚动到可视区（[flashKey] 仍为 null，不闪），
  *    滚动结束后才把 [flashKey] 置为同一键，卡片据此播放两下高光。
  *
- * 这样"定位"与"高光"彻底解耦：先滚动到位，再亮，避免卡片在可视区外就闪、用户看不到。
+ * 这样"定位"与"高光"彻底解耦：先滚动到位，再亮，避免卡片在可视区外就闪、使用者看不到。
  */
 class HighlightCoordinator(
     /** 页面内容列的滚动状态（[NevisPage] 的 `verticalScroll`）。 */

@@ -50,10 +50,10 @@ fun SplicedColumnGroup(
 
     // 高光定位协调器：命中 [pendingKey] 的卡片上报自身位置，待页面滚动到位后由 flashKey 触发闪烁。
     //
-    // ★ 关键：coordinator 存在时**只认 flashKey**，绝不回退到 highlightKey。
+    // ★ 关键：coordinator 存在时**只认 flashKey**，绝不调整到 highlightKey。
     //   此前写成 `coordinator?.flashKey ?: highlightKey`，定位阶段 flashKey 为 null
-    //   却回退成 highlightKey → 卡片在可视区外就先闪完；等滚动到位 flashKey 置位后，
-    //   active 恒为 true 又不会重新触发 LaunchedEffect → 用户看到「定位后不闪」。
+    //   却调整成 highlightKey → 卡片在可视区外就先闪完；等滚动到位 flashKey 置位后，
+    //   active 恒为 true 又不会重新触发 LaunchedEffect → 使用者看到「定位后不闪」。
     //   只有页面没下发 coordinator（退化场景）时才按 highlightKey 立即闪。
     val coordinator = LocalHighlightCoordinator.current
     val flashActiveKey = if (coordinator != null) coordinator.flashKey else highlightKey

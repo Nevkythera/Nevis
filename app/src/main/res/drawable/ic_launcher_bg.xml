@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  主图标背景（v314 主题属性动态取色）：
+  主图标背景（主题属性动态取色）：
     原为 @color/ic_launcher_background（A11 上永远落在 values/ 的烘焙固定色，
-    values-v31 的 system_accent1_* 在目标 ROM（crDroid Android 11）不存在）。
+    values-v31 的 system_accent1_* 在目标平台（Android 11）不存在）。
     改为 shape 引 **主题属性**，launcher 以自身主题 inflate 自适应图标：
       · colorBackground —— 跟随系统明暗与 ROM 中性色（浅色近白 / 深色近黑）；
       · N 字样在 ic_launcher_foreground 里引 colorAccent，与背景天然对比

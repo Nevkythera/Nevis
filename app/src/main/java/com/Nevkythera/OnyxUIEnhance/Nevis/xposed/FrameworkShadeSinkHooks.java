@@ -932,7 +932,7 @@ public final class FrameworkShadeSinkHooks {
      * <p>按名字遍历重载 hook 该方法（兼容不同 ROM 的参数签名）：仅当本次检查的
      * action 是 ACTION_PROGRESS 时跳过原实现 —— 它本就只打日志、不改变广播投递；
      * 其余全部 chain.proceed()。找不到方法 / hook 失败时静默降级：进度通道与下沉
-     * 功能完全不受影响，只是日志仍在，可据实机日志再迭代。
+     * 功能完全不受影响，只是日志仍在，可据实机日志再调整。
      */
     private final void installBroadcastCheckHook(XposedModule module, ClassLoader cl) {
         try {
@@ -1055,7 +1055,7 @@ public final class FrameworkShadeSinkHooks {
                 }
             }
         } catch (Throwable ignored) {
-            // 回退到字段判断。
+            // 调整到字段判断。
         }
         try {
             Field fCanceled = findField(controller.getClass(), "mCanceled");

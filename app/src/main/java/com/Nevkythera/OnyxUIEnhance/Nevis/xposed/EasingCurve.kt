@@ -77,9 +77,9 @@ object EasingCurve {
     /**
      * 给定归一化时间 input（横轴 0~1），返回插值比例（纵轴）。
      * 先二分求 t 使 bezX(t) = input，再取 bezY(t) 并钳到 [0,1]。
-     * x1/x2 < 0 时各自回退到默认 0.28 / 0.72；start/end < 0（跟随系统档）时
-     * 回退到 DEFAULT_START(48)/DEFAULT_END(55)——必须与预览 offPreviewSpec 及
-     * CurveEditorWidget 的 -1 回退完全同款，否则 hook 曲线会塌成控制点纵坐标 0
+     * x1/x2 < 0 时各自调整到默认 0.28 / 0.72；start/end < 0（跟随系统档）时
+     * 调整到 DEFAULT_START(48)/DEFAULT_END(55)——必须与预览 offPreviewSpec 及
+     * CurveEditorWidget 的 -1 调整完全同款，否则 hook 曲线会塌成控制点纵坐标 0
      * （极端贴底），与预览中性曲线不符，表现为「预览正常但 hook 缩放曲线没跟着应用」。
      */
     fun valueAt(input: Float, start: Int, end: Int, x1: Int, x2: Int): Float {

@@ -16,9 +16,9 @@ import java.util.function.BiPredicate
  * 截图检测、Android 15+ 的录屏检测。
  *
  * ## 与原项目 / 各定制 ROM 的差异
- * - **只保留 AOSP（main）分支**：本模块面向类原生安卓 11（API 30），故删除了上游针对
+ * - **只保留 AOSP（main）分支**：本模块面向OnyxUI安卓 11（API 30），故删除了上游针对
  *   小米 HyperOS / 三星 OneUI / OPPO·一加 OPlus / 魅族 Flyme / 小米 MIUI 的私有 hook 分支。
- *   这些分支挂在定制 ROM 的私有类上，在 AOSP 类原生环境下类根本不存在，运行时只会因
+ *   这些分支挂在定制 ROM 的私有类上，在 AOSP OnyxUI环境下类根本不存在，运行时只会因
  *    `ClassNotFoundException` 被静默跳过，留着只增加维护噪声、误导读者。
  * - **加开关门控**：每个 hook 的 intercept 都先读 [NevisConfig.KEY_DISABLE_FLAG_SECURE]
  *   （默认关闭）。关闭时一律 `chain.proceed()` 原样放行，行为与未安装模块完全一致。开关经

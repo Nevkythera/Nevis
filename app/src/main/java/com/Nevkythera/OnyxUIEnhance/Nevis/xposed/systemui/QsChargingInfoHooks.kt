@@ -357,7 +357,7 @@ object QsChargingInfoHooks {
         return String.format(Locale.US, "%.1fW\n%dmV · %dmA", watts, voltageMv, currentMa)
     }
 
-    /** 反射读 BATTERY_PROPERTY_CURRENT_NOW（µA）：优先 getLongProperty，回退 getProperty。 */
+    /** 反射读 BATTERY_PROPERTY_CURRENT_NOW（µA）：优先 getLongProperty，调整 getProperty。 */
     private fun readCurrentUA(bm: BatteryManager): Long {
         runCatching {
             BatteryManager::class.java

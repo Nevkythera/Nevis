@@ -58,7 +58,7 @@ import kotlin.math.abs
  *
  * ## ★ 269 修复：「一般」组两张卡（图标淡入淡出 / 圆角过渡）不生效
  *
- * 根因：上一版对这两张卡的 `FloatProp.duration` 改写加了硬 cap（alpha 450f / 圆角 600f），
+ * 根因：先前版本对这两张卡的 `FloatProp.duration` 改写加了硬 cap（alpha 450f / 圆角 600f），
  * 而 ROM 实证 `mIconAlpha.duration=50ms`、`mCroppedSize/mWindowRadius.duration=375ms`，
  * cap 把任何 >1x 的「变慢」倍率压回原值附近，视觉上完全看不出变化。同时身份识别收窄成
  * 纯构造顺序，丢了 v260 的结构兜底。修复：去掉 450/600 硬 cap（现留 2000ms 宽松上限），
@@ -118,7 +118,7 @@ object LauncherIconAnimHooks {
 
     /**
      * 读数值子项。★ 总门控关闭时一律返回 [def]（-1=跟随系统），使曲线/速度 hook 全部走
-     * 原生放行路径——数值虽已存储但不生效，直到用户在设置页打开总门控。
+     * 原生放行路径——数值虽已存储但不生效，直到使用者在设置页打开总门控。
      */
     private fun readInt(module: XposedModule, key: String, def: Int = -1): Int {
         if (!masterOn(module)) return def
@@ -228,7 +228,7 @@ object LauncherIconAnimHooks {
     //     play(ObjectAnimator.ofInt/Float(originalView, ALPHA, 0→1))
     //   caller（lambda$getFloatingIconView$2 line 551）：mFadeAnimatorSet = createFadeAnimation(...); start()
     //
-    // 这才是「退出图标淡出 → 桌面图标淡入」这段用户可见动画，ROM 固定 200ms。
+    // 这才是「退出图标淡出 → 桌面图标淡入」这段使用者可见动画，ROM 固定 200ms。
     // $6/$9 的 mIconAlpha/mAlpha 只是窗口 alpha，改它们不影响这段图标自身的淡入淡出。
     // hook 返回的 AnimatorSet，把 duration 改成 200×rate（rate=时间倍率，越大越缓），
     // 与 $6/$9 共享同一个 KEY_LAUNCHER_ICON_ANIM_ICON_FADE 值，语义一致。
@@ -381,7 +381,7 @@ object LauncherIconAnimHooks {
                             }
                         }
                     } else if (rate > 0f && dur > 0f) {
-                        // ★ v311 修正「倍率方向」：用户要的是**时间倍率**——数值越大动画越缓，
+                        // ★ v311 修正「倍率方向」：使用者要的是**时间倍率**——数值越大动画越缓，
                         //   ROM 原生时长 × 倍率。旧代码 dur/rate 语义反了：拖大反而变快。
                         //   现改为 dur×rate：1.00x=原生、5.00x=慢5倍、0.01x=快100倍。
                         //   delay 是相位偏移，不随倍率缩放（缩放会让慢速档相位巨大、启动延迟）。

@@ -278,15 +278,11 @@ object LauncherHooks {
     /**
      * 「划卡 → 已划走」的真正信号：**卡片从窗口脱离**，而非 dismiss 调用本身。
      *
-     * ★ 时机修正（v0.1.121~v0.1.123）：此前在 dismiss 候选方法里「跟着划动」就杀，
-     *   或试图从 dismiss 的布尔参数判断「是否真划走」——但本 ROM 的 dismiss 在**拖拽过程中**
-     *   就被反复调用，且参数里没有可靠的「移除」标志（`flag_val` 恒为 null），于是拖拽中/回落
-     *   也被当成「划走」而误杀。
-     *
-     *   现改为**完全事件驱动、不依赖任何标志位**：dismiss 阶段只把「包名 + 时刻」挂到被划走的
-     *   TaskView 上，并监听该 View 的 `OnAttachStateChangeListener`。只有当卡片**真正飞出、
-     *   收尾动画结束、被 RecentsView 从视图层级移除**（`onViewDetachedFromWindow`）时，才强杀。
-     *   拖拽中（手指未松开）、卡片回落（未划出）都只是「View 始终附在窗口上」→ 不脱离 → 不杀。
+     * 采用**完全事件驱动、不依赖任何标志位**的方案：dismiss 阶段只把「包名 + 时刻」
+     * 挂到被划走的 TaskView 上，并监听该 View 的 `OnAttachStateChangeListener`。
+     * 只有当卡片**真正飞出、收尾动画结束、被 RecentsView 从视图层级移除**
+     * （`onViewDetachedFromWindow`）时，才强杀。拖拽中（手指未松开）、卡片回落（未划出）
+     * 时 View 仍附在窗口上 → 不脱离 → 不杀。
      */
     private val detachKillTs = Collections.synchronizedMap(WeakHashMap<View, Long>())
     private val detachKillPkg = Collections.synchronizedMap(WeakHashMap<View, String>())
@@ -342,7 +338,7 @@ object LauncherHooks {
                 "event=launcher_swipe_kill_dismiss resolved=${d.declaringClass.name}#${d.name}" +
                     "(${d.parameterTypes.joinToString { it.simpleName }})")
         }
-        // ★ 取被划走任务包名：多路回退 + 沿继承链取字段，命中路径记日志便于排查。
+        // ★ 取被划走任务包名：多路调整 + 沿继承链取字段，命中路径记日志便于排查。
         val pkgExtractor = makePkgExtractor(module)
         dismissCandidates.forEach { d ->
             d.isAccessible = true
@@ -533,16 +529,13 @@ object LauncherHooks {
     }
 
     /**
-     * 从 TaskView 取被划走任务的包名：多路回退，覆盖 ROM 差异。命中路径记一次日志，
+     * 从 TaskView 取被划走任务的包名：多路调整，覆盖 ROM 差异。命中路径记一次日志，
      * 便于排查「最近任务包名获取失败」。返回 null 表示取不到（不触发杀进程，仅记日志）。
      *
-     * ★ 关键修复（v0.1.111）：此前用 [Class.getMethod]（**仅 PUBLIC 方法**）反射
-     *   getPackageName / getTask / getTaskInfo，而 ROM 内部这些大多是 package-private /
-     *   protected → 永远解析为 null → 提取恒返回 null，且因没有任何成功分支被走到而
-     *   **完全不打印日志**，表现为「看不到 pkg 日志」。
-     *   现改为沿继承链 + setAccessible 的 [findMethodUpwards] / [findFieldUpwards]，
-     *   并按运行时真实类惰性解析、缓存；且**所有出口（含取不到）都打印日志**，
-     *   下一轮 logcat 一定能看到 pkg_extract（成功=path=…、失败=path=none cls=…）。
+     * 沿继承链 + setAccessible 的 [findMethodUpwards] / [findFieldUpwards] 反射，
+     * 按运行时真实类惰性解析、缓存：ROM 内部 getPackageName / getTask / getTaskInfo
+     * 多为 package-private / protected，仅用 [Class.getMethod]（仅 PUBLIC 方法）无法命中。
+     * **所有出口（含取不到）都打印日志**：pkg_extract（成功=path=…、失败=path=none cls=…）。
      */
     private fun makePkgExtractor(module: XposedModule): (Any?) -> String? {
         return fun(taskView: Any?): String? {

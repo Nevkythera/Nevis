@@ -94,7 +94,7 @@ internal object QsColorEngine {
         val scrim: Int,
         /**
          * M3E 开关选中态 thumb 上的勾图标色：onPrimaryContainer。
-         * v0.1.139 换回原生 Switch 后暂未使用，保留以备后续再启用自绘 M3E 开关。
+         * 换回原生 Switch 后暂未使用，保留以备后续再启用自绘 M3E 开关。
          */
         val switchIconOn: Int,
         /** 开关未选中轨道色：surfaceContainerHighest（SwitchTokens.UnselectedTrackColor）。 */

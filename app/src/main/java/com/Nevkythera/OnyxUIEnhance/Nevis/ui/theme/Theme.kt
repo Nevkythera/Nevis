@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
  * ```
  * val seed = Color(context.getColor(android.R.color.system_accent1_500))
  * ```
- * 这在 Android 12+ 没问题，但在**目标 ROM（crDroid / Android 11）上会直接抛异常** ——
+ * 这在 Android 12+ 没问题，但在**目标 ROM（OnyxUI / Android 11）上会直接抛异常** ——
  * `system_accent1_*` 是 A12 才加入的资源，A11 的 framework 里没有。
  *
  * 本模块改走 [RomMonetBridge.resolveSeed]：

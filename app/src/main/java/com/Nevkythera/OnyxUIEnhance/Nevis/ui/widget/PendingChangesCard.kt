@@ -51,7 +51,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
  * - 头部是一整块**带背景的按钮**（[Surface] + secondaryContainer 底色），不是纯文字按钮；
  *   右侧只留旋转箭头，不再显示「展开 / 收起」文字。
  * - 展开后逐条列出 pending 区里的改动：**配置名称 + 改动前→改动后**（如 关闭→开启、
- *   75px→150px），让用户确认前后差异。
+ *   75px→150px），让使用者确认前后差异。
  * - 数据自给自足：内部读 [PendingStore.tick]，拨动开关后清单会立刻刷新，
  *   名称来自 [NevisConfig.CONFIG_LABELS]，漏登记的键兜底显示键名，不会整项消失。
  */
@@ -68,7 +68,7 @@ fun PendingChangesCard(
     }
     if (changes.isEmpty()) return
 
-    // 默认折叠：只有用户点击才展开 / 缩回。
+    // 默认折叠：只有使用者点击才展开 / 缩回。
     var expanded by remember { mutableStateOf(false) }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,

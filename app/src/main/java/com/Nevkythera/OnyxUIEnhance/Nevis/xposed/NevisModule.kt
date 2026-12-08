@@ -116,12 +116,9 @@ class NevisModule : XposedModule() {
         // ★ 自定义旋转动画（ra_，独立一套）：只负责**屏幕方向变化**时的整屏旋转。
         //   ScreenRotationHooks hook AnimationUtils#loadAnimation，仅白名单命中 screen_rotate_* 才替换。
         //
-        //   【修复 v0.4.51「两套打架 / 跨activity被覆盖」】RotationTransitHooks 不再注册：
-        //   它此前与 ActivityTransitionAnimHooks 同挂 AppTransition#loadAnimation 的 transits 6/7
-        //   （"跨 Activity 打开/关闭"窗口转场）。旋转开关一开，它就抢走 6/7 并令 at_ 主动让位，
-        //   导致"跨activity始终播旋转动画、把自定义跨activity动画覆盖"。而 transits 6/7 本就是
-        //   自定义跨activity动画(at_)的私有职责，屏幕旋转走的是完全不同的 ScreenRotationAnimation。
-        //   撤销该 hook 后两套作用域彻底分离、互不干扰：
+        //   RotationTransitHooks 不注册：屏幕旋转走 ScreenRotationAnimation，与
+        //   ActivityTransitionAnimHooks 负责的 transits 6/7（跨 Activity 窗口转场）作用域不同，
+        //   两套机制互不干扰：
         //     · transits 6/7（跨 Activity 打开/关闭窗口转场）→ ActivityTransitionAnimHooks(at_)
         //     · 屏幕方向变化的整屏旋转                       → ScreenRotationHooks(ra_)
         //   RotationTransitHooks.kt 保留源码供后续指示参考，但不再安装、不产生任何效果。

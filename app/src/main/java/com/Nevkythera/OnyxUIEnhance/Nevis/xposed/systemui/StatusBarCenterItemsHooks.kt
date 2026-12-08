@@ -70,7 +70,7 @@ import java.util.WeakHashMap
  * 246 对 PhoneStatusBarView **整棵树**无差别归一，其中第 1 层会把所有 TextView 的
  * gravity 改成 `CENTER_VERTICAL`，第 5 层再按边界中心施加 `translationY`。状态栏里
  * 的文字容器（heads-up 通知弹出时显示的应用名称、电池百分比等）本来就是**贴容器
- * 顶部绘制**、且 View 高度大于文字高度，被这两层处理后文字整体下移 —— 用户描述
+ * 顶部绘制**、且 View 高度大于文字高度，被这两层处理后文字整体下移 —— 使用者描述
  * 为「文本的顶端被认成了中点」。
  *
  * 本版收紧范围：
@@ -118,7 +118,7 @@ import java.util.WeakHashMap
  *   `applyIconStates()` 通过 `ViewState.applyToView(View)` 给容器 / 子图标动态写
  *   `translationY`（AOD、折叠过渡）。250 用布局中心算 `delta`，对 ROM 已经用
  *   `translationY` 平移过的容器**再平移一次**；写入时又用「首次记录的旧值 + delta」
- *   把 ROM 动态值整个抹掉 —— 两层叠加，dot 被推到中心以下，即用户说的「偏下」。
+ *   把 ROM 动态值整个抹掉 —— 两层叠加，dot 被推到中心以下，即使用者说的「偏下」。
  *
  * 252 改成**与 ROM 动态 translationY 正交**的算法：
  *  1. `romTy = v.translationY - appliedDelta[v]` —— 从当前值里扣掉我们自己上次
@@ -147,7 +147,7 @@ import java.util.WeakHashMap
  *
  * ## 314 修复：折叠小圆点本身位置正常，本功能不该碰它（彻底排除）
  *
- * 用户实证反馈：折叠小圆点（dot）在未启用本功能时位置就是正常的，是我们"居中"
+ * 使用者实证反馈：折叠小圆点（dot）在未启用本功能时位置就是正常的，是我们"居中"
  * 逻辑把它推歪了。smali 复核印证：
  * - `StatusBarIconView.onDraw()` 的 dot 圆心是 `(mStatusBarIconSize/2, getHeight()/2)`，
  *   即**子 View 自身几何中心**；
@@ -418,7 +418,7 @@ object StatusBarCenterItemsHooks {
      * ★258 根因：旧版只识别第 1 类，第 2 类 `StatusIconContainer` 的子 View（含 dot）
      * 未被排除 → 被当普通图标施加几何补偿 `translationY`，与 ROM 折叠动画的动态
      * translationY 叠加打架：ROM 未平移时 delta≈0 看似正常，一旦动画写入位移就错位
-     * （即用户说的「有时又是好的 / 显示在状态栏下面」）。两类容器统一走 geoOnly 后，
+     * （即使用者说的「有时又是好的 / 显示在状态栏下面」）。两类容器统一走 geoOnly 后，
      * 容器整体居中 + 子 View 一律跳过，两个折叠圆点都归位。
      */
     private fun isFoldableIconContainer(v: View): Boolean {

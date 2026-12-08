@@ -35,7 +35,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.rememberPressRadiusPu
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
 
 /**
- * 分段选择卡片：一行 N 个互斥选项，供用户在两/三种取值方式间直接切换。
+ * 分段选择卡片：一行 N 个互斥选项，供使用者在两/三种取值方式间直接切换。
  *
  * ## v394：分段按钮形态复用 CSE vc443（ScopeActivity 的 ButtonGroup）
  *
@@ -134,7 +134,7 @@ fun SegmentedChoiceWidget(
                             ToggleButton(
                                 checked = selected,
                                 onCheckedChange = { checked ->
-                                    // 互斥语义：只对「从未选 → 选中」响应，点已选项不回退。
+                                    // 互斥语义：只对「从未选 → 选中」响应，点已选项不调整。
                                     if (checked && !selected) {
                                         tick()
                                         onSelect(index)

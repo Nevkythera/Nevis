@@ -138,7 +138,7 @@ internal fun rasterizeDrawable(drawable: Drawable): Painter {
 /**
  * 从系统已安装应用取图标，转成 Compose [Painter]。
  *
- * 走 `PackageManager.getApplicationIcon` —— 这就是用户在系统桌面看到的那枚图标
+ * 走 `PackageManager.getApplicationIcon` —— 这就是使用者在系统桌面看到的那枚图标
  * （自适应图标 / 自定义主题图标包 / 普通 bitmap 都按系统方式解析）。
  *
  * 取不到（包未安装、图标缺失等）时返回 null，调用方自己决定 fallback

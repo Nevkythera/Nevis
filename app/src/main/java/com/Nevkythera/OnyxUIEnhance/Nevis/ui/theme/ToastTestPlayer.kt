@@ -24,12 +24,12 @@ import kotlinx.coroutines.launch
  * - [Phase.EGG_DONE]：彩蛋播完。此后再点测试按钮 → 仅弹「这里什么也没有」；
  *   下次启动应用 [resetForNewLaunch] 复位回 NORMAL。
  *
- * ## 节拍 / 停留（本轮调整）
+ * ## 节拍 / 停留（本次调整）
  * - 前三行：**一次性一起显示**，每条仅停留 [FIRST_BATCH_DURATION_MS]=5s；
  * - 第四行起：每条停留 [REST_DURATION_MS]=15s、每隔 [REST_INTERVAL_MS]=4s 显示一条；
  * - 走 M3eToast 的 special 通道（durationMs>0），普通 toast 的 2s/3.5s 不受影响。
  *
- * ## 彩蛋检测起点（本轮调整）
+ * ## 彩蛋检测起点（本次调整）
  * 一开始连续点击**不触发**；仅当 NORMAL 播放投递到**第 4 条 toast** 时
  * [detectionActive] 才置位，此后 [CLICK_WINDOW_MS] 内累计点击 >= [EGG_CLICK_THRESHOLD]
  * 才触发彩蛋。[detectionActive] 一经置位即保持（重播不清零），直到彩蛋触发或冷启动复位。

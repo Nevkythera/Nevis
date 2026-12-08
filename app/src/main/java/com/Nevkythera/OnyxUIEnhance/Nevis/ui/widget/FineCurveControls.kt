@@ -90,7 +90,7 @@ fun MutableList<StableEntry>.addFineModeSwitch(
             options = listOf(labels.overall, labels.fine),
             selectedIndex = draft[FineCurve.modeKey(prefix)].coerceIn(0, 1),
             onSelect = { set(FineCurve.modeKey(prefix), it) },
-            // 本轮要求：总体/精细分段开关所在卡片不要标题与说明文案，仅保留分段按钮。
+            // 本次要求：总体/精细分段开关所在卡片不要标题与说明文案，仅保留分段按钮。
             // showText=false 影响全部五个动画界面（它们共用本 helper）。
             showText = false,
         )

@@ -167,7 +167,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryRunnable;
  *
  * <h2>229：★★ 跟踪源改为「跟随模糊半径动态下沉」（回到原 0.2.47 的信号）</h2>
  *
- * 用户判断：v213~v215 那套「QS / shade 展开回调 + qsSession / qsCollapseLatch 状态机」
+ * 使用者判断：v213~v215 那套「QS / shade 展开回调 + qsSession / qsCollapseLatch 状态机」
  * 合成出来的线性进度作为**应用窗口缩放的跟踪源并不好**。原 0.2.47 跟的是 ROM 自己
  * 算出来的**全局 shade 模糊半径**，本版改回这个权威信号。
  *
@@ -221,11 +221,11 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryRunnable;
  * v203/204 篡改这个参数正是「壁纸层严重错位」的根因。
  *
  * <p><b>兜底</b>：若 ROM 未启用 shade blur / zoom hook 未命中（{@code blurZoomSeen=false}），
- * {@link #computeValue()} 自动回退到 v215 的 QS 展开状态机，功能不至于全废。
+ * {@link #computeValue()} 自动调整到 v215 的 QS 展开状态机，功能不至于全废。
  *
  * <p><b>不动的部分</b>：framework 侧 {@code FrameworkWindowSink} 的 v212 渲染路径
  * （16ms 驱动 + 显式 Transaction.apply + visualProgress 插值、driveRunnable /
- * finishDrive 状态机、白名单、缩放公式）一字不改 —— 用户已确认下拉 / 上滑动画达标；
+ * finishDrive 状态机、白名单、缩放公式）一字不改 —— 使用者已确认下拉 / 上滑动画达标；
  * 它的 {@code installSessionHook()} 继续保持「只抓 WMS 引用、绝不读 args[1]」，
  * 以便在 framework 侧彻底隔离 Launcher3 的桌面景深调用。
  */
@@ -345,7 +345,7 @@ public final class ShadeAppSinkSystemUIHooks {
         }
         wasEnabled = true;
         // 【229】主进度源是 ROM 全局 shade 模糊半径归一化值（跟随弹簧动画，逐帧平滑）；
-        // blurZoomSeen=false 时才回退到【215】QS/shade 持久状态机作兜底。
+        // blurZoomSeen=false 时才调整到【215】QS/shade 持久状态机作兜底。
         float value = computeValue();
         // 【210】完全相同的值不重发。原逻辑的 delta 检查带 `value > 0.0f` 条件，
         // 收起态 0→0 从不节流；ROM 若每帧回调 onPanelExpansionChanged，就会变成
@@ -395,7 +395,7 @@ public final class ShadeAppSinkSystemUIHooks {
             valueSrc = "blur_radius";
             return clamp(blurZoom, 0.0f, 1.0f);
         }
-        // 兜底：ROM 未启用 shade blur / zoom hook 未命中时，回退到 215 的 QS 展开状态机。
+        // 兜底：ROM 未启用 shade blur / zoom hook 未命中时，调整到 215 的 QS 展开状态机。
         float qs = clamp(qsExpansion, 0.0f, 1.0f);
         float shade = clamp(shadeExpansion, 0.0f, 1.0f);
 
@@ -419,7 +419,7 @@ public final class ShadeAppSinkSystemUIHooks {
             valueSrc = "qs_collapse_hold";
             return 0.0f;
         }
-        // ④ 纯通知面板下拉（本轮从未展开 QS）。
+        // ④ 纯通知面板下拉（本次从未展开 QS）。
         valueSrc = "shade";
         return shade;
     }

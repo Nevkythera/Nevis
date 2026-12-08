@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
  * 这比"看 /system/bin/su 文件是否存在"可靠得多 —— 后者在多数现代机型上都不存在。
  *
  * ## 文案约定
- * 本对象是**纯 Kotlin 工具类（无 Context）**，因此所有面向用户的文案一律以
+ * 本对象是**纯 Kotlin 工具类（无 Context）**，因此所有面向使用者的文案一律以
  * 字符串资源 ID（`@StringRes`）形式返回，由 Compose 层用 `stringResource` 解析，
  * 避免把中文硬编码在逻辑层。
  *

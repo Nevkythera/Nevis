@@ -19,11 +19,11 @@ import androidx.compose.ui.platform.LocalView
  *
  * ## 为什么之前的方案「切换开关没震动」
  *
- * v0.1.107 用的是单一 `Vibrator.vibrate(12ms, DEFAULT_AMPLITUDE)`：
+ * 用的是单一 `Vibrator.vibrate(12ms, DEFAULT_AMPLITUDE)`：
  *  - 12ms 低于不少 ROM vibrator HAL 的最短有效时长，被直接吞掉；
  *  - `DEFAULT_AMPLITUDE` 在部分实现里等价于「无幅度」。
  * 而 CSE 用的 `LocalHapticFeedback` / `View.performHapticFeedback` 走**系统触感**
- * 通道，一旦用户在系统设置里关掉「触感反馈」（HAPTIC_FEEDBACK_ENABLED=0），
+ * 通道，一旦使用者在系统设置里关掉「触感反馈」（HAPTIC_FEEDBACK_ENABLED=0），
  * 这两条都会静默 —— 单靠任何一条都不保险。
  *
  * ## 本实现

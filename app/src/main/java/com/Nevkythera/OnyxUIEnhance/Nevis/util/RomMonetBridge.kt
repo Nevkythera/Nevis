@@ -15,7 +15,7 @@ import org.json.JSONObject
  *
  * ## 背景（为什么必须写这一层）
  *
- * 目标 ROM（crDroid Android 11 / Onyx）把 Android 12 的 Monet 引擎**移植**到了
+ * 目标 ROM（OnyxUI Android 11 / Onyx）把 Android 12 的 Monet 引擎**移植**到了
  * Android 11：SystemUI 里带着 `com.android.systemui.monet.ColorScheme`、
  * `ThemeOverlayController#applyMonet/resolveMonetSeed`。
  *
@@ -51,7 +51,7 @@ object RomMonetBridge {
 
     /** 种子色来源（界面上可展示，便于判断"有没有真的对上系统"）。 */
     enum class SeedOrigin {
-        /** 用户自定义。 */
+        /** 使用者自定义。 */
         CUSTOM,
 
         /** ROM 的取色覆盖包（A12 标准键 / ROM 自定义键）—— 与系统同一口径。 */

@@ -2,7 +2,7 @@
 
 > 一个针对 OnyxUI 最终版本的 Xposed 增强模块，基于现代 **libxposed API 102** 构建。
 
-Nevis 面向 Android 11（API 30）的类原生 ROM（如 crDroid / OnyxUI），对**系统界面（SystemUI）、桌面（Launcher3）、设置、时钟、Framework** 等多个进程进行深度定制，提供取色、动画、图标、状态栏、锁屏等大量可配置项。所有功能均为开关式，默认关闭，关闭时零侵入。
+Nevis 面向 Android 11（API 30）的 OnyxUI，对**系统界面（SystemUI）、桌面（Launcher3）、设置、时钟、Framework** 等多个进程进行深度定制，提供取色、动画、图标、状态栏、锁屏等大量可配置项。所有功能均为开关式，默认关闭，关闭时零侵入。
 
 ---
 
@@ -24,7 +24,7 @@ Nevis 面向 Android 11（API 30）的类原生 ROM（如 crDroid / OnyxUI），
 - **杂项**：全屏手势栏、免打扰、隐藏标志位等修复与增强。
 
 ### Framework / 设置 / 时钟
-- **禁用 FLAG_SECURE**：允许在标记为隐私的界面截图/录屏，并关闭 Android 14+ 截图检测、Android 15+ 录屏检测（照搬 LSPosed/DisableFlagSecure 的 AOSP 实现，仅保留类原生分支）。
+- **禁用 FLAG_SECURE**：允许在标记为隐私的界面截图/录屏，并关闭 Android 14+ 截图检测、Android 15+ 录屏检测（照搬 LSPosed/DisableFlagSecure 的 AOSP 实现）。
 - **全屏沉浸修复**：hook `forcesImmersive`，修复全屏状态下状态栏/导航栏异常折叠的问题（`fix_fullscreen_collapse_bars`）。
 - 设置主页入口定制、桌面时钟（DeskClock）增强。
 
@@ -34,7 +34,7 @@ Nevis 面向 Android 11（API 30）的类原生 ROM（如 crDroid / OnyxUI），
 
 ## 环境要求
 
-- **Android 11（API 30）** 的类原生 ROM，OnyxUI 版本建议 `v1.10.25+`
+- **Android 11（API 30）** 的 OnyxUI，版本建议 `v1.10.25+`
 - **LSPosed**（或兼容 libxposed API 102 的框架），`minApiVersion=102`
 - 已获取 Root 权限
 

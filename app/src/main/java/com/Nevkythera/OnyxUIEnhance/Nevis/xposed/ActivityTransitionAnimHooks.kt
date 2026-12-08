@@ -54,7 +54,7 @@ import java.lang.reflect.Field
  * `AppTransition#loadAnimation` 是全转场汇聚点（逐窗口调用、内部十几个分支），早先在里面
  * 手写的 keyguard flags / 半透明遍历 / 旋转检测既繁琐又没命中问题。现改为直接调用 framework
  * 自己的 `AppTransitionController.isTransitWithinTask(transit, task)` 作为唯一范围 gate：
- * 它仅在「本轮 opening/closing 全部属于同一 Task、且无 changing container」时对标准
+ * 它仅在「本次 opening/closing 全部属于同一 Task、且无 changing container」时对标准
  * ACTIVITY_OPEN/CLOSE(6/7) 返回 true，天然覆盖三种作用域——
  *   - 同一 Activity 旋转（relaunch，mChangingContainers 非空）→ false，放行原生旋转；
  *   - 同一应用内跨 Activity（同 Task，transit 6/7）→ true，应用我们的动画；
@@ -148,7 +148,7 @@ object ActivityTransitionAnimHooks {
     private fun switchOn(module: XposedModule): Boolean {
         val master = readBool(module, NevisConfig.KEY_MASTER_SWITCH, true)
         val enabled = readBool(module, NevisConfig.KEY_CUSTOM_ACTIVITY_TRANSITION, false)
-        // 【修复 v0.4.51】移除"旋转开关开启时让位"的旧逻辑（原 && !rotationOn）。
+        // 移除"旋转开关开启时让位"的旧逻辑。
         //   transits 6/7（跨 Activity 打开/关闭窗口转场）本就是本 hook(at_) 的私有职责；
         //   旋转动画已撤销对 6/7 的接管（RotationTransitHooks 不再安装），只保留整屏旋转
         //   (ScreenRotationHooks)。两者作用域物理分离，本 hook 不再需要为旋转让位——
@@ -164,7 +164,7 @@ object ActivityTransitionAnimHooks {
      *  - CLOSE_PAR  : 退出·下层页回正（配角）
      * 每段完整独立：贝塞尔 4 点 + 时长（1~2000ms，已取消跟随系统档）。
      *
-     * v0.4.53：每段再带旋转角 + 旋转/缩放共用锚点（与 ScreenRotationHooks 同构）。
+     * 每段再带旋转角 + 旋转/缩放共用锚点（与 ScreenRotationHooks 同构）。
      * 旋转角=绝对角度、正数跟随系统方向（不叠加系统默认）；锚点=-3x~3x 倍率偏移。
      */
     private data class Seg(
@@ -236,7 +236,7 @@ object ActivityTransitionAnimHooks {
             if (customType != 0) return original
 
             // ★ 唯一范围 gate：framework 原生 AppTransitionController.isTransitWithinTask。
-            //   框架用它判断「本轮 opening/closing 是否全在同一 Task、且无 changing container」：
+            //   框架用它判断「本次 opening/closing 是否全在同一 Task、且无 changing container」：
             //     - 同 Task 跨 Activity(6/7)        → true，接管为我们的动画；
             //     - 同 Activity 旋转(relaunch)       → false，交回原生 ScreenRotationAnimation；
             //     - 跨 Task / keyguard / 半透明       → false，交回原生。
@@ -264,7 +264,7 @@ object ActivityTransitionAnimHooks {
      * 当前屏幕真实像素 (宽, 高)，随横竖屏旋转而交换。
      * 优先从转场参数里的 container → DisplayContent → Display#getRealSize 读取
      * （system_server 的 Resources.getSystem() 旋转后未必即时刷新，Display 更可靠）；
-     * 全失败再回退系统 displayMetrics。fail-safe 回 (1080, 1920)。
+     * 全失败再调整系统 displayMetrics。fail-safe 回 (1080, 1920)。
      */
     private fun currentScreenPx(args: List<Any?>): Pair<Int, Int> {
         val fromDisplay = runCatching {
@@ -306,7 +306,7 @@ object ActivityTransitionAnimHooks {
      * 无需手动获取 uid / 包名。跨 App（不同 Task）、跨 Task、同 Activity 旋转
      * （relaunch 时 mChangingContainers 非空）全部在此挡回，交回系统原生动画。
      *
-     * 目标 task 取法：从本轮 mOpeningApps 的第一个 ActivityRecord.getTask()；
+     * 目标 task 取法：从本次 mOpeningApps 的第一个 ActivityRecord.getTask()；
      * 取不到则退回 mClosingApps。任一依赖反射失败一律返回 false（fail-safe，绝不误伤）。
      */
     private fun isSameTaskActivityTransition(args: List<Any?>, transit: Int): Boolean = runCatching {
@@ -319,7 +319,7 @@ object ActivityTransitionAnimHooks {
         val dc = invokeNoArg(container, "getDisplayContent") ?: return@runCatching false
         // controller 实例：DisplayContent.mAppTransitionController
         val controller = getFieldAny(dc, "mAppTransitionController") ?: return@runCatching false
-        // 目标 task：本轮任一参与转场 Activity 的 task。
+        // 目标 task：本次任一参与转场 Activity 的 task。
         val task = firstTaskOf(dc) ?: return@runCatching false
         method.invoke(controller, transit, task) as? Boolean == true
     }.getOrDefault(false)
@@ -459,7 +459,7 @@ object ActivityTransitionAnimHooks {
         // 精细调节：5 路独立曲线（key 程序生成，不占 ConfigStore 注册位）。总体模式行为不变。
         val fc = FineCurve.resolve({ k, d -> readInt(module, k, d) }, seg.prefix, duration.toInt())
 
-        // ---- 旋转 + 锚点（v0.4.53：复用 ScreenRotationHooks 写法）----
+        // ---- 旋转 + 锚点（复用 ScreenRotationHooks 写法）----
         // 锚点 = 相对自身中心的倍率偏移：0=中心(0.5)，±100=±1 倍自身宽高，范围 -3x~3x（±300）；
         // 旋转与缩放共用本段锚点作为 pivot，位移仍按屏幕倍率独立计算。
         val pivotX = 0.5f + readInt(module, seg.pivotX, 0).coerceIn(-300, 300) / 100f
@@ -489,7 +489,7 @@ object ActivityTransitionAnimHooks {
         }
 
         val set = AnimationSet(false)
-        // ★ v0.4.78 关键修复：绝不调用 AnimationSet#setDuration()。
+        // ★ 关键修复：绝不调用 AnimationSet#setDuration()。
         //   AOSP AnimationSet.setDuration() 会打上 PROPERTY_DURATION_MASK，播放前
         //   propagateProperties() 据此把【每个】子动画的 duration 强制覆盖成 set 的 duration。
         //   alpha 淡变单独算出的时长（mainFadeMs / fadeMs = 不透明度播放速度）因此被吞掉 ——
@@ -511,7 +511,7 @@ object ActivityTransitionAnimHooks {
         if (isMain) set.zAdjustment = Animation.ZORDER_TOP
 
         // 旋转：绝对角度（不叠加系统默认），enter 层 角→0 / exit 层 0→角；绕本段锚点旋转，
-        // 与缩放共用同一 pivot（v0.4.53，与 ScreenRotationHooks 严格同构）。角度 0 则不加动画。
+        // 与缩放共用同一 pivot（与 ScreenRotationHooks 严格同构）。角度 0 则不加动画。
         if (effectiveAngle != 0f) {
             val rotate = RotateAnimation(
                 rotFrom, rotTo,
@@ -600,7 +600,7 @@ object ActivityTransitionAnimHooks {
         }
         // ★ 动画添加顺序 = 矩阵复合层级：framework AnimationSet 倒序遍历子动画，Transformation.compose 用 preConcat ⇒ 【最后 add 者最外层、最后作用于点】。
         //   故 translate 必须【最后】add，使复合矩阵 M = T·(S·R·A)：旋转/缩放绕锚点（不动点）先作用，整体位移 T 最后作用 → 位移把窗口连同锚点一起搬走。
-        //   （v0.4.75 修正：旧注释误作「最早 add 者最后作用于点」，把 translate 放第一，
+        //   （修正：旧注释误作「最早 add 者最后作用于点」，把 translate 放第一，
         //     导致位移最内层先作用、锚点固定在屏幕中心不随窗口走。）
         //   精细模式：X/Y 各自独立曲线与速率，拆成两条 TranslateAnimation（仍都在最后 add）。
         if (fc.isFine) {

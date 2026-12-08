@@ -11,15 +11,15 @@ plugins {
 android {
     namespace = "com.Nevkythera.OnyxUIEnhance.Nevis"
     compileSdk = 36
-    // 离线沙箱内只安装了 36.0.0，显式指定避免 AGP 回落到默认的 35.0.0
+    // 显式指定 buildToolsVersion，避免 AGP 回落到默认的 35.0.0
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
         applicationId = "com.Nevkythera.OnyxUIEnhance.Nevis"
-        // ★ 目标 ROM 是 Android 11（API 30）的 crDroid —— 最低与目标都钉在 30。
+        // ★ 目标平台为 Android 11（API 30），最低与目标版本均设为 30。
         //
         //   minSdk 30：模块 APK 自身也必须能装进 Android 11 设备。
-        //   targetSdk 30：不声明比目标 ROM 更高的 target，避免 Android 12+ 才有的
+        //   targetSdk 30：不声明更高的 target，避免 Android 12+ 才有的
         //     行为变更（如 SplashScreen API、Monet 系统取色）在编译期被引入。
         minSdk = 30
         targetSdk = 30
@@ -78,7 +78,7 @@ android {
         //
         // ★ 必须关掉 `ExpiredTargetSdkVersion`：
         //   它是 Google Play 的上架要求（target SDK ≥ 33），而本模块**不上架 Play**，
-        //   且目标 ROM 就是 Android 11 —— targetSdk 必须钉在 30（抬到 33 会让
+        //   且目标平台就是 Android 11 —— targetSdk 必须钉在 30（抬到 33 会让
         //   Android 12+ 的行为变更在 A11 设备上以兼容模式跑偏，且引入编译期
         //   SplashScreen / Monet 等 A12 符号，正是本模块要避开的东西）。
         //
@@ -161,7 +161,7 @@ dependencies {
 //    最低要求 Android 13（API 33）。本模块 minSdk=30，直接删库；顶栏/底栏改为
 //    **莫奈取色的不透明大色块**（见 ui/theme/BarSurface.kt）。
 //  · com.github.skydoves:colorpicker-compose —— 自定义取色盘：曾为指纹 Ripple 页
-//    照搬 CSE 的 HSV 对话框而于 v0.4.79 引入；v0.5.0 删除该动效后依赖一并移除。
+//    照搬 CSE 的 HSV 对话框；相关动效移除后依赖一并移除。
 //  · androidx.navigation:navigation-compose —— 本模块的二级页沿用 CSE 的
 //    PanelActivity（独立 Activity）方案，不用应用内 NavHost。
 //  · androidx.palette:palette-ktx —— 旧 HSV 取色器，已被 vendored material-kolor

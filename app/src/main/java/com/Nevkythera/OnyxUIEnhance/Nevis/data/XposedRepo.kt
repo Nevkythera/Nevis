@@ -86,7 +86,7 @@ class XposedRepo private constructor(context: Context) {
         /**
          * ★ v298 起 Hook 存活判定 = 框架权威数据 [XposedService.runningTargets]。
          *
-         * v294~v297 依次试过"临时 PONG 接收器 / 常驻 PONG / 文件心跳"，在用户这台
+         * v294~v297 依次试过"临时 PONG 接收器 / 常驻 PONG / 文件心跳"，在使用者这台
          * ROM 上全部误报"未响应"：Hook→App 广播不可达、Hook 侧写文件失败/被清。
          * 根因是这些都依赖**被 hook 进程主动上报**，通道一断就全是"未响应"。
          *
@@ -134,7 +134,7 @@ class XposedRepo private constructor(context: Context) {
 
     /**
      * pending 区（`nevis_pending`）：待确认的配置改动，只存本地。
-     * Hook 侧不可见；用户在 [com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity]
+     * Hook 侧不可见；使用者在 [com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity]
      * 确认后才合并进 [localPrefs] + 远程。
      */
     fun pendingPrefs(): SharedPreferences =
@@ -148,7 +148,7 @@ class XposedRepo private constructor(context: Context) {
      *
      * 整机重启 / 杀进程前必须调用：[setBoolean] 等写入用的是 androidx `edit {}`，
      * 默认走 `apply()` 异步写盘；紧接着 `su -c reboot` 会直接杀掉 zygote，异步写盘
-     * 可能来不及，刚提交的值在重启后又变回旧值 —— 正是用户反馈的「点了重启系统，
+     * 可能来不及，刚提交的值在重启后又变回旧值 —— 正是使用者反馈的「点了重启系统，
      * 改动还是不生效」。空 edit + `commit = true` 会让 SharedPreferencesImpl 把内存里
      * 的全部改动同步写盘并返回，成本极低；pending 区也一并 flush（clear 也走 apply）。
      */
@@ -231,7 +231,7 @@ class XposedRepo private constructor(context: Context) {
                         s.getRemotePreferences(REMOTE_PREFS_NAME)
                     }.getOrNull()
 
-                    // 把本地已有的配置推一份到远程，保证首次启用时 Hook 侧能读到用户设置
+                    // 把本地已有的配置推一份到远程，保证首次启用时 Hook 侧能读到使用者设置
                     syncAllToRemote()
 
                     info = buildInfo(s)
@@ -387,7 +387,7 @@ class XposedRepo private constructor(context: Context) {
      * ## 判定口径（v298 重写 = 框架权威数据 [XposedService.runningTargets]）
      * runningTargets 是框架维护的"当前已注入本模块且正在运行的目标进程"清单，每条含
      * processName / pid / loadedVersionCode。App 通过 binder 直接查询，**不依赖被 hook
-     * 进程主动上报**（广播/文件/日志三条通道在用户 ROM 上都不可靠，见 companion 注释）。
+     * 进程主动上报**（广播/文件/日志三条通道在使用者 ROM 上都不可靠，见 companion 注释）。
      *
      * 对每个静态作用域 [ScopeTarget]：
      *  - **system_server（系统框架）特殊**：它就是框架服务的宿主，服务能绑定即证明 Hook 生效，
@@ -397,7 +397,7 @@ class XposedRepo private constructor(context: Context) {
      *      它们理应一直在跑，缺席即 Hook 没挂上 → 判未响应；
      *    · 非常驻（settings / deskclock）—— 只是当前没启动，不误报。
      *  - 清单中有但 [HookedTarget.loadedVersionCode] < 当前模块版本 → 代码是旧的、
-     *      模块更新后尚未重载 → 判未响应（提示用户重启作用域）。
+     *      模块更新后尚未重载 → 判未响应（提示使用者重启作用域）。
      *
      * ## 安全阀
      *  - 服务未绑定（模块未激活）→ 空表，状态卡走"未激活"态，不显示黄卡；
@@ -449,7 +449,7 @@ class XposedRepo private constructor(context: Context) {
             //        通道已被 probeBuild(nevis_build.txt) 长期验证可用。读到即以它为准。
             //     ② runningTargets 里 system_server/android 的 loadedVersionCode（读不到①时兜底）。
             //     ③ 常驻进程（systemui/launcher）版本落后 —— "模块整体更新但没重启"的旁证。
-            //   全部信号都读不到 → 回退"服务绑定即响应"（保留冷启动防误报兜底）。
+            //   全部信号都读不到 → 调整"服务绑定即响应"（保留冷启动防误报兜底）。
             if (scope == ScopeTarget.SYSTEM_SERVER) {
                 val stampVer = readSystemServerStamp()
                 val rtVer = versionByProcess["system_server"] ?: versionByProcess[SYSTEM_SERVER_PACKAGE]
@@ -597,7 +597,7 @@ class XposedRepo private constructor(context: Context) {
 
     /**
      * 读取 system_server 的 hook 在 NevisModule.onSystemServerStarting 写入的版本戳文件。
-     * 内容是纯数字 versionCode。读不到或格式异常返回 null，让 [probeAliveScopes] 回退到
+     * 内容是纯数字 versionCode。读不到或格式异常返回 null，让 [probeAliveScopes] 调整到
      * runningTargets 旁证判定。用 File.readText + trim + toLongOrNull，避免换行/空格干扰。
      */
     private fun readSystemServerStamp(): Long? = runCatching {
@@ -607,7 +607,7 @@ class XposedRepo private constructor(context: Context) {
     /**
      * 向框架**申请作用域**（首页作用域缺失卡片的点击动作）。
      *
-     * LSPosed 收到后会弹审批对话框让用户确认；通过/拒绝都在 [onApproved] /
+     * LSPosed 收到后会弹审批对话框让使用者确认；通过/拒绝都在 [onApproved] /
      * [onFailed] 回调（保证切回**主线程**）。
      */
     fun requestScope(

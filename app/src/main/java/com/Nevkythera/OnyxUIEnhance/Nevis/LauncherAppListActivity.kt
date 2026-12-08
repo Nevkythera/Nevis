@@ -164,7 +164,7 @@ private fun SwipeKillAppListPage(
     }
 
     var query by remember { mutableStateOf("") }
-    // 已勾选的应用始终可见：即使被搜索词过滤掉，用户也能取消勾选。
+    // 已勾选的应用始终可见：即使被搜索词过滤掉，使用者也能取消勾选。
     val filteredApps = remember(displayApps, query, selected) {
         val list = displayApps ?: return@remember null
         val q = query.trim().lowercase()
@@ -185,7 +185,7 @@ private fun SwipeKillAppListPage(
     }
 
     // 估算「首屏可见应用行数」：仅这些行做逐层淡入动画，其余（需下滑才看到）直接显示，
-    // 避免用户往下列表时还要等控件一个个淡入。屏幕高度 - 大标题栏/状态栏(~120dp) -
+    // 避免使用者往下列表时还要等控件一个个淡入。屏幕高度 - 大标题栏/状态栏(~120dp) -
     // 搜索框(~72dp) - 底部留白，每行约 64dp。
     val density = LocalDensity.current
     val visibleRows = with(density) {
@@ -338,9 +338,9 @@ private fun AppSearchField(
 }
 
 /**
- * 读取可勾选的应用：只保留**用户应用**，并排除系统桌面与模块自身。
+ * 读取可勾选的应用：只保留**使用者应用**，并排除系统桌面与模块自身。
  *
- * 与 CSE 不同：这里**不提供**「显示系统应用」开关 —— 用户明确要求列表不显示
+ * 与 CSE 不同：这里**不提供**「显示系统应用」开关 —— 使用者明确要求列表不显示
  * 系统应用以及系统桌面。系统桌面用 `ACTION_MAIN + CATEGORY_HOME` 解析出的包名集合
  * 全覆盖排除（含第三方桌面，避免把桌面自己划走），并显式排除 `com.android.launcher3`。
  */

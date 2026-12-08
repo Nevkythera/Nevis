@@ -31,7 +31,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
  *
  * 正文先写「将重启以下作用域」，随后逐行列出各作用域包名（一个包名一行）；
  * 若清单含系统框架（system_server），末尾再补一行红色强调小字提示「确认后将重启设备」。
- * 用户确认后由调用方用 root 直接重启对应进程（system_server 走整机重启）以重新注入 Hook。
+ * 使用者确认后由调用方用 root 直接重启对应进程（system_server 走整机重启）以重新注入 Hook。
  */
 @Composable
 fun HookRepairConfirmDialog(

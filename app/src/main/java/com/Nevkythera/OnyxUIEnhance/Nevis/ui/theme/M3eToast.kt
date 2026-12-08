@@ -54,14 +54,14 @@ import kotlin.math.max
 /** 通知停留时长。 */
 private const val DURATION_SHORT_MS = 2000L
 private const val DURATION_LONG_MS = 3500L
-/** 出场动画时长：向右逐渐加速滑出（上轮 150ms 太快、几乎一闪而过，本轮放慢到 280ms）。 */
+/** 出场动画时长：向右逐渐加速滑出（上轮 150ms 太快、几乎一闪而过，本次放慢到 280ms）。 */
 private const val EXIT_ANIM_MS = 280L
 /**
  * 出场缓动：更强的"慢起快收"加速曲线。
  * 相比 FastOutLinearInEasing(0.4,0,1,1)，起点更平缓（x1=0.7），后段加速更陡 → 设计要求"起点慢、整体快"。
  */
 private val ToastExitEasing = CubicBezierEasing(0.7f, 0f, 1f, 1f)
-/** 卡片圆角：外观退回上一版的 14dp（本轮早前的 10.5dp 连接样式已撤销）。 */
+/** 卡片圆角：外观退回先前版本的 14dp（本次早前的 10.5dp 连接样式已撤销）。 */
 private val TOAST_CORNER = 14.dp
 
 /**
@@ -201,7 +201,7 @@ fun M3eToastOverlay() {
     // 根 Box 仅用于把列表锚定到底部居中。Box 无 pointerInput/clickable，不拦截触摸：
     // 卡片之外的空白区域点击会穿透到底层 content()（设计要求"触摸仅在 toast 卡片内"）。
     // ★ 实时监测 FAB 可见性（NevisPage 进程级上报），有 FAB 时整叠上移到 FAB 之上（88dp），
-    //   无 FAB 时贴回左下角（8dp，上一版位置）。animateDpAsState 提供连贯位移动画。
+    //   无 FAB 时贴回左下角（8dp，先前版本位置）。animateDpAsState 提供连贯位移动画。
     val fabVisible by BarLayoutRuntime.fabVisible
     val toastBottom by animateDpAsState(
         targetValue = if (fabVisible) 88.dp else 8.dp,
@@ -209,7 +209,7 @@ fun M3eToastOverlay() {
         label = "toastBottomClearance",
     )
 
-    // ★ 出屏销毁阈值（本轮要求）：多条 toast 从底部往上叠，顶部溢出屏幕后继续往上堆叠；
+    // ★ 出屏销毁阈值（本次要求）：多条 toast 从底部往上叠，顶部溢出屏幕后继续往上堆叠；
     //   当某张卡片的布局底边越过「屏幕顶部再往上 0.5×屏幕高度」时，直接销毁该控件。
     //   窗口高度按 px 实测（比 LocalConfiguration 的 dp 更准，含显示大小/折叠屏等变化）。
     //   用布局坐标（positionInWindow）而非 graphicsLayer 位移动画，避免入场/补位瞬间的抖动误判。
@@ -229,11 +229,11 @@ fun M3eToastOverlay() {
                 .wrapContentHeight(unbounded = true)
                 // bottom 由 fabVisible 实时驱动：有 FAB 上移到 88dp，无 FAB 贴回 8dp。
                 .padding(start = 16.dp, end = 16.dp, bottom = toastBottom),
-            verticalArrangement = Arrangement.spacedBy(8.dp), // 独立卡片间距（外观退回上一版）
+            verticalArrangement = Arrangement.spacedBy(8.dp), // 独立卡片间距
         ) {
             // ★ 保持普通 Column（不能换回 LazyColumn），一条改动同时满足三点：
             //   (1) 无滚动手势节点 → 卡片外/底部区域触摸穿透到底层 App（"触摸仅在卡片内"）；
-            //   (2) 无高度约束、无 clip → 多条 toast 占满屏幕时顶部自然溢出到屏幕外，不被压缩/阻挡（本轮反馈）；
+            //   (2) 无高度约束、无 clip → 多条 toast 占满屏幕时顶部自然溢出到屏幕外，不被压缩/阻挡（本次反馈）；
             //   (3) 增删位的连贯动画改由每张卡片内部的 reflowY 实现（见 SwipeableToastCard），等效原 animateItem。
             val gapPx = with(LocalDensity.current) { 8.dp.toPx() }
             val count = M3eToast.toasts.size
@@ -285,7 +285,7 @@ private fun SwipeableToastCard(
     var itemHeightPx by remember { mutableFloatStateOf(0f) }
     var dismissed by remember { mutableStateOf(false) }
 
-    // ★ 出屏自毁（本轮要求）：多条 toast 往上叠，顶部溢出屏幕后仍继续上移叠加；
+    // ★ 出屏自毁（本次要求）：多条 toast 往上叠，顶部溢出屏幕后仍继续上移叠加；
     //   当本卡片的**布局底边**越过 destroyTopPx（= 屏幕顶部再往上 0.5×屏高）时，直接销毁本控件。
     //   - 取 onGloballyPositioned 的布局坐标（positionInWindow），不含 graphicsLayer 的入场/补位
     //     位移动画 → 判定稳定，不会因瞬时回弹误判；
@@ -341,7 +341,7 @@ private fun SwipeableToastCard(
                 itemWidthPx = it.width.toFloat()
                 itemHeightPx = it.height.toFloat()
             }
-            // ★ 出屏检测（本轮要求）：读**布局坐标**底边（positionInWindow，不含 graphicsLayer
+            // ★ 出屏检测（本次要求）：读**布局坐标**底边（positionInWindow，不含 graphicsLayer
             //   的入场/补位位移动画 → 判定稳定），底边越过 destroyTopPx（屏幕顶部再上移 0.5×屏高）
             //   即置位 isOffscreen，由上面的 LaunchedEffect 销毁本控件。
             .onGloballyPositioned { coords ->

@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  主图标前景（v314 回退 v312 结构 + 主题属性动态取色）：
-    结构回退 v312：人物像素画（ic_main_person，含浅蓝圆底）原样保留不染色，
+  主图标前景（主题属性动态取色）：
+    结构：人物像素画（ic_main_person，含浅蓝圆底）原样保留不染色，
     N 字样（ic_main_cse 剪影）由 tint 染色。
 
-    ★ 取色改用**主题属性**（用户选定方案）：目标 ROM 是 crDroid Android 11
+    ★ 取色改用**主题属性**：目标平台是 Android 11
     （移植版 Monet），values-v31 的 @android:color/system_accent1_* 在 A11
     不存在、从不生效，此前 N 一直是烘焙固定色。改为 tint="?android:attr/colorAccent"：
     launcher 以自身主题 inflate 自适应图标，若 ROM 的 Monet 移植会覆盖

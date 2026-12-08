@@ -582,7 +582,7 @@ public final class DeskClockHooks {
             HookLog.INSTANCE.w(module, TAG, "event=install result=skip reason=no_hook_target");
             return;
         }
-        // 【实机修复】原 jadx 输出把 ArrayList 的 ListItr 强转成 ListIteratorStub 占位迭代器
+        // 【实机修复】原 jadx 输出把 ArrayList 的 ListItr 强转成 ListIteratorStub 占位调整器
         // （hasNext() 恒 false、next() 抛异常）：运行期要么 ClassCastException，
         // 要么循环零次执行，结果一个 hook 都挂不上 —— 时钟小屏适配完全失效。
         // 改为标准 Iterator 遍历，并把注册失败记进日志而非静默吞掉。

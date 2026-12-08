@@ -24,7 +24,7 @@ import java.util.Locale
  *
  * ## 为什么需要它
  *
- * 模块跑在 Android 11 类原生 ROM 上，出问题时用户在桌面只看到「已停止运行」，
+ * 模块跑在 Android 11 OnyxUI 上，出问题时使用者在桌面只看到「已停止运行」，
  * 拿不到堆栈就没法定位。这里把未捕获异常**同时**做三件事：
  *
  *  1. `Log.e` 输出（方便 `adb logcat -s Nevis:E AndroidRuntime:E` 直接看）；
@@ -51,7 +51,7 @@ class NevisApp : Application() {
         prewarmSeed()
 
         // 「M3E Toast 测试」彩蛋状态按应用冷启动复位：EGG_DONE → NORMAL，
-        // 使用户下次启动应用后又能正常触发（进程内其余时间保持状态）。
+        // 使使用者下次启动应用后又能正常触发（进程内其余时间保持状态）。
         ToastTestPlayer.resetForNewLaunch()
 
         val previous = Thread.getDefaultUncaughtExceptionHandler()

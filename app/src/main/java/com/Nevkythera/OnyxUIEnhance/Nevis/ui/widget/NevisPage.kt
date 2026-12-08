@@ -170,7 +170,7 @@ fun NevisPage(
     backgroundContent: @Composable BoxScope.(scrollState: ScrollState) -> Unit = {},
     /**
      * 编辑态 FAB（应用 / 撤销更改）：在返回顶部 FAB **左侧**渲染，供带草稿配置的功能页使用。
-     * 显隐**只取决于 [EditActions.dirty]**——用户一改设置即显示，与方向感知/滚动位置无关。
+     * 显隐**只取决于 [EditActions.dirty]**——使用者一改设置即显示，与方向感知/滚动位置无关。
      * null（默认）时不渲染，普通页面零影响。
      */
     editActions: EditActions? = null,
@@ -430,7 +430,7 @@ fun NevisPage(
         LaunchedEffect(showBackToTopFab || stopFab != null) {
             if (!(showBackToTopFab || stopFab != null)) BarLayoutRuntime.fabVisible.value = false
         }
-        // ★ 私有停止 FAB 不受「返回顶部 FAB」开关约束：播放期间即便用户关了返回顶部按钮，
+        // ★ 私有停止 FAB 不受「返回顶部 FAB」开关约束：播放期间即便使用者关了返回顶部按钮，
         //   停止入口也必须可用（否则播放无法终止）。故 gate 加 stopFab != null。
         if (showBackToTopFab || stopFab != null) {
             val fabScope = rememberCoroutineScope()

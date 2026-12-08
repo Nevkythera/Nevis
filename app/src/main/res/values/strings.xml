@@ -96,7 +96,7 @@
     <string name="group_material_you">喜欢 Material You 设计？</string>
     <string name="group_extra_features">附加功能（自用）</string>
     <string name="material_you_intro_title">不妨试试这些！</string>
-    <string name="material_you_intro_desc">他们同样是在类原生 ROM 上展现 Material You 设计的模块</string>
+    <string name="material_you_intro_desc">他们同样是在 OnyxUI 上展现 Material You 设计的模块</string>
 
     <!-- 底部页签 -->
     <string name="tab_home">首页</string>
@@ -278,8 +278,8 @@
         各语言取值：中文「COS遮罩进化」/ 英文「CSE」。
     -->
     <string name="about_hero_short">COS遮罩进化</string>
-    <string name="about_hero_subtitle">在类原生 ROM 上恢复并自定义原生 SplashScreen 界面</string>
-    <string name="about_hero_subtitle_en">Restore and customize the native SplashScreen on near-stock ROMs</string>
+    <string name="about_hero_subtitle">在 OnyxUI 上恢复并自定义原生 SplashScreen 界面</string>
+    <string name="about_hero_subtitle_en">Restore and customize the native SplashScreen on OnyxUI</string>
     <!-- 版本号后缀：形如「1.1(60)」—— 版本名 + 括号包裹的版本 ID -->
     <string name="about_version_with_id">%1$s(%2$d)</string>
 

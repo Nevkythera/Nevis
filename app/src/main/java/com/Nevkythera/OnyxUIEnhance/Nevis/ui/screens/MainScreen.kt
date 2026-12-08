@@ -243,7 +243,7 @@ private val COOLAPK_PACKAGES = listOf("com.coolapk.market", "com.coolapk.market.
 /**
  * 模块主界面：底栏三页签（首页 / 功能 / 关于）+ 右上角重启菜单。
  *
- * ## 三页分工（本轮按 CSE 的布局重排）
+ * ## 三页分工（本次按 CSE 的布局重排）
  *
  * | 页 | 内容 |
  * |---|---|
@@ -276,7 +276,7 @@ fun MainScreen() {
     // ★ 改为「点击按钮后先刷新、再切页」：
     //   - 点击底栏按钮：在启动切页动画【之前】先递增目标页信号 → 目标页先行复位，
     //     切过去即是干净的初始态，消除"切完才跳回顶部"的观感跳变。clickSwitchTarget
-    //     记录本次点击目标，settled 时跳过重复复位，避免打断用户切页后立即滚动。
+    //     记录本次点击目标，settled 时跳过重复复位，避免打断使用者切页后立即滚动。
     //   - 左右滑动手势：不经过按钮，仍在动画停稳（settledPage 变化）后复位目标页。
     var homeReset by remember { mutableIntStateOf(0) }
     var featureReset by remember { mutableIntStateOf(0) }
@@ -408,7 +408,7 @@ fun MainScreen() {
         info = repo.frameworkInfo()
         missing = repo.missingScope()
         // ★ 不再在此读写 determining —— 它统一由上方 500ms 定时器控制，保证加载期
-        //   一直显示"检测中"。本轮询只负责刷新 active/info/missing 三个真实状态。
+        //   一直显示"检测中"。本次询只负责刷新 active/info/missing 三个真实状态。
         var tries = 0
         while (!repo.isActive && tries < 20) {
             delay(500)
@@ -697,7 +697,7 @@ private fun HomePage(
  * 状态卡片（照 CSE 的 `StatusCard`，Nevis 扩展为六态）。
  *
  * 优先级：**未激活 > 作用域缺失 > Hook 未响应 > root 不可用 > 正常**。
- * 「未激活」不谈作用域（服务都没绑定），先引导用户启用模块。
+ * 「未激活」不谈作用域（服务都没绑定），先引导使用者启用模块。
  *
  * - 作用域缺失态整卡可点击 → 向 LSPosed 申请缺失作用域；
  * - Hook 未响应态（黄色强调）整卡可点击 → 弹修复对话框（先热重载，失败再手动强杀）。
@@ -1361,7 +1361,7 @@ private fun launchScopeActivity(context: Context, scope: ScopeTarget) {
 /**
  * 关于页：应用展示 + **应用配置** + 莫奈取色 + 关于信息。
  *
- * ★ 本轮的改动：CSE 里散在首页的「应用配置」「语言」等，加上新的「显示大小」，
+ * ★ 本次的改动：CSE 里散在首页的「应用配置」「语言」等，加上新的「显示大小」，
  * 统一收在这里 —— 这些都是**本应用自身的显示偏好**，改完立即生效，
  * 不需要重载任何作用域，与「功能」页那批需要重载的配置形成对照。
  */
@@ -1448,7 +1448,7 @@ private fun AboutPage(
 
         // ── 应用配置 ──
         // ★ 「显示桌面图标」入口已移除：其显隐依赖 PackageManager.setComponentEnabledSetting，
-        //   在目标 ROM（Android 11）上不可用，故不再向用户暴露该开关。
+        //   在目标 ROM（Android 11）上不可用，故不再向使用者暴露该开关。
         SplicedColumnGroup(title = stringResource(R.string.group_app_config)) {
             entry("verbose_log") {
                 SwitchWidget(
@@ -1524,7 +1524,7 @@ private fun AboutPage(
             // ★ 「动态取色」开关与「取色来源」已删除：
             //   · 动态取色**必须开启**，没有关闭的余地（本模块的存在意义就是莫奈取色）；
             //   · 取色来源固定为 `SEED_SOURCE_ROM`（跟随 ROM 移植的取色器），
-            //     不再让用户选 —— 这两个常量在数据层保留默认值，只是 UI 不再暴露。
+            //     不再让使用者选 —— 这两个常量在数据层保留默认值，只是 UI 不再暴露。
             entry("palette_style") {
                 // 9 种风格：对话框里的列表可滚动，比"点一下换一个"直观得多。
                 ChoiceWidget(
@@ -1631,7 +1631,7 @@ private fun OnyxVersionDialog(
  * 打开酷安链接：
  *   1. 先试酷安客户端的 Scheme（coolmarket://）深链；
  *   2. 不行则用酷安包名 + ACTION_VIEW 打开 https；
- *   3. 都不行（没装酷安）则回退系统浏览器。
+ *   3. 都不行（没装酷安）则调整系统浏览器。
  */
 private fun openCoolapk(context: Context, url: String) {
     val schemeOk = runCatching {
@@ -1658,7 +1658,7 @@ private fun openCoolapk(context: Context, url: String) {
         if (ok) return
     }
 
-    // 回退系统浏览器
+    // 调整系统浏览器
     runCatching {
         context.startActivity(
             Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {

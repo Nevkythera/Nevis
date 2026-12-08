@@ -686,7 +686,7 @@ private fun SplicedColumnGroupScope.atCurveGroup(
 }
 
 /**
- * 一段的「旋转角 + 水平锚点 + 垂直锚点」三张滑块（v0.4.53，复用旋转动画写法）。
+ * 一段的「旋转角 + 水平锚点 + 垂直锚点」三张滑块（复用旋转动画写法）。
  * 旋转角=绝对角度 -180°~180°；锚点=相对自身中心倍率 -3x~3x（存 ±300），旋转与缩放共用。
  */
 private fun SplicedColumnGroupScope.atRotAnchorSliders(
@@ -820,7 +820,7 @@ private fun TransitionPreview(get: (String) -> Int) {
         launch {
             snapshotFlow {
                 // 精细模式：主角段(fg)取 open/close-main 前缀、视差段(bg)取 open/close-par 前缀，
-                // 各自的 5 路独立进度；总体模式为 null，渲染回退到 mainK/parK/fadeK/mainFadeK。
+                // 各自的 5 路独立进度；总体模式为 null，渲染调整到 mainK/parK/fadeK/mainFadeK。
                 val p = stepRef.value.phase
                 val mainPrefix = if (p == 0) "at_open_main" else "at_close_main"
                 val parPrefix = if (p == 0) "at_open_par" else "at_close_par"
@@ -972,7 +972,7 @@ private fun TransitionPreview(get: (String) -> Int) {
         bgX = lerp(closeParX, 0f, bgKX); bgY = lerp(closeParY, 0f, bgKY); bgS = lerp(closeParScale, 1f, bgKS)
     }
 
-    // 旋转 + 锚点（v0.4.53，与 hook 严格同构）：4 段各自独立，进入层 角→0、退出层 0→角。
+    // 旋转 + 锚点（与 hook 严格同构）：4 段各自独立，进入层 角→0、退出层 0→角。
     // 预览 phase0=进入：fg=新页起点(MAIN,enter=true) 角→0、bg=旧页视差(PAR,enter=false) 0→角；
     // 预览 phase1=退出：fg=当前页落点(MAIN,enter=false) 0→角、bg=下层页视差(PAR,enter=true) 角→0。
     // 正数跟随系统方向（Android 顺时针为正），不叠加系统默认。

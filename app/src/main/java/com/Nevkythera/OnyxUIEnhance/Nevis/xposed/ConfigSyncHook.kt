@@ -17,7 +17,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
  * 配置同步广播接收端（运行在**每个安装了本 Hook 的作用域进程内**：SystemUI / Launcher3）。
  *
  * ## 为什么存在
- * 常规同步链路是「App → daemon 远程偏好 → Hook 读」，但实测在用户的设备/框架组合上
+ * 常规同步链路是「App → daemon 远程偏好 → Hook 读」，但实测在使用者的设备/框架组合上
  * 有两个断点：daemon 向 App 推送服务 binder 静默失效（App 拿不到 [XposedService]，
  * `remotePrefs` 恒为 null）；Hook 进程内 `getRemotePreferences()` 又是**只读**实现
  * （`UnsupportedOperationException: Read only implementation`），代写会抛异常被吞掉。

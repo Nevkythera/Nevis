@@ -42,7 +42,7 @@ data class FeatureSubEntry(
  * @param descRes 副标题（说明）资源 id，可为空。
  * @param iconRes 左侧图标，可为空（空时文字顶左对齐）。
  * @param checked 当前开关状态。
- * @param onCheckedChange 用户拨动开关的回调。
+ * @param onCheckedChange 使用者拨动开关的回调。
  */
 data class FixEntry(
     @StringRes val labelRes: Int,

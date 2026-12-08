@@ -26,13 +26,13 @@ import java.lang.reflect.Field
  *  - ScreenOnUnlockAnimHooks：亮屏解锁进入应用（也走 keyguard transit，但独立开关/配置）；
  *  - ScreenRotationHooks：整屏旋转资源（AnimationUtils#loadAnimation 白名单）。
  *
- * ## hook 落点（framework / system_server）—— v0.5.4 起与亮屏同落点，flags 严格互斥
+ * ## hook 落点（framework / system_server）—— 起与亮屏同落点，flags 严格互斥
  * 历史：早期挂在 AppTransition#loadKeyguardExitAnimation(int)（keyguard 退场内部辅助方法），
  * 但该方法返回的 Animation 会被上层公共入口 AppTransition#loadAnimation 的 NO_ANIMATIONS 分支
  * 再次处理/覆盖；息屏场景（mNextAppTransitionFlags 的 0x2 置位）下最终应用到窗口的仍是系统默认
  * lock_screen_behind_enter 资源 —— 这正是「自定义曲线没定义到、改完仍播放默认动画」的根因。
  *
- * v0.5.4 按设计要求「对比隔壁亮屏实现并搬过来」：改为与亮屏 hook 完全相同的落点
+ * 按设计要求「对比隔壁亮屏实现并搬过来」：改为与亮屏 hook 完全相同的落点
  * `AppTransition#loadAnimation(attrs, transit, enter, appTransitionType)`，直接替换最终返回给窗口的
  * enter 动画；两条 hook 用 mNextAppTransitionFlags 的 NO_ANIMATIONS(0x2) 严格互斥：
  *  - 息屏解锁（0x2 置位）→ 亮屏 hook(0x2E) 放行，本 hook(0x2D) 接管，套用 so_ 配置；
@@ -91,7 +91,7 @@ object ScreenOffUnlockAnimHooks {
         if (installed) return
         runCatching {
             val cls = cl.loadClass("com.android.server.wm.AppTransition")
-            // ★ v0.5.4：与亮屏 hook 同落点——公共入口 loadAnimation（所有 keyguard 窗口转场汇聚点）。
+            // ★ 与亮屏 hook 同落点——公共入口 loadAnimation（所有 keyguard 窗口转场汇聚点）。
             //   直接用 flags 精确互斥，不再碰 loadKeyguardExitAnimation（其内部返回值会被上层覆盖）。
             val target = cls.declaredMethods.firstOrNull {
                 it.name == "loadAnimation" &&
@@ -216,7 +216,7 @@ object ScreenOffUnlockAnimHooks {
      * 当前屏幕真实像素 (宽, 高)，随横竖屏旋转而交换（与亮屏 hook 同款实现）。
      * 优先从转场参数里的 container → DisplayContent → Display#getRealSize 读取
      * （system_server 的 Resources.getSystem() 旋转后未必即时刷新，Display 更可靠）；
-     * 全失败再回退系统 displayMetrics。fail-safe 回 (1080, 1920)。
+     * 全失败再调整系统 displayMetrics。fail-safe 回 (1080, 1920)。
      */
     private fun currentScreenPx(args: List<Any?>): Pair<Int, Int> {
         val fromDisplay = runCatching {
@@ -300,7 +300,7 @@ object ScreenOffUnlockAnimHooks {
         // ★ v377 修复「息屏曲线怎么调都不生效」：缺省统一为预设基准(5/50/10/100)，
         //   不再随 preset 回落 -1。根因：ConfigStore 默认恰等于预设值 → 选预设时这几个 key
         //   不 dirty → applyAll 从不落盘；hook 读缺省若为 -1（中性曲线）就与 UI 预览的
-        //   5/50/10/100 永远不一致。落盘的用户值（含主动设的 -1 跟随系统）仍优先覆盖。
+        //   5/50/10/100 永远不一致。落盘的使用者值（含主动设的 -1 跟随系统）仍优先覆盖。
         val y1 = readInt(module, NevisConfig.KEY_SO_BY1, DEF_BY1)
         val y2 = readInt(module, NevisConfig.KEY_SO_BY2, DEF_BY2)
         val x1 = readInt(module, NevisConfig.KEY_SO_BX1, DEF_BX1)
@@ -340,7 +340,7 @@ object ScreenOffUnlockAnimHooks {
         }
 
         val set = AnimationSet(false)
-        // ★ v0.4.78 关键修复：绝不调用 AnimationSet#setDuration()。
+        // ★ 关键修复：绝不调用 AnimationSet#setDuration()。
         //   AOSP AnimationSet.setDuration() 会打上 PROPERTY_DURATION_MASK，播放前
         //   propagateProperties() 据此把【每个】子动画的 duration 强制覆盖成 set 的 duration。
         //   alpha 淡变单独算出的 fadeMs（= 不透明度播放速度）因此被吞掉 ——
@@ -382,7 +382,7 @@ object ScreenOffUnlockAnimHooks {
             FineCurve.style(fc, alpha, FineCurve.DIM_ALPHA, LinearInterpolator(), fadeMs)
             set.addAnimation(alpha)
         }
-        // ★ translate 必须【最后】add（v0.4.75 修正）：framework AnimationSet 倒序 + preConcat，最后 add 者最外层。
+        // ★ translate 必须【最后】add（修正）：framework AnimationSet 倒序 + preConcat，最后 add 者最外层。
         //   位移 T 最后作用 → 旋转/缩放绕锚点先作用、整体再被位移搬走 → 锚点随窗口走。
         //   精细模式：X/Y 各自独立曲线与速率，拆成两条单向 TranslateAnimation（仍都在最后 add）。
         if (fc.isFine) {

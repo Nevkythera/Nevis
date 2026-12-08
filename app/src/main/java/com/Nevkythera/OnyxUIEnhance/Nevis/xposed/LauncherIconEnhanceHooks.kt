@@ -17,7 +17,7 @@ import java.lang.reflect.Method
  *
  * ## 核心 funnel
  * [CLS_LINEAGE_FACTORY].normalizeAndWrapToAdaptiveIcon(Drawable, Z, RectF, float[])
- * 是桌面图标生成的唯一入口（LauncherIcons 继承 LineageIconFactory）。非自适应图标在此
+ * 是桌面图标生成的唯一入口（LauncherIcons 继承 参考实现IconFactory）。非自适应图标在此
  * 被包进 AdaptiveIconDrawable：前景是 FixedScaleDrawable（setScale 内部乘 0.46669 缩小），
  * 背景是 ColorDrawable（写死 mWrapperBackgroundColor=白）。原生自适应图标则直接返回。
  *
@@ -184,7 +184,7 @@ object LauncherIconEnhanceHooks {
                 if (readBool(module, NevisConfig.KEY_ICON_FILL_LEGACY)) {
                     val args = chain.args.toTypedArray()
                     val raw = (args.getOrNull(0) as? Float) ?: 0f
-                    // 抵消内部 ×0.46669 后再乘用户倍率：100 → mScale≈raw（完全铺满），50→半倍，200→2 倍。
+                    // 抵消内部 ×0.46669 后再乘使用者倍率：100 → mScale≈raw（完全铺满），50→半倍，200→2 倍。
                     val scale = readInt(module, NevisConfig.KEY_ICON_FILL_LEGACY_SCALE, 85) / 100f
                     if (args.isNotEmpty()) args[0] = raw / LEGACY_ICON_SCALE * scale
                     chain.proceed(args)

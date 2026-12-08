@@ -7,7 +7,7 @@ import org.json.JSONObject
 /**
  * 「转场动画配置」导入器 —— 开发人员选项 → 导入转场动画配置。
  *
- * 与 [TransitionAnimExport] 严格对称：读取导出（或用户编辑成模板）的 JSON，按 `type` /
+ * 与 [TransitionAnimExport] 严格对称：读取导出（或使用者编辑成模板）的 JSON，按 `type` /
  * `schema` 校验后，把 `overall`（总体调节原始偏好键）与 `fine`（精细曲线 5 路独立参数）
  * 逐键写回 committed（[XposedRepo.setInt]，`syncRemote=true` → 推远程 + 广播热重载）。
  *

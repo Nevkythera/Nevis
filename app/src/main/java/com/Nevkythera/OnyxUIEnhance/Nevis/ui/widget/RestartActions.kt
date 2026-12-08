@@ -24,7 +24,7 @@ import kotlinx.coroutines.withContext
  *
  * 重启菜单有三项：「热重载作用域」「重启作用域」会打开 `PendingScopesActivity`，
  * 由它调用 `PendingStore.commitAll` 提交 pending；但第三项「重启系统」走的是本
- * 执行器，以前直接 `rebootSystem()`，**pending 区从来没被提交** —— 用户拨完开关
+ * 执行器，以前直接 `rebootSystem()`，**pending 区从来没被提交** —— 使用者拨完开关
  * 点「重启系统」，改动永远停在 pending，重启后 Hook 读到的还是旧值，表现为
  * 「改动不生效」。（这也是 246 的动画被误判成「完全不生效」的真正原因。）
  *

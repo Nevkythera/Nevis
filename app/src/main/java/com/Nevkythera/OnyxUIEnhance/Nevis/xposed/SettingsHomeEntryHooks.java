@@ -72,7 +72,7 @@ public final class SettingsHomeEntryHooks {
      * 【244】入口标题：zh「Nevis 设置」/ en「Nevis Settings」；副标题中英一致
      * 「Dream goes on」。本 hook 运行在 com.android.settings 进程，无法直接引用模块
      * 的 R.string，因此优先用 createPackageContext 按资源名从模块包取（自动跟随系统
-     * 语言），取不到时按 Locale 回退到内置常量，保证任何 ROM 上都有正确文案。
+     * 语言），取不到时按 Locale 调整到内置常量，保证任何 ROM 上都有正确文案。
      */
     private static final String entryTitle(Context context) {
         String s = moduleString(context, "nevis_settings_entry_title");
@@ -92,7 +92,7 @@ public final class SettingsHomeEntryHooks {
             int id = mod.getResources().getIdentifier(name, "string", NEVIS_PKG);
             if (id != 0) return mod.getResources().getString(id);
         } catch (Throwable ignored) {
-            // 模块未安装 / 分包资源不可见：回退到内置常量。
+            // 模块未安装 / 分包资源不可见：调整到内置常量。
         }
         return null;
     }
@@ -392,7 +392,7 @@ public final class SettingsHomeEntryHooks {
         //   现在统一挂到 PreferenceScreen 根部。
         // ★ v287：order 改为「Onyx 磁贴 order + 1」，让入口紧跟在 OnyxUI 设置卡片**下方**。
         //   动态读取而非固定值：247 用 -1000 只是碰巧在本机置顶，250 用 MAX 置底，
-        //   两者都不能保证「紧随磁贴」。找不到磁贴时回退 ENTRY_ORDER（-1000，247 行为）。
+        //   两者都不能保证「紧随磁贴」。找不到磁贴时调整 ENTRY_ORDER（-1000，247 行为）。
         final int entryOrder = resolveEntryOrder(anchorTile);
         Object contextSource = anchorTile != null ? anchorTile : screen;
         Object ctxObj = noArg(contextSource, "getContext");
@@ -475,7 +475,7 @@ public final class SettingsHomeEntryHooks {
 
     /**
      * ★ v287：解析入口 order —— Onyx 磁贴 order + 1（紧跟其下方）。
-     * 找不到磁贴 / order 异常时回退 [ENTRY_ORDER]（-1000，247 的置顶行为）。
+     * 找不到磁贴 / order 异常时调整 [ENTRY_ORDER]（-1000，247 的置顶行为）。
      */
     private final int resolveEntryOrder(Object anchorTile) {
         if (anchorTile == null) return ENTRY_ORDER;

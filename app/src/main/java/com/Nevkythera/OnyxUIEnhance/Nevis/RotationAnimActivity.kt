@@ -104,8 +104,8 @@ import kotlinx.coroutines.launch
  * 完全独立的一套参数（KEY_RA_* / ra_ 前缀），与「自定义跨activity动画」(at_) 作用域物理分离：
  * 本功能只负责**屏幕方向变化**时的整屏旋转，门控 [NevisConfig.KEY_CUSTOM_ROTATION_ANIM]；
  * hook 挂在 AnimationUtils#loadAnimation (ScreenRotationHooks)，白名单命中 screen_rotate_* 才替换。
- * 【修复 v0.4.51】曾有一个 RotationTransitHooks 与 at_ 同挂 transits 6/7（跨 Activity 打开/关闭）
- * 并令 at_ 让位，导致旋转开关一开就把自定义跨activity动画覆盖；该 hook 已撤销注册，不再生效。
+ * RotationTransitHooks 不参与注册：屏幕旋转与跨 Activity 转场的作用域彼此独立，
+ * 旋转开关不会影响自定义跨activity动画。
  *
  * ## 配置结构（90/180 × enter/exit = 4 段）
  * 系统旋转由 DisplayContent.deltaRotation 判定方向（from→to 自动含 ±90/±180 符号），我们只做
@@ -546,7 +546,7 @@ private fun RotationPreview(
         // ★ 播放节拍：
         //   播放 → 等 200ms → 500ms 黑幕淡入到纯黑 →【全黑下静默切下一场首帧】→
         //   500ms 黑幕淡出 → 等 200ms → 播放 → …。
-        //   切换藏在纯黑期，用户看不到「跳回起点」；黑幕只覆盖动画预览区，不盖下方控制按钮。
+        //   切换藏在纯黑期，使用者看不到「跳回起点」；黑幕只覆盖动画预览区，不盖下方控制按钮。
         // 重启（specKey 变化）时先归零到干净首帧，scrim 归透明，避免残留上轮末态。
         scrimT.snapTo(0f)
         mainT.snapTo(0f); parT.snapTo(0f); fadeT.snapTo(0f); mainFadeT.snapTo(0f)
@@ -761,7 +761,7 @@ private fun RotationPreview(
         // 轮次切换遮罩：挂到无 padding 的 wrapper 层，matchParentSize 覆盖整块动画预览区（含四周 padding），
         //   层级最高；控制栏 Row 在 wrapper 之外不受遮挡。
         // 取容器同色 previewContainerColor（莫奈，随深浅色模式切换），alpha=scrimK（0 透明→1 纯容器色）；
-        // 完全不透明时整块预览区连同四周被同色盖满、无遗漏，切换动画首帧用户看不到跳变。
+        // 完全不透明时整块预览区连同四周被同色盖满、无遗漏，切换动画首帧使用者看不到跳变。
         if (scrimK > 0f) {
             Box(
                 Modifier.matchParentSize().graphicsLayer { alpha = scrimK }

@@ -14,7 +14,7 @@ import java.util.Collections
  *
  * ## 反编译实证（OnyxUI Home）
  *
- * 用户说的「退出动画」= 手势上滑回桌面，链路 `FallbackSwipeHandler$FallbackHomeAnimationFactory`
+ * 使用者说的「退出动画」= 手势上滑回桌面，链路 `FallbackSwipeHandler$FallbackHomeAnimationFactory`
  * → `RectFSpringAnim`。它内部有 **三条物理弹簧**，全部基于 androidx `SpringForce`（不是
  * 启动动画的 `MultiValueUpdateListener` + Interpolator）：
  * ```
@@ -22,7 +22,7 @@ import java.util.Collections
  *  mRectYAnim   = FlingSpringAnim(property = RECT_Y)         → Y 轴位移
  *  mRectScaleAnim = SpringAnimation(property = RECT_SCALE_PROGRESS) + SpringForce → 窗口缩放
  * ```
- * 上一版错误地把曲线接到 `$9`（`getClosingWindowAnimators`，图标转场链路），物理上不是这条，
+ * 先前版本错误地把曲线接到 `$9`（`getClosingWindowAnimators`，图标转场链路），物理上不是这条，
  * 所以「所有调节完全不生效」。本版改挂上面三条弹簧。
  *
  * ## 三路独立改写点（不互相影响）
@@ -239,7 +239,7 @@ object LauncherExitAnimHooks {
 
     /**
      * 读数值子项。★ 总门控关闭时一律返回 -1（跟随系统），使退出刚度/阻尼/速度/摩擦/抛力
-     * hook 全部走原生放行路径——数值虽已存储但不生效，直到用户打开总门控。
+     * hook 全部走原生放行路径——数值虽已存储但不生效，直到使用者打开总门控。
      * 注意：触摸保护 / 图标并行动画是独立布尔开关（走 [readBool]），不受本门控影响。
      */
     private fun readInt(module: XposedModule, key: String): Int {
@@ -256,7 +256,7 @@ object LauncherExitAnimHooks {
 
     fun install(module: XposedModule, cl: ClassLoader) {
         // ★ 无条件安装三路 hook：热重载要求闭包不捕获配置，且「全跟随」时也必须装上，
-        //   否则用户从跟随改成自定义后无 hook 可用。
+        //   否则使用者从跟随改成自定义后无 hook 可用。
         installXY(module, cl)
         installScale(module, cl)
         installSpeed(module, cl)
@@ -349,7 +349,7 @@ object LauncherExitAnimHooks {
                 if (stiff != null && args.size > 3) args[3] = stiff
                 if (damp != null && args.size > 4) args[4] = damp
                 // 上抛力度：args[2] = lambda 的速度乘子（构造 p10），Y 轴由
-                // abs(vy*1000)*0.9/20000+0.1 算出、X 轴固定 1.0。仅对 Y 乘用户倍率，
+                // abs(vy*1000)*0.9/20000+0.1 算出、X 轴固定 1.0。仅对 Y 乘使用者倍率，
                 // 影响 fling 结束后弹簧接手的起振速度（不改 fling 阶段）。
                 if (isY) {
                     val throwRaw = readInt(module, NevisConfig.KEY_EXIT_THROW_FORCE)
@@ -388,7 +388,7 @@ object LauncherExitAnimHooks {
 
     // ==================================================================
     // 滑行摩擦系数：hook FlingSpringAnim.start()，在 fling 真正启动前反射改写
-    // mFlingAnim(FlingAnimation).setFriction(用户值)。ROM 默认读自 dimen
+    // mFlingAnim(FlingAnimation).setFriction(使用者值)。ROM 默认读自 dimen
     // swipe_up_rect_xy_fling_friction=1.5；滑块 10~500 → 0.10~5.00，-1 放行。
     // FlingSpringAnim 仅用于退出动画 X/Y 两条弹簧，命中即目标，不误伤其它 fling。
     // ★ 实时读配置（热重载）。
@@ -658,7 +658,7 @@ object LauncherExitAnimHooks {
     // 做法：
     //   ① hook RectFSpringAnim.onUpdate()：入口把 mCurrentCenterX 临时加上页面位移 deltaX，
     //      proceed（原逻辑据叠加后的值组装 mCurrentRect 并通知窗口/图标），finally 还原原值。
-    //      ⇒ 弹簧轨迹/终点一丝不动，仅最终渲染位置叠加了页面位移，正是用户要的公式。
+    //      ⇒ 弹簧轨迹/终点一丝不动，仅最终渲染位置叠加了页面位移，正是使用者要的公式。
     //   ② hook PagedView.scrollTo()：只更新每条活动动画的 deltaX（页面左移 ⇒ 负位移），
     //      不改 mTargetRect、不调 onTargetPositionChanged。
     //   ③ hook RectFSpringAnim.start()：proceed 后登记动画（mAnimsStarted=true），读取此前
@@ -1010,9 +1010,9 @@ object LauncherExitAnimHooks {
     // ==================================================================
     // 必须销毁机制：打开新应用 / 划出应用抽屉 / 进入最近任务时，主动销毁正在播放的退出动画
     //
-    // 需求：开关开启时触摸/滑页不再打断退出动画，但真正的「用户去做别的事」（启动应用、
+    // 需求：开关开启时触摸/滑页不再打断退出动画，但真正的「使用者去做别的事」（启动应用、
     // 划出抽屉、进入最近任务）必须让出资源并销毁动画，否则旧动画会与新的界面转场叠加冲突。
-    // 用户补充「如果 rom 里有该链路，那就忽略不计」——即这些入口若 ROM 自己已处理则不必强加，
+    // 使用者补充「如果 rom 里有该链路，那就忽略不计」——即这些入口若 ROM 自己已处理则不必强加，
     // 但这里主动销毁是幂等且无害的（动画已结束时 end()/fastFinish() 内部 mAnimsStarted 守卫会跳过）。
     //
     // 三个必须放行的操作：
@@ -1187,8 +1187,8 @@ object LauncherExitAnimHooks {
      * 仅当「触摸不打断退出动画」+「图标并行动画」两个开关都开启时，把当时存活的所有旧退出动画
      * 标记为 frozenForParallel（逐动画冻结）并清零 deltaX —— 使旧图标渲染回到 view 真实位置，
      * 确保 proceed 内部新启动动画读取到真实位置，避免「主屏图标错位 / 新窗口沿用旧退出位置」。
-     * ★ v286：不再有「弹簧终点偏移」需要回退（水平位移全部是 onUpdate 渲染叠加），故删去
-     *   v285 的 tr.offset 回退逻辑；Dock 记录恒无偏移，只需打标记。
+     * ★ v286：不再有「弹簧终点偏移」需要调整（水平位移全部是 onUpdate 渲染叠加），故删去
+     *   v285 的 tr.offset 调整逻辑；Dock 记录恒无偏移，只需打标记。
      *
      * <p>必须在 proceed 之前执行：新启动动画的位置读取（getFloatingIconView / matchPositionOf）
      * 发生在 proceed 内部；若推迟到 proceed 之后（v283 旧做法）则读取时 deltaX 仍叠加着。
@@ -1211,7 +1211,7 @@ object LauncherExitAnimHooks {
         if (!readBool(module, NevisConfig.KEY_EXIT_ANIM_TOUCH_KEEP)) return
 
         // ★「图标并行动画」子开关：仅对「点击桌面图标打开新应用」这一条链路放行 ——
-        //   app_open 由 4 参 startActivitySafely/Auth hook 触发，专指用户点图标启动应用。
+        //   app_open 由 4 参 startActivitySafely/Auth hook 触发，专指使用者点图标启动应用。
         //   开启后跳过本次强制销毁，让旧退出动画与新应用启动动画并行播放（实验性）。
         //   其余入口（抽屉 ALL_APPS、最近任务 OVERVIEW、手势切换/拖拽起始）不在此范围内，
         //   仍照常强制销毁 —— 避免与桌面状态切换产生叠加冲突。
@@ -1354,7 +1354,7 @@ object LauncherExitAnimHooks {
     //   · 退出图标飞到落点后，窗口 RectFSpringAnim 结束 → onUpdate 停更 → 图标位置冻结
     //     （translationX 由最后一次 update() 的 rect 决定，此后不再变化）；
     //   · 随后 createFadeAnimation(View, DragLayer) 启动 200ms 淡出动画（只动 ALPHA，不动位置），
-    //     同时桌面真实图标 alpha 0→1 淡入。这段时间内若用户横滑桌面，图标不会跟随。
+    //     同时桌面真实图标 alpha 0→1 淡入。这段时间内若使用者横滑桌面，图标不会跟随。
     //   · fade 期间的位置来源只有 View.translationX；没有弹簧、没有 onUpdate。
     //
     // 做法（门控 KEY_EXIT_ANIM_TOUCH_KEEP，与「触摸不打断退出动画」绑定）：

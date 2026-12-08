@@ -13,6 +13,6 @@ dependencyResolutionManagement {
     }
 }
 
-// Nevis - UI enhancement Xposed module for custom ROMs.
+// Nevis - UI enhancement Xposed module for OnyxUI.
 rootProject.name = "Nevis"
 include(":app")

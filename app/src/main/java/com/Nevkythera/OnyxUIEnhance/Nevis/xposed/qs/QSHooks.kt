@@ -18,13 +18,13 @@ import java.lang.reflect.Method
  * 下拉打开 QS（磁贴不满屏）后 ~640ms，都有一条 `flingToHeight(0, false, 0)`（vel=0）
  * 把面板自动收回 —— 唯一以 vel=0 调 `fling(FZ)` 的方法是
  * [NotificationPanelViewController.collapseEmptyExpandedShadeIfNeeded]：
- * crDroid 在「阴影态 + 通知栈不可见 + `mQsExpansionHeight <= mQsMinExpansionHeight`」
+ * OnyxUI 在「阴影态 + 通知栈不可见 + `mQsExpansionHeight <= mQsMinExpansionHeight`」
  * 时收起"空的已展开面板"。
  *
  * - 磁贴不满屏 ⇒ QS 内容高度 == min ⇒ 条件成立 ⇒ 面板打开即被收回（复位 + 重播退出动画）；
  * - 磁贴成列表 ⇒ QS 高度 > min ⇒ 条件不成立 ⇒ 无 bug；
  * - QS 之外的模糊背景手势不经过该逻辑 ⇒ 无 bug。
- * 三者与用户实测现象完全吻合。
+ * 三者与使用者实测现象完全吻合。
  *
  * ### 辅助保留：finishContentScrollFling 返回值修正
  *
@@ -37,7 +37,7 @@ import java.lang.reflect.Method
  * 受 `master_switch` 与 `fix_qs_swipe_exit` 两个开关实时控制（读远程偏好；
  * 远程偏好由 App 侧经 ConfigSyncHook 广播通道代写，见 xposed/ConfigSyncHook）。
  *
- * 所有日志走 [XposedModule.log]（写入 LSPosed 模块日志），便于用户导出日志定位。
+ * 所有日志走 [XposedModule.log]（写入 LSPosed 模块日志），便于使用者导出日志定位。
  */
 object QSHooks {
 
@@ -51,7 +51,7 @@ object QSHooks {
     private const val KEY_NO_BOUNCE = NevisConfig.KEY_DISABLE_QS_BOUNCE
     private const val PREFS = NevisConfig.PREFS_NAME
 
-    /** 总开关默认开启；本修复默认**关闭**（由用户自行启用）。 */
+    /** 总开关默认开启；本修复默认**关闭**（由使用者自行启用）。 */
     private const val DEF_MASTER = true
     private const val DEF_FIX = false
 
@@ -110,7 +110,7 @@ object QSHooks {
                     it.parameterTypes.size == 2 &&
                     it.parameterTypes[0] == Float::class.javaPrimitiveType
             }
-            // ------- 旧版（系统界面onyx1.9，用户确认无 bug）实现所需的方法/字段引用 -------
+            // ------- 旧版（系统界面onyx1.9，使用者确认无 bug）实现所需的方法/字段引用 -------
             // 旧版 flingQsWithCurrentVelocity 的「不展开」分支是：
             //   flingSettings(vel, 2 /*QS 高度动画到 0*/, () -> fling(vel, false), false)
             // 当前版改成了 collapse(false, 1.0f)，而归位就来自 collapse 里的 mQsExpandImmediate。
@@ -314,7 +314,7 @@ object QSHooks {
                         //
                         // 两道前置放行条件，任一成立即走原生：
                         //  · mPanelClosedOnDown：本次手势从闭合面板开始（即下拉打开）；
-                        //  · vel > 0：速度朝「展开」方向，说明用户确实在往下拉。
+                        //  · vel > 0：速度朝「展开」方向，说明使用者确实在往下拉。
                         // 只有「手势起点面板已开 + 速度不朝下」这种矛盾组合才可能是误判。
                         val closedOnDown = fPanelClosedOnDown?.let {
                             runCatching { it.getBoolean(self) }.getOrNull()
@@ -402,12 +402,12 @@ object QSHooks {
             // 日志实证（LSPosed 模块日志 + WatchPanel logcat，2026-10-31 18:50）：
             // 每次下拉打开 QS（磁贴不满屏），面板甩开 + BlockBounce 回弹后 ~640ms，
             // 都会出现一条 vel=0 的 flingToHeight(0, false, 0) —— 即面板被自动收回。
-            // 唯一以 vel=0 调 fling(FZ) 的就是本方法：crDroid 在「QS-only 分离模式 +
+            // 唯一以 vel=0 调 fling(FZ) 的就是本方法：OnyxUI 在「QS-only 分离模式 +
             // 通知栈不可见 + mQsExpansionHeight <= mQsMinExpansionHeight」时收起空面板。
             //
             // 磁贴不满屏 ⇒ QS 内容高度小 ⇒ height == min ⇒ 条件成立 ⇒ 打开即被收回
             // ；磁贴成列表 ⇒ height > min ⇒ 条件
-            // 不成立 ⇒ 无 bug —— 与用户实测现象完全吻合。
+            // 不成立 ⇒ 无 bug —— 与使用者实测现象完全吻合。
             //
             // （前一版押的 finishContentScrollFling 实际只在 mConsumingForContentScroll
             //  == true 时才被 TouchHandler 调用，而 range<=0 时 consumeDragForContentScroll
@@ -483,7 +483,7 @@ object QSHooks {
             // 日志实证：每次打开 QS 都触发 recoilQsBlockBounce(vel, true)。磁贴不满屏
             // （getContentScrollRange() <= 0）时，QS 内容无可滚区块，这个回弹作用在静态
             // 内容上 —— 视觉上就是面板"跳一下复位 + 重播动画"；磁贴成列表（range>0）
-            // 时回弹有实际滚动语义、表现正常；背景手势不触发回弹 —— 与用户三个观察吻合。
+            // 时回弹有实际滚动语义、表现正常；背景手势不触发回弹 —— 与使用者三个观察吻合。
             // 修复：range<=0 时把 recoil 换成 settle（立即归位，不播回弹）。
             clsQsFragment?.declaredMethods?.firstOrNull {
                 it.name == "recoilQsBlockBounce" && it.parameterTypes.size == 2

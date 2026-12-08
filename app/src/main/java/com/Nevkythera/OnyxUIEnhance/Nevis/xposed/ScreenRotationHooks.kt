@@ -41,14 +41,14 @@ import io.github.libxposed.api.XposedModule
  * 0°(纯淡变)与 jump/xfade exit 归入 90° 对应层，仅做淡变/位移/缩放，无旋转。
  *
  * ## 旋转角：绝对值 + 符号跟随系统方向（已移除「系统默认叠加」）
- * 用户配置的 rotate 就是**最终旋转角度**（度），不再叠加到系统原生的 ±90/±180 上。
+ * 使用者配置的 rotate 就是**最终旋转角度**（度），不再叠加到系统原生的 ±90/±180 上。
  * 正值=跟随系统判定方向、负值=反向：叠加时乘原生非零端符号（enter=sign(nativeFrom)、
  * exit=sign(nativeTo)），故 +90 与 -90、+180 与 -180 用同一个正值即表达「同向旋转」。
  * 原生角度仅用来取方向符号，不再进入 from/to；另一端仍固定回正 0°，保证动画态↔正常态连贯。
  *
  * ## 安全边界
  * - 总开关默认关时整轮放行原生；总开关打开后 preset=0(大风车)/1(缩放) 都是真实模板，直接套用数值；
- * - 只替换白名单 resId，其它 loadAnimation 原样返回；恒先 chain.proceed() 拿原生，异常回退原生。
+ * - 只替换白名单 resId，其它 loadAnimation 原样返回；恒先 chain.proceed() 拿原生，异常调整原生。
  */
 object ScreenRotationHooks {
 
@@ -203,12 +203,12 @@ object ScreenRotationHooks {
         val motion = EasingCurve.interpolator(by1, by2, bx1, bx2)
 
         // 精细调节（5 路解藕）：前缀与本段 seg 同构小写，如 ra_s90e / ra_s180x。
-        // 总体模式（默认）下 resolved.isFine=false，全部 FineCurve.style 都回退到上面的
-        // duration + motion（/ 淡变回退 LinearInterpolator + fadeMs），行为与旧版逐字节一致。
+        // 总体模式（默认）下 resolved.isFine=false，全部 FineCurve.style 都调整到上面的
+        // duration + motion（/ 淡变调整 LinearInterpolator + fadeMs），行为与旧版逐字节一致。
         val fc = FineCurve.resolve({ kk, d -> readInt(module, kk, d) }, "ra_" + seg.lowercase(), duration.toInt())
 
         val set = AnimationSet(false)
-        // ★ v0.4.77 关键修复：绝不调用 AnimationSet#setDuration()。
+        // ★ 关键修复：绝不调用 AnimationSet#setDuration()。
         //   AOSP AnimationSet.setDuration() 会打上 PROPERTY_DURATION_MASK，播放前
         //   propagateProperties() 据此把【每个】子动画的 duration 强制覆盖成 set 的 duration。
         //   alpha 淡变单独算出的 fadeMs（= 不透明度播放速度/淡变时长占比）因此被吞掉 ——
@@ -297,7 +297,7 @@ object ScreenRotationHooks {
         // ★ 动画添加顺序 = 矩阵复合层级：framework AnimationSet 倒序遍历 + Transformation.compose(preConcat)
         //   ⇒【最后 add 者最外层、最后作用于点】。translate 必须【最后】add，使复合矩阵 M = T·(S·R·A)：
         //   旋转/缩放绕锚点先作用、整体位移最后作用 → 位移把窗口连同锚点一起搬走。
-        //   （v0.4.75 修正：旧注释误作「最早 add 者最后作用」，把 translate 放第一致锚点固定在屏幕中心。）
+        //   （修正：旧注释误作「最早 add 者最后作用」，把 translate 放第一致锚点固定在屏幕中心。）
         // ---- 位移（最后 add，最外层整体平移）：屏幕倍率，进入层 from→0 / 退出层 0→to ----
         val fromXp = read("FROM_X", 0).coerceIn(-200, 200).toFloat()
         val fromYp = read("FROM_Y", 0).coerceIn(-200, 200).toFloat()
@@ -365,7 +365,7 @@ object ScreenRotationHooks {
     }.getOrDefault(1080 to 1920)
 
     /**
-     * 套用 (时长, 插值器)：精细模式走该维度自身曲线与速率，总体模式回退到旧参数。
+     * 套用 (时长, 插值器)：精细模式走该维度自身曲线与速率，总体模式调整到旧参数。
      * 统一走 [FineCurve.style] 以保证 fill 语义与其余 4 个动画一致。
      */
     private fun style(

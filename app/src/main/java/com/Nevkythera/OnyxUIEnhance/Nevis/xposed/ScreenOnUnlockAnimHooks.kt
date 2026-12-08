@@ -41,7 +41,7 @@ import java.lang.reflect.Field
  * > setId=nevis_screen_on_unlock / priority=0x2E，与跨 Activity(0x32) 白名单不重叠，互不覆盖。
  *
  * ## 动画语义（单段：只调起点，落点固定原生）
- * 用户明确要求：**落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
+ * 使用者明确要求：**落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
  * 只需修改动画起点**。因此本 hook 构造的 AnimationSet 只有一组「起点→原生」关键帧：
  *  - translate：from(fromX%屏宽, fromY%屏高) → (0,0)
  *  - rotate：from 配置角 → 0°（绕锚点）
@@ -203,7 +203,7 @@ object ScreenOnUnlockAnimHooks {
      * 当前屏幕真实像素 (宽, 高)，随横竖屏旋转而交换。
      * 优先从转场参数里的 container → DisplayContent → Display#getRealSize 读取
      * （system_server 的 Resources.getSystem() 旋转后未必即时刷新，Display 更可靠）；
-     * 全失败再回退系统 displayMetrics。fail-safe 回 (1080, 1920)。
+     * 全失败再调整系统 displayMetrics。fail-safe 回 (1080, 1920)。
      */
     private fun currentScreenPx(args: List<Any?>): Pair<Int, Int> {
         val fromDisplay = runCatching {
@@ -270,7 +270,7 @@ object ScreenOnUnlockAnimHooks {
      * 构造单段自定义动画：起点可调 → 落点固定原生 (0,0,100%,0°,100%)。
      *
      * @param miuiPreset true=MIUI 档(preset=0)，贝塞尔/缩放/不透明度缺省回落到 MIUI 基准；
-     *        false=旋转落下档(preset=1)，缺省回落到中性基准。用户 su_ 值始终优先覆盖。
+     *        false=旋转落下档(preset=1)，缺省回落到中性基准。使用者 su_ 值始终优先覆盖。
      */
     private fun buildAnimation(
         module: XposedModule,
@@ -290,7 +290,7 @@ object ScreenOnUnlockAnimHooks {
         // ★ v377：与息屏 hook 对称修复——缺省统一为预设基准(5/50/10/100)，不再随 preset 回落 -1。
         //   根因同息屏：ConfigStore 默认恰等于预设值 → 选预设时这几个 key 不 dirty → 从不落盘；
         //   hook 读缺省若为 -1（中性曲线）就与 UI 预览的 5/50/10/100 永远不一致。
-        //   落盘的用户值（含主动设的 -1 跟随系统）仍优先覆盖。
+        //   落盘的使用者值（含主动设的 -1 跟随系统）仍优先覆盖。
         val y1 = readInt(module, NevisConfig.KEY_SU_BY1, DEF_BY1)
         val y2 = readInt(module, NevisConfig.KEY_SU_BY2, DEF_BY2)
         val x1 = readInt(module, NevisConfig.KEY_SU_BX1, DEF_BX1)
@@ -330,7 +330,7 @@ object ScreenOnUnlockAnimHooks {
         }
 
         val set = AnimationSet(false)
-        // ★ v0.4.78 关键修复：绝不调用 AnimationSet#setDuration()。
+        // ★ 关键修复：绝不调用 AnimationSet#setDuration()。
         //   AOSP AnimationSet.setDuration() 会打上 PROPERTY_DURATION_MASK，播放前
         //   propagateProperties() 据此把【每个】子动画的 duration 强制覆盖成 set 的 duration。
         //   alpha 淡变单独算出的 fadeMs（= 不透明度播放速度）因此被吞掉 ——
@@ -372,7 +372,7 @@ object ScreenOnUnlockAnimHooks {
             FineCurve.style(fc, alpha, FineCurve.DIM_ALPHA, LinearInterpolator(), fadeMs)
             set.addAnimation(alpha)
         }
-        // ★ translate 必须【最后】add（v0.4.75 修正）：framework AnimationSet 倒序 + preConcat，最后 add 者最外层。
+        // ★ translate 必须【最后】add（修正）：framework AnimationSet 倒序 + preConcat，最后 add 者最外层。
         //   位移 T 最后作用 → 旋转/缩放绕锚点先作用、整体再被位移搬走 → 锚点随窗口走。
         //   精细模式：X/Y 各自独立曲线与速率，拆成两条单向 TranslateAnimation（仍都在最后 add）。
         if (fc.isFine) {

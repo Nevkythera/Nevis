@@ -430,7 +430,7 @@ private object SingleSlidingTitleOverride : TwoRowsTopAppBarOverride {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 // `actions` 的类型是 `@Composable RowScope.() -> Unit`，而它现在被包在
-                // Box 里（隐式接收者是 BoxScope），Kotlin 不会自动回退 —— 显式传。
+                // Box 里（隐式接收者是 BoxScope），Kotlin 不会自动调整 —— 显式传。
                 val rowScope = this
                 Box(
                     modifier = Modifier

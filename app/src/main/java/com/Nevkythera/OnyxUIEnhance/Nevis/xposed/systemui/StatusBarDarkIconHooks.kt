@@ -25,7 +25,7 @@ import java.lang.reflect.Method
  *   `blend(romColor, t)`，`BatteryMeterView.onDarkChanged` 把这个返回值写进
  *   `mNonAdapted*Color`，再传给 `updateColors(III)`；而 ① 又对这三个参数
  *   **再混合一次** → 实际是 `blend(blend(c,t), t)`。t 上升时更快变黑（看起来
- *   「同步」甚至提前），t 下降时被压暗、迟迟回不到白 —— 这就是用户看到的
+ *   「同步」甚至提前），t 下降时被压暗、迟迟回不到白 —— 这就是使用者看到的
  *   「只有黑→白慢一拍」。
  * - **(b) intensity 只抬高不压低**：243 的 `onDarkChanged` 兜底写的是
  *   `if (raw > currentIntensity) currentIntensity = raw`，一旦
