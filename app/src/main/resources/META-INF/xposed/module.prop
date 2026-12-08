@@ -1,0 +1,15 @@
+# LSPosed / libxposed API 102 模块元数据
+# 作用域见同目录 scope.list（静态作用域，staticScope=true）
+
+id=com.Nevkythera.OnyxUIEnhance.Nevis
+name=OnyxUI增强 Nevis
+version=0.1.0
+versionCode=1
+author=Nevkythera
+description=OnyxUI增强模块，使用现代框架 libxposed，OnyxUI版本需v1.10.25.+
+
+minApiVersion=102
+targetApiVersion=102
+staticScope=true
+exceptionMode=protective
+autoHotReload=false

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 标记模块注入的全屏 scrim View，用于热重载后清除上一实例遗留的残留遮罩 -->
+    <item name="nevis_scrim_marker" type="id" />
+    <!-- 标记辅助图标（展开箭头 / 移动数据上下行箭头等）已被本模块取色，用于去抖与还原 -->
+    <item name="nevis_aux_tint" type="id" />
+</resources>

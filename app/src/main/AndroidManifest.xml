@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        作用域页要列出设备上**全部**已安装应用。
+        Android 11+ 的包可见性过滤会把 getInstalledApplications 截断成一小撮，
+        必须声明 QUERY_ALL_PACKAGES 才能看到完整列表。
+    -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 开关 / 卡片点击的轻震动（短振，不依赖系统「触控振动」开关）。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application
+        android:name=".NevisApp"
+        android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
+        android:description="@string/module_description"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Nevis"
+        tools:targetApi="31">
+
+        <!--
+            应用入口，**不声明 LAUNCHER**：桌面图标由下面的 LauncherAlias 控制显隐，
+            这样 App 可以在运行时用 setComponentEnabledSetting 切换图标开关。
+
+            声明 MODULE_SETTINGS category 且 exported=true，
+            让 LSPosed 管理器在模块列表里点击「打开」直接跳进主界面。
+        -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Nevis">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".MonetQsActivity"
+            android:exported="false"
+            android:label="@string/monet_qs_optimize"
+            android:theme="@style/Theme.Nevis" />
+
+        <!--
+            桌面图标别名（应用名挂在这里）。关闭「显示桌面图标」后本组件被禁用，
+            图标立即从桌面消失。
+        -->
+        <activity-alias
+            android:name=".LauncherAlias"
+            android:exported="true"
+            android:enabled="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/app_name"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- ===== 功能页四个作用域二级页（各自独立 Activity）=====
+             点「功能」页里的入口卡片分别跳进来；返回键 finish() 回主界面。
+             exported=false：仅供应用内部跳转，不对外暴露。 -->
+        <activity
+            android:name=".SystemUiActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <activity
+            android:name=".LauncherActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <!-- OnyxUI Home →「过渡动画调节」三级页：图标启动/退出动画的时长与回弹 -->
+        <activity
+            android:name=".LauncherAnimActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <activity
+            android:name=".DeskClockActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <!-- 系统框架（system_server）二级页：承载该作用域下的功能，点击功能页入口打开。 -->
+        <activity
+            android:name=".FrameworkActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <!-- 系统界面下的三级页：控制中心 / 状态栏 -->
+        <activity
+            android:name=".QuickSettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <activity
+            android:name=".StatusBarActivity"
+            android:exported="false" />
+        <activity
+            android:name=".LockScreenActivity"
+            android:exported="false" />
+        <!-- 「系统界面 → 动画」三级页（收纳系统级动画，首期：自定义跨 Activity 动画） -->
+        <activity
+            android:name=".AnimationActivity"
+            android:exported="false" />
+        <!-- 「动画 → 自定义跨 Activity 动画」四级页：预设/位移(屏幕倍率)/缩放/曲线/时长全维度调节 -->
+        <activity
+            android:name=".ActivityTransitionAnimActivity"
+            android:exported="false" />
+        <!-- 「动画 → 自定义跨 Task 动画」四级页：骨架，独立 tt_ 一套参数（transit 8/9/10/11/16） -->
+        <activity
+            android:name=".TaskTransitionAnimActivity"
+            android:exported="false" />
+        <!-- 「动画 → 自定义旋转动画」四级页：独立 ra_ 一套参数，位移/缩放/旋转/淡变 + 4 段曲线 -->
+        <activity
+            android:name=".RotationAnimActivity"
+            android:exported="false" />
+        <!-- 「动画 → 亮屏解锁进入应用界面动画」四级页：独立 su_ 一套参数，单段起点→原生落点 -->
+        <activity
+            android:name=".ScreenOnUnlockAnimActivity"
+            android:exported="false" />
+        <!-- 「动画 → 息屏解锁进入应用界面动画」四级页：独立 so_ 一套参数，hook loadKeyguardExitAnimation -->
+        <activity
+            android:name=".ScreenOffUnlockAnimActivity"
+            android:exported="false" />
+        <activity
+            android:name=".PendingScopesActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+        <!-- OnyxUI Home →「划卡结束进程」应用列表（三级页） -->
+        <activity
+            android:name=".LauncherAppListActivity"
+            android:label="@string/swipe_kill_app_list_title"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+
+        <!-- 关于页作者彩蛋：连续点击【模块作者】卡片 5 次打开（见 MainScreen / EasterEggActivity）。 -->
+        <activity
+            android:name=".EasterEggActivity"
+            android:exported="false"
+            android:label="碎碎念"
+            android:theme="@style/Theme.Nevis" />
+        <!-- 关于页「应用配置」组：开发人员选项（特殊页，顶栏不带重启菜单）。 -->
+        <activity
+            android:name=".DeveloperOptionsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Nevis" />
+
+        <!-- ===== LSPosed / libxposed API 102 模块声明 ===== -->
+        <meta-data
+            android:name="xposedmodule"
+            android:value="true" />
+        <meta-data
+            android:name="xposedminversion"
+            android:value="102" />
+        <meta-data
+            android:name="xposedid"
+            android:value="com.Nevkythera.OnyxUIEnhance.Nevis" />
+        <meta-data
+            android:name="xposeddescription"
+            android:value="@string/module_description" />
+
+        <!--
+            AppCompat 应用语言「自动持久化」标记（必须显式声明）：
+            本工程没有依赖 appcompat 的清单合并产物，缺少该声明会导致
+            AppCompatDelegate.isAutoStorageOptedIn() 抛 NameNotFoundException，
+            语言选择不落盘。
+        -->
+        <service
+            android:name="androidx.appcompat.app.AppLocalesMetadataHolderService"
+            android:enabled="false"
+            android:exported="false">
+            <meta-data
+                android:name="autoStoreLocales"
+                android:value="true" />
+        </service>
+
+    </application>
+</manifest>

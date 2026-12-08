@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+  <!-- Material Symbols Outlined "code"（</>）—— 源自 fonts.gstatic.com，viewBox 0 -960 960 960 平移 +960 到标准坐标系 -->
+  <path
+      android:fillColor="@android:color/white"
+      android:pathData="M320,720L80,480l240-240 57 57-184 184 183 183-56 56Zm320,0-57-57 184-184-183-183 56-56 240 240-240 240Z"/>
+</vector>

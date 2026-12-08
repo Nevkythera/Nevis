@@ -1,0 +1,187 @@
+package com.Nevkythera.OnyxUIEnhance.Nevis.xposed
+
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Bundle
+import android.util.Log
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
+import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+
+/**
+ * 配置同步广播接收端（运行在**每个安装了本 Hook 的作用域进程内**：SystemUI / Launcher3）。
+ *
+ * ## 为什么存在
+ * 常规同步链路是「App → daemon 远程偏好 → Hook 读」，但实测在用户的设备/框架组合上
+ * 有两个断点：daemon 向 App 推送服务 binder 静默失效（App 拿不到 [XposedService]，
+ * `remotePrefs` 恒为 null）；Hook 进程内 `getRemotePreferences()` 又是**只读**实现
+ * （`UnsupportedOperationException: Read only implementation`），代写会抛异常被吞掉。
+ * 结果 App 提交的配置根本到不了 Hook 侧 —— 桌面读不到「划卡结束进程」白名单，
+ * 表现为勾选 + 重启后划卡仍不删进程。
+ *
+ * ## 本类打通的可靠通道
+ * App 用**定向广播**把配置键值发给每个作用域进程（见 [XposedRepo.syncViaBroadcast]），
+ * 本接收器收到后：
+ *  1. **先写进 [HookConfigCache]（进程内内存）** —— 这是唯一不依赖 daemon / 远程偏好
+ *     可写性的通道，Hook 侧读配置时优先命中它，配置即时生效；
+ *  2. 再尝试代写远程偏好（保留原路径，成功时框架侧也更完整，失败不影响 ①）；
+ *  3. 回发 ACK 广播给 App（Hook 存活信号）。
+ *
+ * 另外，注册成功后会主动发 [XposedRepo.ACTION_SYNC_REQUEST] 请 App 回一份**全量**
+ * 配置：作用域进程刚被重启（如确认改动后重启桌面）时进程内缓存是空的，靠这次
+ * 全量重建，保证「重启后」配置依然在。
+ */
+object ConfigSyncHook {
+
+    private const val TAG = "Nevis.Sync"
+
+    fun install(module: XposedModule) {
+        try {
+            // onPackageReady 时机早于 Application attach（实测 currentApplication() 为
+            // null，日志 event=sync_hook result=skip reason=no_application 证实），
+            // 因此改为**主线程延迟重试**，直到拿到 Application 再注册接收器。
+            val main = android.os.Handler(android.os.Looper.getMainLooper())
+            var attempt = 0
+
+            fun tryInstall() {
+                val app = runCatching {
+                    Class.forName("android.app.ActivityThread")
+                        .getDeclaredMethod("currentApplication")
+                        .invoke(null) as? Application
+                }.getOrNull()
+                if (app == null) {
+                    if (++attempt <= 20) { // 约 10s 内每 500ms 重试一次
+                        main.postDelayed({ tryInstall() }, 500L)
+                    } else {
+                        module.log(Log.WARN, TAG, "event=sync_hook result=fail reason=no_application_after_retry")
+                    }
+                    return
+                }
+                registerReceiver(module, app, attempt)
+            }
+
+            tryInstall()
+        } catch (t: Throwable) {
+            module.log(Log.WARN, TAG, "event=sync_hook result=fail err=$t")
+        }
+    }
+
+    private fun registerReceiver(module: XposedModule, app: Application, attempt: Int) {
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    try {
+                        val group = intent.getStringExtra(XposedRepo.EXTRA_GROUP)
+                            ?: XposedRepo.REMOTE_PREFS_NAME
+                        val kv = intent.getBundleExtra(XposedRepo.EXTRA_KV)
+                        if (kv != null && !kv.isEmpty) {
+                            // ★ ① 先无条件写进进程内缓存：这是最可靠的一条通道，
+                            //   即使下面写远程偏好因只读实现失败，Hook 侧读配置也能命中。
+                            HookConfigCache.apply(kv)
+                            // ★ 图标增强热重载：配置广播到达时，若本批含图标增强键，
+                            //   主动清桌面图标缓存并 forceReload。热重载只重装 hook 不杀进程，
+                            //   已 bind 的图标是生成期缓存产物、不会自动重生成 —— 这是
+                            //   「图标增强 hook 热重载不生效」的根因。非桌面进程在 refresh
+                            //   内部按类存在性安全跳过。见 LauncherIconEnhanceHooks.doRefresh。
+                            if (containsIconEnhanceKey(kv)) {
+                                LauncherIconEnhanceHooks.onConfigChanged(module, context.classLoader)
+                            }
+                            // ★ 诊断：无论下面远程偏好是否只读，都先打印本次落地的键集合，
+                            //   以及「划卡结束进程」白名单的条数。这样只读实现下也能一眼看出
+                            //   白名单到底有没有进进程缓存（此前 readonly_skip 不带 keys，是排查盲点）。
+                            //   该日志属详细诊断，受「详细日志」门控（verbose 关闭时不输出）。
+                            val wlRaw = kv.getString(NevisConfig.KEY_LAUNCHER_SWIPE_KILL_PACKAGES, null)
+                            val wlCount = wlRaw?.takeIf { it.isNotBlank() }?.split('\n')?.count { it.isNotBlank() } ?: 0
+                            HookLog.i(module, TAG,
+                                "event=sync_apply_cache group=$group keys=${kv.keySet().joinToString(",")} " +
+                                    "swipe_kill_whitelist=$wlCount")
+                            try {
+                                val prefs = module.getRemotePreferences(group)
+                                val editor = prefs.edit()
+                                for (k in kv.keySet()) {
+                                    when (val v = kv.get(k)) {
+                                        is Boolean -> editor.putBoolean(k, v)
+                                        is Int -> editor.putInt(k, v)
+                                        is Long -> editor.putLong(k, v)
+                                        is Float -> editor.putFloat(k, v)
+                                        is String -> editor.putString(k, v)
+                                        else -> editor.remove(k)
+                                    }
+                                }
+                                // commit 同步落盘（经 daemon 写库）；部分框架实现下
+                                // SystemUI 进程内远程偏好只读（实测
+                                // UnsupportedOperationException: Read only
+                                // implementation），写入失败可忽略 —— App 侧经服务
+                                // 通道已写过同一份远程偏好。
+                                editor.commit()
+                                HookLog.i(module, TAG, "event=sync_apply group=$group keys=${kv.keySet().joinToString(",")}")
+                            } catch (t: Throwable) {
+                                // SystemUI 进程内远程偏好只读（实测 UnsupportedOperationException:
+                                // Read only implementation），写入失败可忽略——App 侧经服务通道已写过
+                                // 同一份远程偏好，且本模块运行期读取走 getRemotePreferences 直接读同文件，
+                                // 配置仍实时生效。降为 DEBUG，避免每次同步设置都刷一条 WARN 造成"告警轰炸"。
+                                // ★ 带上 keys，避免只读实现下完全看不到「这次同步了哪些键」。
+                                HookLog.d(module, TAG, "event=sync_apply result=readonly_skip keys=${kv.keySet().joinToString(",")} err=$t")
+                            }
+                        }
+                        // ACK：告知 App「本作用域进程内的 Hook 活着」—— 无论写入成功与否
+                        // 都要回（ACK 是激活信号，不能被写入异常吞掉）。
+                        context.sendBroadcast(
+                            Intent(XposedRepo.ACTION_SYNC_ACK)
+                                .setPackage(XposedRepo.APP_PACKAGE)
+                        )
+                    } catch (t: Throwable) {
+                        module.log(Log.WARN, TAG, "event=sync_ack result=fail err=$t")
+                    }
+                }
+            }
+
+            // Android 13+ 动态注册跨应用接收器需显式声明 exported；目标 ROM 是 A11，
+            // 但保持兼容写法，避免高版本框架上注册失败。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(
+                    receiver,
+                    IntentFilter(XposedRepo.ACTION_SYNC_CONFIG),
+                    Context.RECEIVER_EXPORTED,
+                )
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                app.registerReceiver(receiver, IntentFilter(XposedRepo.ACTION_SYNC_CONFIG))
+            }
+            HookLog.i(module, TAG, "event=sync_hook result=installed attempt=$attempt")
+
+            // ★ 进程刚启动（含「确认改动 → 重启桌面」后的新进程），进程内缓存是空的。
+            //   主动请 App 回一份 committed 全量配置重建缓存 —— 否则重启后读到的仍是
+            //   空串，划卡杀进程白名单又会失效。
+            runCatching {
+                app.sendBroadcast(
+                    Intent(XposedRepo.ACTION_SYNC_REQUEST)
+                        .setPackage(XposedRepo.APP_PACKAGE)
+                )
+                HookLog.i(module, TAG, "event=sync_request result=sent action=request_all")
+            }.onFailure {
+                module.log(Log.WARN, TAG, "event=sync_request result=fail err=$it")
+            }
+        } catch (t: Throwable) {
+            module.log(Log.WARN, TAG, "event=sync_hook result=fail err=$t")
+        }
+    }
+
+    /**
+     * 本批广播是否含「图标增强」生成期键。
+     * 只有铺满/染色（及其子键、取色模式）会改变**图标生成结果**，需要清缓存重生成；
+     * 退出贴合背景是 draw() 期实时读取、无需重生成，故不列入（避免无谓的桌面 reload）。
+     */
+    private fun containsIconEnhanceKey(kv: Bundle): Boolean = kv.keySet().any {
+        it == NevisConfig.KEY_ICON_FILL_LEGACY ||
+            it == NevisConfig.KEY_ICON_FILL_LEGACY_SCALE ||
+            it == NevisConfig.KEY_ICON_BG_FROM_ICON ||
+            it == NevisConfig.KEY_ICON_BG_FROM_ICON_LEGACY_ONLY ||
+            it == NevisConfig.KEY_ICON_BG_COLOR_MODE
+    }
+}

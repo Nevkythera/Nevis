@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        v345：基础主题不能钉死 Light —— App 内部 Compose 会跟随系统深色，
+        但 Activity 的 window / 系统栏层面属性仍来自这里。用 Material3 的
+        DayNight 主题，让窗口背景、系统栏图标配色随系统自动切换，
+        避免深色模式下残留黑色文字/按钮。
+    -->
+    <style name="Theme.Nevis" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>

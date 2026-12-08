@@ -1,0 +1,1086 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nevis</string>
+    <string name="module_name">OnyxUI增强 Nevis</string>
+    <string name="module_description">OnyxUI增强模块，使用现代框架 libxposed，OnyxUI版本需v1.10.25.+</string>
+
+    <!-- 激活状态 -->
+    <string name="activated">已激活</string>
+    <string name="module_not_activated">模块未激活</string>
+    <string name="root_not_available">Root 权限不可用</string>
+    <string name="activation_hint">请在 LSPosed 中启用本模块，并勾选作用域：com.android.settings、com.android.systemui、com.android.launcher3（桌面）、com.android.deskclock、系统框架</string>
+    <!-- 「检测中」态专用短副文本：避免长 activation_hint 把状态卡撑得过高、与大标题栏挤在一起 -->
+    <string name="state_detecting_hint">正在确认模块激活状态…</string>
+
+    <!-- v284：LSPosed 作用域完整性检测（首页状态卡黄色态） -->
+    <string name="scope_incomplete">作用域不完整</string>
+    <string name="scope_incomplete_hint">缺失：%1$s，点击卡片向 LSPosed 申请作用域</string>
+    <string name="scope_request_approved">作用域申请已通过</string>
+    <string name="scope_request_failed">作用域申请失败</string>
+    <string name="scope_request_failed_reason">作用域申请失败：%1$s</string>
+    <!-- Hook 存活探测：首页状态卡黄色态 + 修复对话框 -->
+    <string name="hook_unresponsive">需要重启作用域</string>
+    <string name="hook_unresponsive_hint">点击重启作用域进程以更新状态</string>
+    <string name="hook_unresponsive_cleared">已忽略本次未响应提示</string>
+    <string name="hook_repair_title">重启作用域</string>
+    <string name="hook_repair_desc">将重启以下作用域</string>
+    <string name="hook_repair_system_server_warn">检测到系统框架，确认后将重启设备</string>
+    <string name="hook_repair_confirm">重启作用域</string>
+    <string name="hook_repair_restart_done">已重启相关作用域，请稍候其自动拉起</string>
+    <string name="hook_repair_restart_failed">部分作用域重启失败，请检查 root 权限</string>
+    <string name="hook_repair_hot_done">已请求热重载，请重新打开应用查看状态</string>
+    <string name="hook_repair_manual_title">需手动重启作用域</string>
+    <string name="hook_repair_manual_desc">热重载未能修复，请用 root 强杀下列进程后系统会自动拉起：</string>
+    <string name="hook_repair_reboot_system">需重启系统</string>
+    <!-- 热重载门控：待应用改动确认页 -->
+    <string name="pending_page_title_hot">待应用改动 · 热重载</string>
+    <string name="pending_page_title_restart">待应用改动 · 重启</string>
+    <string name="pending_scopes_none">没有待应用的改动</string>
+    <string name="pending_items_count">%1$d 项改动</string>
+    <string name="pending_confirm_hot">确认并热重载</string>
+    <string name="pending_confirm_restart">确认并重启</string>
+    <string name="pending_done">改动已应用</string>
+    <string name="pending_hot_done">已执行热重载操作</string>
+    <string name="pending_hot_failed">执行失败，可改用「重启作用域」重试</string>
+    <string name="pending_no_root">无 root，无法重启作用域进程</string>
+    <string name="pending_not_active">模块未激活，改动已保存但不会生效</string>
+    <string name="pending_system_server_warn">系统框架的改动无法热重载，需要重启系统才能生效</string>
+    <string name="pending_system_server_reboot_note">检测到系统框架改动，确认后将重启设备</string>
+    <string name="scope_display_settings">设置</string>
+    <string name="scope_display_systemui">系统界面</string>
+    <string name="scope_display_launcher">桌面</string>
+    <string name="scope_display_deskclock">时钟</string>
+    <string name="scope_display_system_server">系统框架</string>
+
+    <!-- 分组标题 -->
+    <string name="group_app_config">应用配置</string>
+    <!-- 开发人员选项（关于 → 应用配置入口，独立 Activity，顶栏无重启菜单） -->
+    <string name="entry_developer_options">开发人员选项</string>
+    <string name="entry_developer_options_desc">调试与实验性开关</string>
+    <string name="group_dev_build_info">构建信息</string>
+    <string name="group_dev_debug">调试</string>
+    <string name="dev_version_name">版本</string>
+    <string name="dev_at_diag">跨 Activity 转场诊断日志</string>
+    <string name="dev_at_diag_desc">每次转场打印一行定位日志，排查动画问题用</string>
+    <!-- 开发人员选项：实时时间戳 + Hook 进程状态 + 撤销标记 -->
+    <string name="dev_current_time">当前时间</string>
+    <string name="dev_hook_status">Hook 进程状态</string>
+    <string name="dev_hook_status_hint">仅停留在本页时实时监测</string>
+    <string name="dev_scope_alive">存活 · 心跳 %1$s</string>
+    <string name="dev_scope_dead">未响应 · 心跳 %1$s</string>
+    <string name="dev_scope_no_heartbeat">Hook进程未响应</string>
+    <string name="dev_clear_restart_flag">撤销「需要重启作用域」标记</string>
+    <string name="dev_clear_restart_flag_desc">忽略本次未响应提示，首页状态卡降级为正常态</string>
+    <string name="dev_clear_suppress_flag">撤销版本检测「不再提示」标记</string>
+    <string name="dev_clear_suppress_flag_desc">下次启动重新检查 OnyxUI 版本兼容性</string>
+    <string name="dev_flags_cleared">已撤销标记</string>
+    <string name="dev_export_anim_config">导出转场动画配置</string>
+    <string name="dev_export_anim_config_desc">把五种动画的参数与精细曲线导出为 JSON 文件</string>
+    <string name="dev_export_anim_ok">配置已导出</string>
+    <string name="dev_export_anim_fail">导出失败：%1$s</string>
+    <string name="dev_import_anim_config">导入转场动画配置</string>
+    <string name="dev_import_anim_config_desc">从 JSON 文件恢复五种动画的参数与精细曲线，导入即生效</string>
+    <string name="dev_import_anim_ok">已导入 %1$d 项配置</string>
+    <string name="dev_import_anim_fail">导入失败：%1$s</string>
+    <string name="group_module_function">模块功能</string>
+    <string name="group_about">关于</string>
+    <string name="group_author">作者</string>
+    <string name="group_predecessors">鸣谢</string>
+    <string name="group_device_info">设备信息</string>
+    <string name="group_module_status">模块状态</string>
+    <string name="group_monet_color">莫奈取色</string>
+    <string name="group_general">一般</string>
+    <string name="group_personalize">个性化</string>
+    <string name="group_branding">品牌图</string>
+    <string name="group_credits">鸣谢</string>
+    <string name="group_material_you">喜欢 Material You 设计？</string>
+    <string name="group_extra_features">附加功能（自用）</string>
+    <string name="material_you_intro_title">不妨试试这些！</string>
+    <string name="material_you_intro_desc">他们同样是在类原生 ROM 上展现 Material You 设计的模块</string>
+
+    <!-- 底部页签 -->
+    <string name="tab_home">首页</string>
+    <string name="tab_setting">设置</string>
+    <string name="tab_about">关于</string>
+    <!-- 底栏第二页：管理模块内的功能（原「设置」页改名） -->
+    <string name="tab_feature">功能</string>
+    <!-- 功能页顶部搜索栏占位符 -->
+    <string name="feature_search_hint">搜索功能</string>
+    <!-- 功能搜索无结果时的占位卡片文案 -->
+    <string name="search_no_result">未找到匹配的功能</string>
+    <!-- 搜索栏清除按钮的无障碍描述 -->
+    <string name="feature_search_clear">清除搜索</string>
+    <string name="feature_search_submit">搜索</string>
+
+    <!-- 应用配置 -->
+    <string name="root_manager">Root 管理器</string>
+    <string name="root_manager_version">Root 管理器版本</string>
+    <string name="show_launcher_icon">显示桌面图标</string>
+
+    <!-- 设备信息 -->
+    <string name="android_version">安卓版本</string>
+    <string name="device_model">机型</string>
+
+    <!-- 模块功能 -->
+    <string name="force_native_sc">总开关</string>
+    <string name="force_native_sc_desc">强制使用 Android 原生 Splash Screen API</string>
+    <string name="disable_snapshot_overlay">忽略应用自带图标</string>
+    <string name="disable_snapshot_overlay_desc">忽略应用自带的启动图标或动画，改用系统原生大图标</string>
+
+    <!-- 功能入口 -->
+    <string name="feature_icon">图标</string>
+    <string name="feature_icon_desc">图标样式、尺寸与获取方式</string>
+    <string name="feature_bottom">底部</string>
+    <string name="feature_bottom_desc">底部品牌图相关设置</string>
+    <string name="feature_background">背景</string>
+    <string name="feature_background_desc">替换启动遮罩背景颜色</string>
+    <string name="feature_animation">动画</string>
+    <string name="feature_animation_desc">启动与退出时的过渡动画</string>
+    <string name="feature_misc">杂项</string>
+    <string name="feature_misc_desc">热启动行为等进阶选项</string>
+
+    <!-- 动画页 / 退出动画页 -->
+    <string name="exit_animation">退出动画</string>
+    <string name="exit_animation_desc">启动遮罩消失时播放的动画效果</string>
+    <string name="exit_anim_mode">退出动画效果</string>
+    <string name="exit_anim_default">默认</string>
+    <string name="exit_anim_particle">粒子扩散</string>
+    <string name="exit_anim_dissolve">粒子消散</string>
+    <string name="exit_particle_params">动画参数</string>
+    <string name="exit_particle_duration">动画时长</string>
+    <string name="exit_particle_duration_desc">动画的持续时间</string>
+    <string name="exit_particle_duration_value">%1$d ms</string>
+    <string name="exit_particle_speed">粒子速度</string>
+    <string name="exit_particle_speed_desc">单个粒子自身的运动时长</string>
+    <string name="exit_particle_speed_value">%1$d ms</string>
+
+    <!-- 图标页 -->
+    <string name="draw_round_corner">绘制图标圆角</string>
+    <string name="draw_round_corner_desc">为启动遮罩上的图标绘制圆角</string>
+    <string name="icon_size">图标大小</string>
+    <string name="icon_size_desc">更改图标大小</string>
+    <string name="value_input_hint">输入数值</string>
+    <string name="morph_shape">加载动画</string>
+    <string name="morph_shape_desc">选择启动遮罩上的加载动画效果</string>
+    <string name="loading_anim_off">不启用</string>
+    <string name="loading_anim_shape">几何图形</string>
+    <string name="loading_anim_bar">加载条</string>
+    <string name="loading_bar_length">加载条长度</string>
+    <string name="loading_bar_length_desc">加载条的宽度</string>
+    <string name="loading_bar_thickness">加载条粗细</string>
+    <string name="loading_bar_thickness_desc">加载条的厚度</string>
+    <string name="offset_value">%1$d dp</string>
+    <string name="icon_offset_x">图标水平位移</string>
+    <string name="icon_offset_x_desc">图标相对原位置的水平偏移（默认 0）</string>
+    <string name="icon_offset_y">图标垂直位移</string>
+    <string name="icon_offset_y_desc">图标相对原位置的垂直偏移（默认 0）</string>
+    <string name="indicator_offset_x">指示器水平位移</string>
+    <string name="indicator_offset_x_desc">加载动画指示器相对原位置的水平偏移（默认 0）</string>
+    <string name="indicator_offset_y">指示器垂直位移</string>
+    <string name="indicator_offset_y_desc">加载动画指示器相对原位置的垂直偏移（默认 0）</string>
+    <string name="morph_shape_size">指示器大小</string>
+    <string name="morph_shape_size_desc">指示器直径相对于图标的倍率</string>
+    <string name="morph_shape_size_value">%.2f×</string>
+    <string name="morph_shape_color">指示器颜色</string>
+    <string name="morph_shape_color_desc">指示器的取色来源</string>
+    <string name="morph_color_monet">跟随系统取色</string>
+    <string name="morph_color_icon">跟随应用图标（实验性）</string>
+    <string name="replace_icon">替换图标获取方式</string>
+    <string name="replace_icon_desc">改用系统接口获取图标，可跟随主题图标包</string>
+
+    <!-- 背景页 -->
+    <string name="change_bg_color">替换背景颜色</string>
+    <string name="not_change_bg_color">不替换背景颜色</string>
+    <string name="from_icon">跟随图标取色</string>
+    <string name="from_monet">跟随系统取色</string>
+    <string name="from_custom">自定义颜色</string>
+    <string name="icon_bg_tint">背景染色浓度</string>
+    <string name="color_mode">颜色模式</string>
+    <string name="light_color">浅色</string>
+    <string name="dark_color">暗色</string>
+    <string name="follow_system">跟随系统</string>
+    <string name="set_custom_bg_color">自定义背景颜色</string>
+    <string name="set_custom_bg_color_light">浅色自定义颜色</string>
+    <string name="set_custom_bg_color_dark">暗色自定义颜色</string>
+
+    <!-- 通用 -->
+    <string name="back">返回</string>
+
+    <!-- 杂项页 -->
+    <string name="misc_placeholder">敬请期待</string>
+    <string name="remove_icon">移除图标</string>
+    <string name="remove_icon_desc">隐藏启动遮罩上的应用图标</string>
+    <string name="remove_branding_image">移除底部图片</string>
+    <string name="remove_branding_image_desc">隐藏启动遮罩底部的品牌图</string>
+
+    <!-- 底部页 · 应用名称 -->
+    <string name="group_app_name">应用名称</string>
+    <string name="show_app_name">显示应用名称</string>
+    <string name="show_app_name_desc">在启动遮罩上显示被启动应用的名称</string>
+    <string name="app_name_text_size">文本大小</string>
+    <string name="app_name_text_size_desc">应用名称的字号</string>
+    <string name="app_name_text_size_value">%1$d sp</string>
+    <string name="app_name_offset_x">水平偏移</string>
+    <string name="app_name_offset_x_desc">应用名称相对默认位置的水平偏移（默认 0）</string>
+    <string name="app_name_offset_y">垂直偏移</string>
+    <string name="app_name_offset_y_desc">应用名称相对默认位置的垂直偏移（默认 0）</string>
+    <string name="app_name_color">颜色</string>
+    <string name="app_name_color_desc">应用名称的取色来源</string>
+    <string name="app_name_color_icon">跟随图标取色</string>
+    <string name="app_name_color_custom">自定义颜色</string>
+    <string name="app_name_color_system">跟随系统取色</string>
+    <string name="app_name_custom_color">自定义颜色</string>
+    <string name="app_name_position">显示位置</string>
+    <string name="app_name_position_desc">更改默认显示位置</string>
+    <string name="app_name_position_below_icon">图标正下方</string>
+    <string name="app_name_position_bottom">底部</string>
+    <string name="app_name_font_weight">文字粗细</string>
+    <string name="app_name_font_weight_desc">应用名称的字重（100~900）</string>
+    <string name="app_name_use_english">使用英语文本</string>
+    <string name="app_name_use_english_desc">应用支持英语时显示英文名称，否则使用默认</string>
+    <string name="app_name_font">自定义字体</string>
+    <string name="app_name_font_none">未选择</string>
+    <string name="app_name_font_clear">清除自定义字体</string>
+    <string name="app_name_font_failed">字体加载失败</string>
+    <string name="enable_hot_start_splash">热启动也适用启动遮罩</string>
+    <string name="enable_hot_start_splash_desc">应用从后台恢复时同样显示启动遮罩，而非直接使用任务快照</string>
+    <string name="min_splash_show">自定义最小遮罩显示时长</string>
+    <string name="min_splash_show_desc">这可能会拖慢启动速度</string>
+    <string name="min_splash_show_ms">显示时长</string>
+    <string name="min_splash_show_ms_desc">以毫秒为单位直接输入数值</string>
+    <string name="min_splash_show_warn_title">数值偏大</string>
+    <string name="min_splash_show_warn_message">该数值较大，会明显拖慢进入应用的速度。确定要设置为该值吗？</string>
+
+    <!-- 关于 -->
+    <string name="module_version">模块版本</string>
+    <string name="open_source_address">开源地址</string>
+    <string name="open_source_url">https://github.com/Nevkythera/Nevis</string>
+    <string name="coming_soon">敬请期待</string>
+    <string name="module_author">模块作者</string>
+    <string name="coolapk_homepage">酷安主页链接</string>
+    <string name="telegram_group">群组链接</string>
+    <string name="telegram_group_desc">Telegram群组</string>
+
+    <!-- 应用展示区（关于页顶部） -->
+    <string name="about_hero_title">COS遮罩进化</string>
+    <!-- 主标题下方的英文缩写 -->
+    <string name="about_hero_title_en">CSE</string>
+    <!--
+        首页顶栏的标题（当前页签为「首页」时使用）。
+
+        为什么单独开一条资源而不复用 about_hero_title：
+          - 顶栏高度有限，且要与「设置 / 关于」两个页签视觉等宽，
+            用全称必然被截断成 "COS SplashScreen Evol…"，比缩写更难
+            看；
+          - 关于页大图标下方那一行本来就要在**两个**名称间切换
+            （中文环境补英文名、英文环境补全称），复用 about_hero_title
+            会让这个分支判断自相矛盾。
+        各语言取值：中文「COS遮罩进化」/ 英文「CSE」。
+    -->
+    <string name="about_hero_short">COS遮罩进化</string>
+    <string name="about_hero_subtitle">在类原生 ROM 上恢复并自定义原生 SplashScreen 界面</string>
+    <string name="about_hero_subtitle_en">Restore and customize the native SplashScreen on near-stock ROMs</string>
+    <!-- 版本号后缀：形如「1.1(60)」—— 版本名 + 括号包裹的版本 ID -->
+    <string name="about_version_with_id">%1$s(%2$d)</string>
+
+    <!-- 语言切换（应用配置） -->
+    <string name="language">语言</string>
+    <string name="language_desc">设置模块界面的显示语言</string>
+    <string name="language_follow_system">跟随系统</string>
+    <string name="language_zh_cn">简体中文</string>
+    <string name="language_en">English</string>
+    <string name="language_ai_note">由AI翻译，可能存在误差</string>
+    <string name="feature_extra">还原AOSP过渡动画</string>
+    <string name="feature_extra_desc">还原 AOSP 的 activity 转场与预返回动画</string>
+    <string name="pb_bg_blur_enabled">预返回背景模糊</string>
+    <string name="pb_bg_blur_enabled_desc">对预返回背景施加高斯模糊，开启后自动使用默认半径，可再微调半径与分层模糊</string>
+    <string name="aosp_transition">还原 AOSP 过渡动画</string>
+    <string name="aosp_transition_desc">将activity转场动画回退至AOSP</string>
+    <string name="color_hex_label">十六进制（#AARRGGBB）</string>
+    <string name="color_hex_invalid">请输入 8 位十六进制，如 #00000000</string>
+    <string name="pb_bg_blur">模糊半径</string>
+    <string name="pb_bg_blur_desc" formatted="false">模糊半径（内部按 dp 存储，显示为实际生效的像素值），0 为不显示模糊，无级连续调节；收尾/回落动画时半径动态收至 0</string>
+    <string name="pb_bg_blur_px_fmt" formatted="false">%1$d dp · 实际 %2$d px</string>
+    <string name="pb_bg_blur_off">已关闭</string>
+    <string name="pb_layer_blur">完整模糊效果</string>
+    <string name="pb_layer_blur_desc">预返回动画播放时，模糊整个界面（实验性功能）</string>
+    <string name="detailed_log">详细日志</string>
+    <string name="detailed_log_desc">输出模块运行细节到 logcat，便于排查问题；关闭后仅保留警告与错误</string>
+    <string name="splash_image">自定义背景图片</string>
+    <string name="splash_image_desc">用PNG图片、GIF图片或MP4视频作为遮罩背景</string>
+    <string name="splash_image_pick">选择图片</string>
+    <string name="splash_image_alpha">图片不透明度</string>
+    <string name="splash_image_none">未选择</string>
+    <string name="splash_image_kind_png">PNG图片</string>
+    <string name="splash_image_kind_gif">GIF图片</string>
+    <string name="splash_image_kind_video">MP4视频</string>
+    <string name="splash_image_save_failed">图片保存失败</string>
+    <string name="crop_rotate">旋转</string>
+
+    <string name="donate">赞助</string>
+    <string name="donate_desc">支持模块开发！</string>
+    <string name="donate_thanks">谢谢你的支持呀</string>
+    <string name="donate_hint">长按图片保存到相册</string>
+    <string name="donate_saved">已保存到相册</string>
+    <string name="donate_save_failed">保存失败</string>
+
+    <!-- 鸣谢 -->
+    <string name="credits_title">鸣谢</string>
+    <string name="credits_desc">以下项目为本模块提供了参考与灵感，欢迎前往支持</string>
+    <string name="project_splash_evolution">启动遮罩进化</string>
+    <string name="project_splash_evolution_url">https://github.com/GSWXXN/RestoreSplashScreen/tree/Compose</string>
+    <string name="project_mcga">MCGA</string>
+    <string name="project_mcga_url">https://github.com/JiaGuZhuangZhi/MCGA</string>
+
+    <!-- 重启菜单 -->
+    <string name="restart_systemui">重启系统界面</string>
+    <string name="restart_title">重启</string>
+    <string name="restart_device">重启系统</string>
+    <string name="restart_launcher">重启桌面</string>
+    <string name="reboot_done">已请求重启系统</string>
+    <string name="reboot_confirm_message">确定要重启系统吗？</string>
+    <string name="restart_confirm_message">确定要重启系统界面吗？</string>
+    <string name="restart_launcher_confirm_message">确定要重启桌面吗？桌面会闪一下后自动恢复，动画设置随即生效。</string>
+    <string name="restart_done">已请求重启系统界面</string>
+    <string name="restart_failed">重启失败：需要 root 权限</string>
+
+    <!-- 重启菜单：二级 → 三级确认文案（照搬 CSE 的 RestartOverlay 连贯动画） -->
+    <string name="hot_reload_confirm_message">确定要热重载作用域吗？模块代码会重新加载，不杀进程。</string>
+    <string name="restart_scopes_confirm_message">确定要重启作用域吗？受影响的进程会被杀掉并重新加载。</string>
+
+    <!-- 通用状态 / 对话框 -->
+    <string name="dialog_cancel">取消</string>
+    <string name="dialog_confirm">确定</string>
+    <!-- 草稿编辑 FAB 二次确认 -->
+    <string name="edit_fab_apply_title">应用更改</string>
+    <string name="edit_fab_apply_msg">确定应用当前所有更改吗？设置将立即生效。</string>
+    <string name="edit_fab_revert_title">撤销更改</string>
+    <string name="edit_fab_revert_msg">确定撤销所有未应用的更改，恢复到上次应用的状态吗？</string>
+    <string name="state_detecting">检测中…</string>
+    <string name="switch_failed">切换失败，请重试</string>
+    <string name="root_not_detected">未检测到</string>
+    <string name="root_unknown_scheme">未知 Root 方案</string>
+    <string name="root_unknown_version">未知</string>
+    <string name="value_none">—</string>
+    <string name="aosp_transition_page_title">AOSP 过渡动画</string>
+    <string name="aosp_transition_master_title">总开关</string>
+    <string name="aosp_transition_master_desc">开启后 activity 转场动画回退至 AOSP 原生（重启系统界面后生效）</string>
+    <string name="aosp_transition_group_sub">子设置</string>
+    <string name="aosp_transition_note">恢复 AOSP 跨 Activity 动画和预返回动画。实验性功能，需要重启系统。</string>
+    <string name="feature_module_group">模块功能</string>
+
+    <!-- v285：仿Pixel桌面动画（v283 时名为「锁屏进入桌面动画」，单开关无档位） -->
+    <string name="feature_systemui">系统界面</string>
+    <string name="feature_lockscreen">锁屏界面</string>
+    <string name="pin_m3e_title">md3密码输入盘</string>
+    <string name="pin_m3e_desc">将锁屏 PIN 码输入键盘替换为 M3E 风格按钮（按下有变形动效）。</string>
+    <!-- v427：通知列表组 -->
+    <string name="feature_notification">通知</string>
+    <string name="media_card_title">通知中心显示媒体播放卡片</string>
+    <string name="feature_launcher_unlock_anim">系统桌面</string>
+        <string name="unlock_anim_enter_title">类Pixel进入桌面动画</string>
+    <string name="unlock_anim_enter_desc">解锁进入桌面的逐图标动画参数</string>
+    <string name="unlock_anim_enter_note">解锁进入桌面时的逐图标动画（以屏幕中心为锚点收缩回位 + 逐层错峰 + 淡入）。曲线固定为陡减速（快→慢）。所有参数改动下一轮解锁即时生效，无需重启桌面；总开关关闭时本页不生效。</string>
+<string name="unlock_anim_master_title">总开关</string>
+    <string name="unlock_anim_group_shape">缩放与位移</string>
+    <string name="unlock_anim_group_stagger">错峰（逐层）</string>
+    <string name="unlock_anim_group_motion">动画节奏</string>
+    <string name="unlock_anim_start_scale">起始缩放</string>
+    <string name="unlock_anim_start_scale_desc">图标起始大小（%），同时决定起点离屏幕中心多近</string>
+    <string name="unlock_anim_trans_factor">位移系数</string>
+    <string name="unlock_anim_trans_factor_desc">向屏幕中心收缩的位移倍率（%），0 = 只缩放不位移</string>
+    <string name="unlock_anim_ring_count">错峰环数</string>
+    <string name="unlock_anim_ring_count_desc">按到网格中心距离分的层数，1 = 全部同时</string>
+    <string name="unlock_anim_ring_delay">环间延迟</string>
+    <string name="unlock_anim_icon_duration">单图标动画时长</string>
+    <string name="unlock_anim_fade_duration">单图标淡入时长</string>
+    <string name="unlock_anim_start_delay">整体起始延迟</string>
+
+    <string name="icon_dynamic_radius_title">禁止使用图标拉伸形变动画</string>
+    <string name="icon_dynamic_radius_desc">使用不规则图标包时，禁止桌面图标在播放应用打开/退出动画时使用图标拉伸形变，仅保留缩放。</string>
+    <string name="scope_title">作用域</string>
+    <string name="scope_desc">SplashScreen作用域</string>
+    <string name="scope_mode_whitelist">白名单模式</string>
+    <string name="scope_mode_blacklist">黑名单模式</string>
+    <string name="scope_whitelist_hint">仅勾选的应用由本模块接管</string>
+    <string name="scope_blacklist_hint">勾选的应用不接管，其余全部接管</string>
+    <string name="scope_show_system_apps">显示系统应用</string>
+    <string name="scope_loading">正在加载应用列表…</string>
+    <string name="scope_no_apps">没有可选应用</string>
+    <string name="more">更多</string>
+    <string name="scope_search_hint">搜索应用名称或包名</string>
+    <string name="unlock_anim_master_desc">进入桌面时的图标动画。</string>
+    <string name="author_dialog_script">（唉...）\n\n怎么啦？\n\n校本课程好麻烦呀...作业好多...\n\n诶...校本课程...话说云涵酱选的是什么课程呀？\n\n嗯...是生物学呢。\n\n你居然选的是生物学诶，我也喜欢！\n\n是啊...但是他们给的作业我有点不太会写啊...\n\n没关系呀，我们一起写嘛。恰好这个作业是小组作业呢，我们一起组个小组吧？\n\n诶...诶...真的嘛！？\n\n真的呢！\n\n好...好呀。\n\n那我们放学后一起完成吧！\n\n嗯。</string>
+    <string name="author_dialog_title"></string>
+    <string name="ok">确定</string>
+
+    <!-- ===== Nevis 新增：重启菜单 & 热重载门控 ===== -->
+    <string name="restart_menu_title">重启菜单</string>
+    <string name="hot_reload_scopes">热重载作用域</string>
+    <string name="hot_reload_scopes_desc">不杀进程，仅重新加载模块代码</string>
+    <string name="restart_scopes">重启作用域</string>
+    <string name="restart_scopes_desc">重启受影响的作用域进程</string>
+    <string name="restart_device_desc">整机重启（系统框架级改动）</string>
+
+    <!-- ===== Nevis 新增：模块功能（骨架）===== -->
+    <string name="feature_theme">主题与取色</string>
+    <string name="feature_status_bar">状态栏</string>
+    <string name="feature_quick_settings">快捷设置</string>
+
+    <!-- ===== Nevis 新增：设置项 ===== -->
+    <string name="setting_master_switch">模块总开关</string>
+    <string name="setting_master_switch_desc">关闭后所有 hook 不再生效</string>
+    <string name="setting_language">应用语言</string>
+    <string name="option_follow_system">跟随系统</string>
+    <string name="setting_theme_mode">主题模式</string>
+    <string name="setting_display_scale">显示大小</string>
+    <string name="setting_display_scale_desc">仅缩放本应用的界面，不影响系统与其他应用</string>
+    <string name="theme_follow_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="setting_dynamic_color">莫奈取色</string>
+    <string name="setting_dynamic_color_desc">用取色结果生成整套配色</string>
+    <string name="setting_seed_source">取色来源</string>
+    <string name="seed_source_rom">跟随系统取色（ROM 移植）</string>
+    <string name="seed_source_wallpaper">应用内壁纸取色</string>
+    <string name="seed_source_custom">自定义种子色</string>
+    <string name="setting_palette_style">调色风格</string>
+    <string name="setting_color_spec">取色规范</string>
+    <string name="setting_amoled">纯黑背景（AMOLED）</string>
+    <string name="setting_amoled_desc">深色模式下把背景压到纯黑</string>
+
+    <!-- ===== Nevis 新增：取色诊断 ===== -->
+    <string name="setting_seed_origin">当前取色来源</string>
+    <string name="seed_origin_custom">自定义种子色</string>
+    <string name="seed_origin_rom_theme">系统主题取色（ROM）</string>
+    <string name="seed_origin_rom_accent">系统动态色资源</string>
+    <string name="seed_origin_system_accent">系统强调色（静态）</string>
+    <string name="seed_origin_wallpaper">应用内壁纸取色</string>
+    <string name="seed_origin_default">默认蓝（未取到色）</string>
+
+    <!-- ===== Nevis 新增：功能页作用域入口 ===== -->
+    <string name="entry_launcher">OnyxUI Home</string>
+    <string name="entry_settings">设置</string>
+    <string name="entry_deskclock">闹钟</string>
+    <string name="entry_quick_settings">QS&amp;通知中心</string>
+    <string name="entry_status_bar">状态栏</string>
+    <string name="entry_framework">系统框架</string>
+    <string name="entry_subpage_hint">该模块功能将在此管理。修改后请点右上角重启对应作用域以生效。</string>
+
+    <!-- 系统框架（system_server）二级页 -->
+    <string name="group_framework_info">框架信息</string>
+    <string name="framework_name">框架名称</string>
+    <string name="framework_version">框架版本</string>
+    <string name="framework_api">API 版本</string>
+
+    <!-- ===== Nevis 新增：修复列表组 ===== -->
+    <string name="group_fix">修复</string>
+    <string name="fix_qs_swipe_exit">修复QS面板上滑退出动画</string>
+    <string name="fix_qs_swipe_exit_desc">解决快速设置面板上滑退出时，面板复位问题</string>
+    <string name="disable_qs_bounce">禁止QS面板回弹</string>
+    <string name="disable_qs_bounce_desc">禁止QS磁贴播放回弹动画</string>
+
+    <!-- ===== Nevis 新增：杂项列表组 ===== -->
+    <string name="group_misc">杂项</string>
+    <string name="force_a14_back_indicator">安卓14样式返回指示器</string>
+    <string name="force_a14_back_indicator_desc">无视安卓版本号，强制启用显示</string>
+    <string name="force_a14_power_menu">安卓14样式电源菜单</string>
+    <string name="force_a14_power_menu_desc">无视安卓版本号，强制启用显示</string>
+    <string name="brightness_linear">亮度条线性调节</string>
+    <string name="brightness_linear_desc">把 QS 面板亮度条改为线性映射，滑块位置与屏幕亮度成正比</string>
+    <string name="disable_flag_secure">禁用FLAG_SECURE</string>
+    <string name="disable_flag_secure_desc">允许在隐私界面下进行截图/录屏等敏感获取界面操作</string>
+
+    <!-- ===== Nevis 新增：详细日志 / 莫奈取色优化 ===== -->
+    <string name="verbose_log">详细日志</string>
+    <string name="compact_layout">紧凑布局</string>
+    <string name="show_back_to_top_fab">显示“返回顶部”FAB</string>
+    <string name="verbose_log_desc">用于排查问题</string>
+    <string name="monet_qs_optimize">莫奈取色优化</string>
+    <string name="monet_qs_optimize_desc">M3E样式的QS取色优化</string>
+    <string name="qs_tile_detail_card">安卓17样式QS磁贴展开卡片</string>
+    <string name="qs_tile_detail_card_desc">使用独立浮层卡片展示磁贴详情，带连贯物理位移动画</string>
+    <string name="qs_detail_card_placeholder">磁贴详情内容（开发中）</string>
+    <string name="qs_detail_card_done">完成</string>
+    <string name="qs_detail_card_more_settings">更多设置</string>
+
+    <!-- ===== Nevis 新增：关于页 ===== -->
+    <string name="framework_info">框架信息</string>
+    <string name="module_scope">作用域</string>
+
+    <string name="qs_scrim_opacity">遮罩不透明度</string>
+    <string name="qs_scrim_opacity_desc">控制QS面板下拉时全屏遮罩的不透明度</string>
+    <string name="qs_scrim_concentration">遮罩染色浓度</string>
+    <string name="qs_scrim_concentration_desc">调节全屏遮罩的莫奈染色浓度</string>
+    <string name="group_background_mask">背景遮罩</string>
+    <string name="group_brightness_bar">亮度条样式</string>
+
+    <!-- ===== Nevis 新增：通知卡片取色 ===== -->
+
+    <!-- ===== Nevis 新增：OnyxUI Home 模糊 ===== -->
+    <string name="group_blur">模糊</string>
+    <string name="app_launch_blur">应用启动模糊半径</string>
+    <string name="app_launch_blur_desc">应用启动时桌面的背景模糊强度</string>
+    <string name="app_launch_blur_off">关闭</string>
+    <string name="app_launch_blur_system">跟随系统</string>
+    <string name="return_home_blur">返回桌面/最近任务/应用抽屉模糊半径</string>
+    <string name="return_home_blur_desc">返回桌面/最近任务/应用抽屉模糊半径修改（三者共用的是同一个数值）</string>
+    <!-- OnyxUI 版本校验 -->
+    <string name="onyxui_version">OnyxUI版本</string>
+    <string name="onyxui_unsupported_title">不受支持的版本</string>
+    <string name="onyxui_unsupported_msg">本模块针对 OnyxUI V1.10.25.01 适配，当前系统版本可能不被支持，部分功能可能无法正常工作。</string>
+    <string name="onyxui_unknown_title">未知系统</string>
+    <string name="onyxui_unknown_msg">你似乎使用的并不是OnyxUI，请停止使用本模块以免出现问题。</string>
+    <string name="onyxui_unsupported_tag">（不受支持）</string>
+    <string name="dont_show_again">不再提示</string>
+    <string name="onyxui_suppress_cleared">已清除「不再提示」标记，下次将重新检查</string>
+    <string name="unknown">未知</string>
+    <string name="monet_m3e_brightness">M3E亮度条</string>
+    <string name="monet_m3e_brightness_desc">采用 Material3 Expressive 风格的亮度条（竖直手柄 + 指示点）</string>
+    <string name="entry_lock_screen">锁屏界面</string>
+    <string name="entry_animation">自定义界面转场动画</string>
+    <string name="group_lockscreen">时钟</string>
+    <string name="group_unlock">解锁界面</string>
+    <string name="lock_double_tap_clock_sleep">双击时钟息屏</string>
+    <string name="lock_double_tap_clock_sleep_desc">当“双击锁屏界面休眠”开启时，双击时钟也同样休眠</string>
+    <string name="lockscreen_scrim_opacity">遮罩不透明度</string>
+    <string name="lockscreen_scrim_opacity_desc">最左侧为跟随系统，其余为绝对不透明度</string>
+    <string name="unlock_bg_opacity_enabled">解锁界面背景不透明度</string>
+    <string name="unlock_bg_opacity">不透明度</string>
+    <string name="unlock_bg_blur">模糊壁纸</string>
+    <string name="unlock_bg_monet">背景遮罩莫奈取色</string>
+    <string name="unlock_bg_monet_concentration">背景遮罩染色浓度</string>
+    <string name="unlock_bg_blur_radius">模糊半径</string>
+
+    <!-- ===== Nevis 新增：划卡结束进程 ===== -->
+    <string name="swipe_kill_process">划卡结束进程</string>
+    <string name="swipe_kill_process_desc">在最近任务界面上滑移除任务快照后，同时结束应用进程，点按以配置应用列表</string>
+    <string name="group_recents">最近任务</string>
+    <string name="swipe_kill_app_list_title">划卡结束进程</string>
+    <string name="swipe_kill_search_hint">搜索应用名称或包名</string>
+    <string name="swipe_kill_loading">正在加载应用列表…</string>
+    <string name="swipe_kill_no_apps">没有可选应用</string>
+    <!-- ===== Nevis 新增：具体改动清单 ===== -->
+    <string name="pending_changes_title">具体改动</string>
+    <string name="pending_changes_count">%1$d 项待应用</string>
+    <string name="pending_changes_expand">展开</string>
+    <string name="pending_changes_collapse">收起</string>
+    <string name="change_value_on">开启</string>
+    <string name="change_value_off">关闭</string>
+    <string name="change_unknown">未知配置</string>
+    <!-- 划卡白名单在「具体改动」清单里显示已勾选应用数，而非 \n 分隔的包名串。 -->
+    <string name="change_value_app_count">%1$d 个应用</string>
+    <!-- 关于页作者彩蛋（EasterEggActivity）标题与空态提示。 -->
+    <string name="easter_egg_title">作者彩蛋</string>
+    <string name="easter_egg_empty">暂无彩蛋内容\n将 txt 放入 assets/easteregg/ 后可用</string>
+
+    <!-- 0.2.47 新增功能（按原包 values 逐字还原） -->
+    <string name="fix_fullscreen_collapse_bars">全屏模式下收起状态栏（横屏）</string>
+    <string name="fix_fullscreen_collapse_bars_desc">修复在全屏模式下，状态栏只隐藏而不收起的问题</string>
+
+    <!-- 状态栏功能组（「系统界面 → 状态栏」页，置于「修复」组之上） -->
+    <string name="statusbar_black_on_light">亮色背景显示纯黑</string>
+    <string name="statusbar_black_on_light_desc">在浅色背景下将状态栏上的图标与文字颜色改为纯黑色</string>
+    <string name="statusbar_center_items">状态栏控件居中</string>
+    <string name="statusbar_center_items_desc">把贴在容器顶部的状态栏控件（如电池、时钟）改为在容器内垂直居中显示，左右位置保持默认不变</string>
+    <!-- 充电时长按状态栏右侧显示电池信息 -->
+    <string name="statusbar_charging_info">下拉通知中心显示充电信息</string>
+    <string name="statusbar_charging_info_desc">开启后，充电时下拉通知中心，在界面最顶部显示电压 / 电流 / 功率（按 ROM 锁屏写法）；收起或断开电源即隐藏</string>
+    <string name="statusbar_charging_info_duration">显示时长</string>
+    <string name="statusbar_charging_info_duration_desc">信息显示后自动恢复的时长；选择「永久」后需断开电源或再次长按才会恢复</string>
+    <string name="statusbar_charging_info_permanent">永久</string>
+
+    <!-- 246 类 MIUI 跨 Activity 动画（「系统界面 → 杂项」组；hook 落在 system_server） -->
+    <string name="miui_activity_transition">类MIUI跨Activity动画</string>
+    <string name="miui_activity_transition_desc">将跨Activity动画更改为类似MIUI风格</string>
+    <string name="hide_emergency_call_button">隐藏“紧急呼叫”按钮</string>
+    <string name="hide_emergency_call_button_desc">隐藏密码盘下方的“紧急呼叫”按钮容器</string>
+    <string name="app_detail_info">应用详情显示包信息</string>
+    <string name="app_detail_info_desc">在应用详情页底部显示版本与 SDK 信息，长按可复制</string>
+    <!-- 244：设置首页「Nevis 设置」入口文案，供 com.android.settings 进程按资源名读取 -->
+    <string name="nevis_settings_entry_title">Nevis 设置</string>
+    <string name="nevis_settings_entry_summary">Dream goes on</string>
+    <string name="show_nevis_settings_entry">显示“Nevis 设置”入口</string>
+    <string name="show_nevis_settings_entry_desc">在设置首页添加模块首页跳转入口</string>
+    <string name="deskclock_compact_ui">时钟小屏适配</string>
+    <string name="deskclock_compact_ui_desc">缩小倒计时与秒表控件</string>
+    <string name="qs_app_window_sink">下拉时界面下沉</string>
+    <string name="qs_app_window_sink_desc">下拉 QS / 通知中心时，所有界面跟随手指整体下沉</string>
+    <string name="qs_app_window_sink_factor">下沉倍率</string>
+    <string name="qs_app_window_sink_factor_desc">调节界面跟随手指下沉的幅度</string>
+
+    <!-- 253 OnyxUI Home → 动画：入口卡片 + 过渡动画调节页（全部为滑块，最左=跟随系统） -->
+    <string name="group_animation">动画</string>
+    <string name="entry_launcher_anim">过渡动画调节</string>
+    <string name="entry_launcher_anim_desc">调节图标启动与退出动画的时长和回弹</string>
+    <!-- 触摸不打断退出动画：回桌面动画播放期间触摸桌面不销毁动画 -->
+    <string name="exit_anim_touch_keep">触摸不打断退出动画</string>
+    <string name="exit_anim_touch_keep_desc">退出动画播放期间触摸桌面，不中断动画</string>
+    <!-- 图标并行动画：触摸不打断退出动画的子开关 -->
+    <string name="exit_icon_parallel_anim">图标并行动画</string>
+    <string name="exit_icon_parallel_anim_desc">退出动画播放期间点击桌面图标打开新应用时，不再强制销毁旧动画，允许两个图标动画同时播放（实验性，可能出现图标错乱）</string>
+    <!-- 图标增强：图标组（在动画组下方）+ 动画组内贴合背景开关 -->
+    <string name="group_icon">图标</string>
+    <string name="icon_fill_legacy">铺满非自适应图标</string>
+    <string name="icon_fill_legacy_desc">放大非自适应图标，使其盖满整个图标容器</string>
+    <string name="icon_bg_from_icon">图标主色作背景</string>
+    <string name="icon_bg_from_icon_desc">自适应图标背景取应用图标的主色</string>
+    <string name="icon_exit_follow_bg">退出图标贴合背景</string>
+    <string name="icon_exit_follow_bg_desc">退出动画取消图标前景视差，让所有图标整体跟随背景一起移动，观感更统一</string>
+    <string name="icon_fill_legacy_scale">铺满缩放倍率</string>
+    <string name="icon_fill_legacy_scale_desc">非自适应图标的铺满倍率，100% 恰好盖满容器，默认 85% 略微留边</string>
+    <string name="icon_bg_from_icon_legacy_only">仅对非自适应图标染色</string>
+    <string name="icon_bg_from_icon_legacy_only_desc">主色背景只作用于非自适应图标，原生自适应图标保留原背景</string>
+    <!-- 背景取色范围：整体主色 / 四周颜色 -->
+    <string name="icon_bg_color_mode">背景取色范围</string>
+    <string name="icon_bg_color_mode_desc">从图标整体取主色，或只取图标四周的边缘颜色作为背景</string>
+    <string name="icon_bg_color_mode_whole">整体主色</string>
+    <string name="icon_bg_color_mode_edge">四周颜色</string>
+    <!-- 退出动画数值：滑行摩擦 + 上抛力度 -->
+    <string name="exit_fling_friction">滑行摩擦</string>
+    <string name="exit_fling_friction_desc">退出时的惯性滑行阻力，越大减速越快、滑行越短促，越小越顺滑悠长；-1 跟随系统</string>
+    <string name="exit_throw_force">上抛力度</string>
+    <string name="exit_throw_force_desc">上滑速度传导到弹簧的起振力度倍率</string>
+    <!-- Launcher3 过渡动画三组：启动 / 退出 / 一般 -->
+    <string name="group_launcher_anim_start">启动</string>
+    <string name="group_launcher_anim_exit">退出</string>
+    <string name="group_launcher_anim_common">一般</string>
+    <!-- 启动组（$6 listener：三条各自的贝塞尔曲线，初曲度/末曲度，单调无回弹） -->
+    <string name="start_x_curve">水平位移曲线</string>
+    <string name="start_x_curve_desc">应用启动时的水平位移贝塞尔曲线，单调无回弹</string>
+    <string name="start_x_stiff_damp_desc">应用启动时的水平位移贝塞尔曲线，单调无回弹</string>
+    <string name="start_y_curve">垂直位移曲线</string>
+    <string name="start_y_curve_desc">应用启动时的垂直位移贝塞尔曲线，单调无回弹</string>
+    <string name="start_y_stiff_damp_desc">应用启动时的垂直位移贝塞尔曲线，单调无回弹</string>
+    <string name="start_scale_curve">窗口缩放</string>
+    <string name="start_scale_curve_desc">应用启动时的窗口缩放贝塞尔曲线，单调无回弹</string>
+    <string name="start_scale_stiff_damp_desc">应用启动时的窗口缩放贝塞尔曲线，单调无回弹</string>
+    <string name="start_x_stiffness">X位移·初曲度</string>
+    <string name="start_x_damping">X位移·末曲度</string>
+    <string name="start_y_stiffness">Y位移·初曲度</string>
+    <string name="start_y_damping">Y位移·末曲度</string>
+    <string name="start_scale_stiffness">缩放·初曲度</string>
+    <string name="start_scale_damping">缩放·末曲度</string>
+    <string name="start_speed">动画速度</string>
+    <string name="start_speed_desc">同时控制 X/Y 位移与缩放三者的速度倍率，1.00x 为原速</string>
+    <!-- 退出组（三条独立弹簧：刚度 + 阻尼） -->
+    <string name="spring_stiffness">刚度</string>
+    <string name="spring_damping">阻尼</string>
+    <!-- 刚度/阻尼取值范围提示（滑块数值对话框用）。刚度为物理值 1f~2000f，阻尼为百分比 1%~250% -->
+    <string name="spring_stiffness_range">刚度 1f~2000f</string>
+    <string name="spring_damping_range">阻尼 1%~250%</string>
+    <string name="exit_x_curve">水平位移曲线</string>
+    <string name="exit_x_curve_desc">回桌面时的水平位移弹簧</string>
+    <string name="exit_y_curve">垂直位移曲线</string>
+    <string name="exit_y_curve_desc">回桌面时的垂直位移弹簧</string>
+    <string name="exit_scale_curve">窗口缩放</string>
+    <string name="exit_scale_stiff_damp_desc">回桌面时的窗口缩放弹簧</string>
+    <string name="exit_x_stiff_damp_desc">回桌面时的水平位移弹簧</string>
+    <string name="exit_y_stiff_damp_desc">回桌面时的垂直位移弹簧</string>
+    <string name="exit_x_stiffness">X位移·刚度</string>
+    <string name="exit_x_damping">X位移·阻尼</string>
+    <string name="exit_y_stiffness">Y位移·刚度</string>
+    <string name="exit_y_damping">Y位移·阻尼</string>
+    <string name="exit_scale_stiffness">缩放·刚度</string>
+    <string name="exit_scale_damping">缩放·阻尼</string>
+    <string name="exit_speed">动画速度</string>
+    <string name="exit_speed_desc">回桌面淡入动画的速度倍率</string>
+    <!-- 一般组 -->
+    <string name="icon_fade_speed">图标淡入淡出速度</string>
+    <string name="icon_fade_speed_desc">原生时长 × 倍率，数值越大越慢（-1 跟随系统）</string>
+    <string name="corner_speed">窗口圆角过渡速度</string>
+    <string name="corner_speed_desc">原生时长 × 倍率，数值越大越慢（-1 跟随系统）</string>
+    <!-- 曲线通用 -->
+    <string name="curve_start_label">Y·初控制点</string>
+    <string name="curve_end_label">Y·末控制点</string>
+    <string name="launcher_anim_curve_x1">X·初控制点</string>
+    <string name="launcher_anim_curve_x2">X·末控制点</string>
+    <string name="curve_drag_hint">拖动曲线上的两个圆点可调节横向位置与曲度</string>
+    <string name="curve_tune">详细调节</string>
+    <string name="curve_duration">动画时长</string>
+    <string name="curve_duration_range">-1 跟随系统 · 1~2000 ms</string>
+    <string name="curve_duration_range_fixed">1~2000 ms</string>
+    <string name="curve_duration_warn">超过约 1900ms 可能被系统转场超时截断</string>
+    <string name="start_x_curve_x1">水平位移曲线·X·初控制点</string>
+    <string name="start_x_curve_x2">水平位移曲线·X·末控制点</string>
+    <string name="start_x_duration">水平位移曲线·动画时长</string>
+    <string name="start_y_curve_x1">垂直位移曲线·Y·初控制点</string>
+    <string name="start_y_curve_x2">垂直位移曲线·Y·末控制点</string>
+    <string name="start_y_duration">垂直位移曲线·动画时长</string>
+    <string name="start_scale_curve_x1">窗口缩放·X·初控制点</string>
+    <string name="start_scale_curve_x2">窗口缩放·X·末控制点</string>
+    <string name="start_scale_duration">窗口缩放·动画时长</string>
+    <!-- 页脚：恢复动画默认设置（M3E 高亮开关 + 二次确认）-->
+    <string name="reset_launcher_anim">恢复默认设置</string>
+    <string name="reset_launcher_anim_dialog_title">恢复动画默认设置？</string>
+    <string name="reset_launcher_anim_dialog_msg">所有刚度、阻尼与速度将被重置为初始值（跟随系统），此操作不可撤销。</string>
+
+    <!-- ===== 自定义跨 Activity 动画（system_server，四级页）===== -->
+    <!-- ===== 「自定义界面转场动画」页面的四个功能入口 ===== -->
+    <string name="custom_activity_transition">跨Activity过渡动画</string>
+    <string name="custom_activity_transition_desc">自定义起落点/位移/缩放/曲线，作用于系统框架</string>
+    <string name="entry_rotation_anim">旋转动画</string>
+    <string name="entry_rotation_anim_desc">自定义屏幕旋转时的过渡动画</string>
+    <string name="entry_aod_unlock_anim">息屏解锁进入应用界面动画</string>
+    <string name="entry_aod_unlock_anim_desc">息屏状态下解锁直接进入应用界面时的动画</string>
+    <string name="entry_screen_off_unlock_anim">亮屏解锁进入应用界面动画</string>
+    <string name="entry_screen_off_unlock_anim_desc">亮屏状态下解锁进入应用界面时的动画</string>
+    <!-- ★ 亮屏解锁进入应用界面动画（新 key；原 entry_screen_off_unlock_anim 保留供以后引用）-->
+    <string name="entry_screen_on_unlock_anim">亮屏解锁进入应用界面动画</string>
+    <string name="entry_screen_on_unlock_anim_desc">亮屏状态下解锁进入应用界面时的动画</string>
+    <string name="su_master_on">启用</string>
+    <string name="su_master_off">禁用</string>
+    <string name="su_preview_title">动画预览</string>
+    <string name="su_params_title">动画参数</string>
+    <!-- 亮屏解锁动画：预设 0=MIUI 界面放大（默认），1=旋转落下模板（hook 直接套用数值） -->
+    <string name="group_su_preset">预设模板</string>
+    <string name="su_preset">解锁动画预设</string>
+    <string name="su_preset_miui">MIUI</string>
+    <string name="su_preset_system">旋转落下</string>
+    <string name="su_customized">自定义</string>
+    <!-- 单段起点参数：落点固定原生，不提供落点调节 -->
+    <string name="group_su_params">起点参数（落点固定原生）</string>
+    <string name="group_su_curve">动画曲线（起点 → 原生落点）</string>
+    <string name="su_pivot_x">起点·锚点水平</string>
+    <string name="su_pivot_y">起点·锚点垂直</string>
+    <string name="su_from_x">起点·水平位移</string>
+    <string name="su_from_y">起点·垂直位移</string>
+    <string name="su_scale">起点·缩放</string>
+    <string name="su_rotate">起点·旋转角</string>
+    <string name="su_alpha">起点·不透明度</string>
+    <string name="su_fade">起点·淡变时长</string>
+    <string name="su_desc_pivot">旋转/缩放共用锚点，0x=中心，±3x</string>
+    <string name="su_desc_from_x">水平位移，100%=满屏，落点固定为 0</string>
+    <string name="su_desc_from_y">垂直位移，100%=满屏，落点固定为 0</string>
+    <string name="su_desc_scale">起点缩放，落点固定 100%</string>
+    <string name="su_rotate_desc">绝对角度，起点角度 → 落点回正 0°</string>
+    <string name="su_desc_alpha">起点不透明度，落点固定 100%</string>
+    <string name="su_desc_fade">淡变时长占动画总时长的比例，1%~100%</string>
+    <!-- 预览 -->
+    <string name="su_preview_window">应用窗口</string>
+    <string name="su_preview_landing">原生落点</string>
+    <string name="su_preview_hint">仅调起点 · 落点跟随原生</string>
+
+    <string name="so_master_on">启用</string>
+    <string name="so_master_off">禁用</string>
+    <string name="so_preview_title">动画预览</string>
+    <string name="so_params_title">动画参数</string>
+    <!-- 息屏解锁动画：预设 0=MIUI 界面放大（默认），1=旋转落下模板（hook 直接套用数值） -->
+    <string name="group_so_preset">预设模板</string>
+    <string name="so_preset">解锁动画预设</string>
+    <string name="so_preset_miui">MIUI</string>
+    <string name="so_preset_system">旋转落下</string>
+    <string name="so_customized">自定义</string>
+    <!-- 单段起点参数：落点固定原生，不提供落点调节 -->
+    <string name="group_so_params">起点参数（落点固定原生）</string>
+    <string name="group_so_curve">动画曲线（起点 → 原生落点）</string>
+    <string name="so_pivot_x">起点·锚点水平</string>
+    <string name="so_pivot_y">起点·锚点垂直</string>
+    <string name="so_from_x">起点·水平位移</string>
+    <string name="so_from_y">起点·垂直位移</string>
+    <string name="so_scale">起点·缩放</string>
+    <string name="so_rotate">起点·旋转角</string>
+    <string name="so_alpha">起点·不透明度</string>
+    <string name="so_fade">起点·淡变时长</string>
+    <string name="so_desc_pivot">旋转/缩放共用锚点，0x=中心，±3x</string>
+    <string name="so_desc_from_x">水平位移，100%=满屏，落点固定为 0</string>
+    <string name="so_desc_from_y">垂直位移，100%=满屏，落点固定为 0</string>
+    <string name="so_desc_scale">起点缩放，落点固定 100%</string>
+    <string name="so_rotate_desc">绝对角度，起点角度 → 落点回正 0°</string>
+    <string name="so_desc_alpha">起点不透明度，落点固定 100%</string>
+    <string name="so_desc_fade">淡变时长占动画总时长的比例，1%~100%</string>
+    <!-- 预览 -->
+    <string name="so_preview_window">应用窗口</string>
+    <string name="so_preview_landing">原生落点</string>
+    <string name="so_preview_hint">仅调起点 · 落点跟随原生</string>
+    <!-- 桌面图标动画总门控（默认关闭）：子项数值已与配置层解耦，受此开关统一约束 -->
+    <string name="launcher_icon_anim">桌面图标动画</string>
+    <string name="launcher_icon_anim_desc">自定义桌面图标启动与退出动画，作用于 OnyxUI Home</string>
+    <string name="entry_activity_transition_anim">自定义跨Activity动画</string>
+    <!-- 预设模板组 -->
+    <string name="group_at_preset">预设模板</string>
+    <string name="at_preset">动画预设</string>
+    <string name="at_preset_desc">一键套用整套参数</string>
+    <string name="at_preset_classic">MIUI经典</string>
+    <!-- 跨 Activity 预设槽位 1=旋转插入模板（值见 ConfigStore.atPresetValues(1)）；槽位值与 hook 语义保留 -->
+    <string name="at_preset_system">旋转插入</string>
+    <string name="at_customized">自定义</string>
+    <!-- 位移组（dp） -->
+    <string name="group_at_translate">位移（单位 dp）</string>
+    <string name="at_open_enter">打开·新页起点</string>
+    <string name="at_open_enter_desc">打开 Activity 时，新页面的水平起点（正右负左）</string>
+    <string name="at_open_enter_to">打开·新页落点</string>
+    <string name="at_open_exit_from">打开·旧页起点</string>
+    <string name="at_open_exit_desc">打开时下层旧页面（视差）的水平位移</string>
+    <string name="at_open_exit_to">打开·旧页落点</string>
+    <string name="at_close_exit_from">关闭·当前页起点</string>
+    <string name="at_close_exit_desc">关闭 Activity 时，当前页面的水平起点</string>
+    <string name="at_close_exit_to">关闭·当前页落点</string>
+    <string name="at_close_enter_from">关闭·下层页起点</string>
+    <string name="at_close_enter_desc">关闭时下层新露出页面的水平位移</string>
+    <string name="at_close_enter_to">关闭·下层页落点</string>
+    <string name="at_point_desc">该段动画的水平落点（单位 dp，正右负左）</string>
+    <string name="at_unit_dp">dp</string>
+    <!-- 缩放 + 遮罩组 -->
+    <string name="group_at_scale">缩放与遮罩</string>
+    <string name="at_scale_from">起点缩放</string>
+    <string name="at_scale_from_desc">动画开始时的窗口缩放倍率</string>
+    <string name="at_scale_to">落点缩放</string>
+    <string name="at_scale_to_desc">动画结束时的窗口缩放倍率</string>
+    <string name="at_scrim_opacity">遮罩不透明度</string>
+    <string name="at_scrim_opacity_desc">被覆盖页面变暗的程度</string>
+    <!-- 曲线组 -->
+    <string name="group_at_curve">动画曲线</string>
+    <string name="at_bezier">贝塞尔曲线</string>
+    <string name="at_bezier_desc">拖动控制点调节曲线</string>
+    <string name="at_duration">动画时长</string>
+    <string name="at_duration_desc">动画播放时长（毫秒）</string>
+    <!-- 淡变时长组 -->
+    <string name="group_at_fade">淡变时长</string>
+    <string name="at_fade_duration">淡变时长</string>
+    <string name="at_fade_duration_desc">遮罩淡入淡出的时长（毫秒）</string>
+    <!-- 总开关关闭提示 -->
+    <string name="at_master_on">启用</string>
+    <string name="at_master_off">禁用</string>
+    <string name="at_master_hint_title">总开关未开启</string>
+    <string name="at_master_hint_desc">参数已就绪，请在上方打开总开关</string>
+    <string name="at_master_hint_option">开启总开关</string>
+
+    <!-- ===== 自定义跨 Activity 动画：open/close 分组重构（新增）===== -->
+    <string name="group_at_open">进入动画</string>
+    <string name="group_at_close">退出动画</string>
+    <!-- 进入：新页起点可调，落点固定系统原生 -->
+    <string name="at_open_from_x">新页起点·水平</string>
+    <string name="at_open_from_x_desc">新页水平位移，右为正，100%=满屏</string>
+    <string name="at_open_from_y">新页起点·垂直</string>
+    <string name="at_open_parallax_x">旧页视差·水平</string>
+    <string name="at_open_parallax_x_desc">旧页视差位移，左为负，100%=满屏</string>
+    <string name="at_open_parallax_y">旧页视差·垂直</string>
+    <string name="at_open_scale">新页起点·缩放</string>
+    <string name="at_open_scale_desc">起点缩放，终点固定 100%</string>
+    <string name="at_open_parallax_scale">旧页视差·缩放</string>
+    <string name="at_open_parallax_scale_desc">旧页视差缩放</string>
+    <string name="at_open_main_fade">新页起点·淡变时长</string>
+    <string name="at_open_fade">旧页视差·淡变时长</string>
+    <string name="at_open_main_alpha_from">新页起点·不透明度</string>
+    <string name="at_open_par_alpha_to">旧页视差·不透明度</string>
+    <!-- 退出：当前页落点可调，起点固定系统原生 -->
+    <string name="at_close_to_x">当前页落点·水平</string>
+    <string name="at_close_to_x_desc">当前页水平位移，右为正，100%=满屏</string>
+    <string name="at_close_to_y">当前页落点·垂直</string>
+    <string name="at_close_parallax_x">下层页视差·水平</string>
+    <string name="at_close_parallax_x_desc">下层页视差位移，左为负，100%=满屏</string>
+    <string name="at_close_parallax_y">下层页视差·垂直</string>
+    <string name="at_close_scale">当前页落点·缩放</string>
+    <string name="at_close_scale_desc">终点缩放，起点固定 100%</string>
+    <string name="at_close_parallax_scale">下层页视差·缩放</string>
+    <string name="at_close_parallax_scale_desc">下层页视差缩放</string>
+    <string name="at_close_main_fade">当前页落点·淡变时长</string>
+    <string name="at_close_fade">下层页视差·淡变时长</string>
+    <string name="at_close_main_alpha_to">当前页落点·不透明度</string>
+    <string name="at_close_par_alpha_from">下层页视差·不透明度</string>
+    <!-- 通用说明 -->
+    <string name="at_axis_y_desc">垂直位移，下为正，100%=满屏</string>
+    <string name="at_main_fade_desc">前景淡变时长占比，1%~100%</string>
+    <string name="at_fade_desc">下层淡变时长占比，1%~100%</string>
+    <string name="at_alpha_from_desc">起点不透明度，终点 100%</string>
+    <string name="at_alpha_to_desc">终点不透明度，起点 100%</string>
+    <!-- 旋转 + 锚点（4 段各自独立；复用旋转动画写法） -->
+    <string name="at_open_main_rotate">新页起点·旋转角度</string>
+    <string name="at_open_par_rotate">旧页视差·旋转角度</string>
+    <string name="at_close_main_rotate">当前页落点·旋转角度</string>
+    <string name="at_close_par_rotate">下层页视差·旋转角度</string>
+    <string name="at_open_main_pivot_x">新页起点·锚点水平</string>
+    <string name="at_open_main_pivot_y">新页起点·锚点垂直</string>
+    <string name="at_open_par_pivot_x">旧页视差·锚点水平</string>
+    <string name="at_open_par_pivot_y">旧页视差·锚点垂直</string>
+    <string name="at_close_main_pivot_x">当前页落点·锚点水平</string>
+    <string name="at_close_main_pivot_y">当前页落点·锚点垂直</string>
+    <string name="at_close_par_pivot_x">下层页视差·锚点水平</string>
+    <string name="at_close_par_pivot_y">下层页视差·锚点垂直</string>
+    <string name="at_rotate_desc">绝对角度，正=跟随系统、负=反向，另一端 0°</string>
+    <string name="at_pivot_desc">旋转/缩放共用锚点，0x=中心，±3x</string>
+    <!-- 动画预览容器 + 4 段独立曲线分组标题 -->
+    <string name="group_at_preview">动画预览</string>
+    <string name="at_preview_fg">前景页（主角）</string>
+    <string name="at_preview_bg">下层页（视差）</string>
+    <string name="at_preview_pause">暂停预览</string>
+    <string name="at_preview_play">播放预览</string>
+    <string name="at_preview_rotate">切换横竖屏</string>
+    <string name="group_at_curve_open_main">曲线 · 进入新页</string>
+    <string name="group_at_curve_open_par">曲线 · 进入视差</string>
+    <string name="group_at_curve_close_main">曲线 · 退出当前页</string>
+    <string name="group_at_curve_close_par">曲线 · 退出下层页</string>
+
+    <!-- 自定义旋转动画（独立一套 ra_ 参数） -->
+    <string name="custom_rotation_anim">自定义旋转动画</string>
+    <string name="entry_rotation_anim_title">自定义旋转动画</string>
+    <string name="ra_master_on">启用</string>
+    <string name="ra_master_off">禁用</string>
+    <string name="group_ra_preset">预设模板</string>
+    <string name="ra_preset">旋转预设</string>
+    <!-- 预设槽位 0=大风车模板（原「系统默认」占位已填入）：值/槽位语义保留，hook 直接套用该组数值 -->
+    <string name="ra_preset_system">大风车</string>
+    <string name="ra_preset_enhanced">缩放</string>
+    <string name="ra_customized">自定义</string>
+    <string name="group_ra_90">90°（进入 + 退出）</string>
+    <string name="group_ra_180">180°（进入 + 退出）</string>
+    <string name="group_ra_s90e">曲线 · 90°进入（起点 → 回正）</string>
+    <string name="group_ra_s90x">曲线 · 90°退出（回正 → 落点）</string>
+    <string name="group_ra_s180e">曲线 · 180°进入（起点 → 回正）</string>
+    <string name="group_ra_s180x">曲线 · 180°退出（回正 → 落点）</string>
+    <string name="ra_from_x_e">起点·水平位移</string>
+    <string name="ra_from_x_x">落点·水平位移</string>
+    <string name="ra_from_y_e">起点·垂直位移</string>
+    <string name="ra_from_y_x">落点·垂直位移</string>
+    <string name="ra_scale_e">起点·缩放</string>
+    <string name="ra_scale_x">落点·缩放</string>
+    <string name="ra_rotate_e">起点·旋转角</string>
+    <string name="ra_rotate_x">落点·旋转角</string>
+    <string name="ra_alpha_e">起点·不透明度</string>
+    <string name="ra_alpha_x">落点·不透明度</string>
+    <string name="ra_fade_e">起点·淡变时长</string>
+    <string name="ra_fade_x">落点·淡变时长</string>
+    <string name="ra_preview_fg">新方向显示层（进入）</string>
+    <string name="ra_preview_bg">旧截图层（退出）</string>
+    <string name="ra_preview_phase_90">90°</string>
+    <string name="ra_preview_phase_180">180°</string>
+    <string name="ra_rotate_desc">绝对角度，正=跟随系统、负=反向，另一端回正 0°</string>
+    <string name="ra_desc_from_x">水平位移，100%=满屏</string>
+    <string name="ra_desc_from_y">垂直位移，100%=满屏</string>
+    <string name="ra_desc_scale">缩放，100%=原大小</string>
+    <string name="ra_desc_alpha">端点不透明度，另一端 100%</string>
+    <string name="ra_desc_fade">淡变时长占比，1%~100%</string>
+    <string name="ra_pivot_x_e">起点·锚点水平</string>
+    <string name="ra_pivot_y_e">起点·锚点垂直</string>
+    <string name="ra_pivot_x_x">落点·锚点水平</string>
+    <string name="ra_pivot_y_x">落点·锚点垂直</string>
+    <string name="ra_desc_pivot">旋转/缩放共用锚点，0x=中心，±3x</string>
+
+    <!-- ===== 跨 Task 过渡动画（由跨Activity克隆） ===== -->
+    <string name="custom_task_transition">跨Task过渡动画</string>
+    <string name="custom_task_transition_desc">自定义起落点/位移/缩放/曲线，作用于系统框架</string>
+    <string name="entry_task_transition_anim">自定义跨Task动画</string>
+    <string name="group_tt_preset">预设模板</string>
+    <string name="tt_preset">动画预设</string>
+    <string name="tt_preset_desc">一键套用整套参数</string>
+    <string name="tt_preset_classic">景深</string>
+    <string name="tt_preset_system">平移</string>
+    <string name="tt_customized">自定义</string>
+    <string name="group_tt_translate">位移（单位 dp）</string>
+    <string name="tt_open_enter">打开·新页起点</string>
+    <string name="tt_open_enter_desc">打开 Task 时，新页面的水平起点（正右负左）</string>
+    <string name="tt_open_enter_to">打开·新页落点</string>
+    <string name="tt_open_exit_from">打开·旧页起点</string>
+    <string name="tt_open_exit_desc">打开时下层旧页面（视差）的水平位移</string>
+    <string name="tt_open_exit_to">打开·旧页落点</string>
+    <string name="tt_close_exit_from">关闭·当前页起点</string>
+    <string name="tt_close_exit_desc">关闭 Task 时，当前页面的水平起点</string>
+    <string name="tt_close_exit_to">关闭·当前页落点</string>
+    <string name="tt_close_enter_from">关闭·下层页起点</string>
+    <string name="tt_close_enter_desc">关闭时下层新露出页面的水平位移</string>
+    <string name="tt_close_enter_to">关闭·下层页落点</string>
+    <string name="tt_point_desc">该段动画的水平落点（单位 dp，正右负左）</string>
+    <string name="tt_unit_dp">dp</string>
+    <string name="group_tt_scale">缩放与遮罩</string>
+    <string name="tt_scale_from">起点缩放</string>
+    <string name="tt_scale_from_desc">动画开始时的窗口缩放倍率</string>
+    <string name="tt_scale_to">落点缩放</string>
+    <string name="tt_scale_to_desc">动画结束时的窗口缩放倍率</string>
+    <string name="tt_scrim_opacity">遮罩不透明度</string>
+    <string name="tt_scrim_opacity_desc">被覆盖页面变暗的程度</string>
+    <string name="group_tt_curve">动画曲线</string>
+    <string name="tt_bezier">贝塞尔曲线</string>
+    <string name="tt_bezier_desc">拖动控制点调节曲线</string>
+    <string name="tt_duration">动画时长</string>
+    <string name="tt_duration_desc">动画播放时长（毫秒）</string>
+    <string name="group_tt_fade">淡变时长</string>
+    <string name="tt_fade_duration">淡变时长</string>
+    <string name="tt_fade_duration_desc">遮罩淡入淡出的时长（毫秒）</string>
+    <string name="tt_master_on">启用</string>
+    <string name="tt_master_off">禁用</string>
+    <string name="tt_master_hint_title">总开关未开启</string>
+    <string name="tt_master_hint_desc">参数已就绪，请在上方打开总开关</string>
+    <string name="tt_master_hint_option">开启总开关</string>
+    <string name="group_tt_open">进入动画</string>
+    <string name="group_tt_close">退出动画</string>
+    <string name="tt_open_from_x">新页起点·水平</string>
+    <string name="tt_open_from_x_desc">新页水平位移，右为正，100%=满屏</string>
+    <string name="tt_open_from_y">新页起点·垂直</string>
+    <string name="tt_open_parallax_x">旧页视差·水平</string>
+    <string name="tt_open_parallax_x_desc">旧页视差位移，左为负，100%=满屏</string>
+    <string name="tt_open_parallax_y">旧页视差·垂直</string>
+    <string name="tt_open_scale">新页起点·缩放</string>
+    <string name="tt_open_scale_desc">起点缩放，终点固定 100%</string>
+    <string name="tt_open_parallax_scale">旧页视差·缩放</string>
+    <string name="tt_open_parallax_scale_desc">旧页视差缩放</string>
+    <string name="tt_open_main_fade">新页起点·淡变时长</string>
+    <string name="tt_open_fade">旧页视差·淡变时长</string>
+    <string name="tt_open_main_alpha_from">新页起点·不透明度</string>
+    <string name="tt_open_par_alpha_to">旧页视差·不透明度</string>
+    <string name="tt_close_to_x">当前页落点·水平</string>
+    <string name="tt_close_to_x_desc">当前页水平位移，右为正，100%=满屏</string>
+    <string name="tt_close_to_y">当前页落点·垂直</string>
+    <string name="tt_close_parallax_x">下层页视差·水平</string>
+    <string name="tt_close_parallax_x_desc">下层页视差位移，左为负，100%=满屏</string>
+    <string name="tt_close_parallax_y">下层页视差·垂直</string>
+    <string name="tt_close_scale">当前页落点·缩放</string>
+    <string name="tt_close_scale_desc">终点缩放，起点固定 100%</string>
+    <string name="tt_close_parallax_scale">下层页视差·缩放</string>
+    <string name="tt_close_parallax_scale_desc">下层页视差缩放</string>
+    <string name="tt_close_main_fade">当前页落点·淡变时长</string>
+    <string name="tt_close_fade">下层页视差·淡变时长</string>
+    <string name="tt_close_main_alpha_to">当前页落点·不透明度</string>
+    <string name="tt_close_par_alpha_from">下层页视差·不透明度</string>
+    <string name="tt_axis_y_desc">垂直位移，下为正，100%=满屏</string>
+    <string name="tt_main_fade_desc">前景淡变时长占比，1%~100%</string>
+    <string name="tt_fade_desc">下层淡变时长占比，1%~100%</string>
+    <string name="tt_alpha_from_desc">起点不透明度，终点 100%</string>
+    <string name="tt_alpha_to_desc">终点不透明度，起点 100%</string>
+    <string name="tt_open_main_rotate">新页起点·旋转角度</string>
+    <string name="tt_open_par_rotate">旧页视差·旋转角度</string>
+    <string name="tt_close_main_rotate">当前页落点·旋转角度</string>
+    <string name="tt_close_par_rotate">下层页视差·旋转角度</string>
+    <string name="tt_open_main_pivot_x">新页起点·锚点水平</string>
+    <string name="tt_open_main_pivot_y">新页起点·锚点垂直</string>
+    <string name="tt_open_par_pivot_x">旧页视差·锚点水平</string>
+    <string name="tt_open_par_pivot_y">旧页视差·锚点垂直</string>
+    <string name="tt_close_main_pivot_x">当前页落点·锚点水平</string>
+    <string name="tt_close_main_pivot_y">当前页落点·锚点垂直</string>
+    <string name="tt_close_par_pivot_x">下层页视差·锚点水平</string>
+    <string name="tt_close_par_pivot_y">下层页视差·锚点垂直</string>
+    <string name="tt_rotate_desc">绝对角度，正=跟随系统、负=反向，另一端 0°</string>
+    <string name="tt_pivot_desc">旋转/缩放共用锚点，0x=中心，±3x</string>
+    <string name="group_tt_preview">动画预览</string>
+    <string name="tt_preview_fg">前景页（主角）</string>
+    <string name="tt_preview_bg">下层页（视差）</string>
+    <string name="tt_preview_pause">暂停预览</string>
+    <string name="tt_preview_play">播放预览</string>
+    <string name="tt_preview_rotate">切换横竖屏</string>
+    <string name="group_tt_curve_open_main">曲线 · 进入新页</string>
+    <string name="group_tt_curve_open_par">曲线 · 进入视差</string>
+    <string name="group_tt_curve_close_main">曲线 · 退出当前页</string>
+    <string name="group_tt_curve_close_par">曲线 · 退出下层页</string>
+
+    <!-- 跨 Task 页尾显示开关 -->
+    <string name="group_tt_display">显示与背景</string>
+    <string name="tt_show_wallpaper">显示壁纸</string>
+    <string name="tt_show_wallpaper_desc">动画期间在窗口背后显示系统壁纸，关闭则为纯黑背景</string>
+    <string name="tt_rounded_corners">Activity 圆角</string>
+    <string name="tt_rounded_corners_desc">窗口按系统设置显示圆角，关闭则为直角</string>
+
+    <!-- 曲线粗细调节：总体/精细分段 -->
+    <string name="fine_curve_mode_title">调节方式</string>
+    <string name="fine_curve_mode_desc">总体=单曲线统一控制；精细=X/Y/缩放/旋转/不透明度各自独立曲线与速率</string>
+    <string name="fine_curve_mode_overall">总体调节</string>
+    <string name="fine_curve_mode_fine">精细调节</string>
+    <string name="fine_curve_total_duration">总动画时长</string>
+    <string name="fine_curve_total_duration_range">1~2000 ms</string>
+    <string name="fine_curve_rate">动画速率</string>
+    <string name="fine_curve_rate_range">0.01x~1.00x（占满总时长比例）</string>
+    <string name="fine_curve_dim_x">位移 · X 轴</string>
+    <string name="fine_curve_dim_y">位移 · Y 轴</string>
+    <string name="fine_curve_dim_scale">缩放</string>
+    <string name="fine_curve_dim_rot">旋转</string>
+    <string name="fine_curve_dim_alpha">不透明度</string>
+</resources>

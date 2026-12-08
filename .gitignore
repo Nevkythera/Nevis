@@ -1,0 +1,20 @@
+# Signing keys / credentials (must never be committed)
+*.jks
+*.keystore
+release-key.jks
+local.properties
+
+# IDE / local config
+.idea/
+*.iml
+.kotlin/
+.gradle/
+
+# Build outputs
+build/
+app/build/
+captures/
+*.apk
+
+# OS files
+.DS_Store
