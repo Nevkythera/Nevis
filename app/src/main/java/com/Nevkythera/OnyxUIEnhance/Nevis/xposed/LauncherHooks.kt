@@ -81,7 +81,7 @@ object LauncherHooks {
         // 基类 getDepth（非覆写的态直接返回 0，缩放后仍为 0，无副作用）。
         hookGetDepth(module, stateCls)
         // 命名内部态（如 BACKGROUND_APP 等）一并 hook，确保应用启动那种非零 depth 也被缩放。
-        stateCls.declaredClasses?.forEach { nested ->
+        stateCls.declaredClasses.forEach { nested ->
             if (stateCls.isAssignableFrom(nested)) hookGetDepth(module, nested)
         }
         // 匿名内部态（LauncherState$1 .. $N）兜底：部分 ROM 把关键态写成匿名类。
@@ -521,9 +521,9 @@ object LauncherHooks {
     private fun findMethodUpwards(cls: Class<*>, name: String, vararg args: Class<*>): Method? {
         var c: Class<*>? = cls
         while (c != null) {
-            runCatching { c!!.getDeclaredMethod(name, *args).apply { isAccessible = true } }
+            runCatching { c.getDeclaredMethod(name, *args).apply { isAccessible = true } }
                 .getOrNull()?.let { return it }
-            c = c!!.superclass
+            c = c.superclass
         }
         return null
     }
@@ -607,9 +607,9 @@ object LauncherHooks {
     private fun findFieldUpwards(cls: Class<*>, name: String): Field? {
         var c: Class<*>? = cls
         while (c != null) {
-            runCatching { c!!.getDeclaredField(name).apply { isAccessible = true } }
+            runCatching { c.getDeclaredField(name).apply { isAccessible = true } }
                 .getOrNull()?.let { return it }
-            c = c!!.superclass
+            c = c.superclass
         }
         return null
     }
@@ -655,8 +655,8 @@ object LauncherHooks {
     private fun getFieldValue(obj: Any, name: String): Any? {
         var c: Class<*>? = obj.javaClass
         while (c != null) {
-            runCatching { c!!.getDeclaredField(name).apply { isAccessible = true }.get(obj) }.getOrNull()?.let { return it }
-            c = c!!.superclass
+            runCatching { c.getDeclaredField(name).apply { isAccessible = true }.get(obj) }.getOrNull()?.let { return it }
+            c = c.superclass
         }
         return null
     }

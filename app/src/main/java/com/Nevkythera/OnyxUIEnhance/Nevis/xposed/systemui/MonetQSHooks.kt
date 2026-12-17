@@ -198,6 +198,17 @@ object MonetQSHooks {
     /** NPC.mBarState：==1（KEYGUARD）表示锁屏。用于区分锁屏 / 非锁屏 scrim 渲染分支。 */
     private var fBarState: Field? = null
 
+    // ★ 进度采集缓存（对齐「背景下沉」ShadeAppSinkSystemUIHooks 的采集-消费链路）★★
+    // 原实现每次绘制都现场反射 mFrac/qsFrac，且 `as? Float` 只认 Float 装箱、失败即 0，
+    // 初始/个别帧拿不到值就不透明度突变到 0。改为：hook 回调里读一次写入缓存（Number 兼容
+    // + clamp + seen 标志），消费侧只读缓存；读失败时保持上次值，绝不写 0。
+    /** 整体面板展开进度缓存（getExpandedFraction），用于非锁屏全屏 scrim。 */
+    @Volatile private var shadeFracSample = 0f
+    @Volatile private var shadeFracSeen = false
+    /** 锁屏 QS 展开进度缓存（getQsExpansionFraction），用于锁屏 QS scrim。 */
+    @Volatile private var qsFracSample = 0f
+    @Volatile private var qsFracSeen = false
+
     /** 主线程 Handler：夜间切换回调可能来自任意线程（getConfiguration 钩子内），视图操作统一抛主线程。 */
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
@@ -437,7 +448,7 @@ object MonetQSHooks {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
             runCatching {
-                c!!.declaredMethods.firstOrNull {
+                c.declaredMethods.firstOrNull {
                     it.name == name &&
                         it.parameterTypes.size == 1 &&
                         it.parameterTypes[0] == Int::class.javaPrimitiveType
@@ -452,7 +463,7 @@ object MonetQSHooks {
     private fun findFieldDeep(cls: Class<*>, name: String): Field? {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
-            runCatching { c!!.getDeclaredField(name) }.getOrNull()?.let { return it }
+            runCatching { c.getDeclaredField(name) }.getOrNull()?.let { return it }
             c = c.superclass
         }
         return null
@@ -463,7 +474,7 @@ object MonetQSHooks {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
             runCatching {
-                c!!.declaredMethods.firstOrNull {
+                c.declaredMethods.firstOrNull {
                     it.name == name &&
                         it.parameterTypes.size == params.size &&
                         it.parameterTypes.zip(params).all { (a, b) -> a == b }
@@ -814,6 +825,48 @@ object MonetQSHooks {
     }
 
     /**
+     * ★ 进度采集（对齐背景下沉采集侧）★：在逐帧 hook 回调里把展开进度读一次写入缓存，
+     * 供 [shadeFraction] / [lockScreenFraction] 消费。要点（与 ShadeAppSinkSystemUIHooks 一致）：
+     *  - 用 `as? Number` 而非 `as? Float`：ROM 反射返回的装箱类型未必恰是 Float，只认 Float
+     *    会让进度通道静默恒 0（背景下沉 v213 踩过的坑）；
+     *  - clamp 到 [0,1]；
+     *  - ★ 只有成功读到才写入并置 seen；读失败时保留上次缓存值与 seen，绝不写 0
+     *    —— 这正是「初始获取值丢失导致不透明度突变」的根因修复。
+     * 须在 chain.proceed() 之后调用（先让 ROM 更新本帧进度，反射读到的才是新值）。
+     */
+    private fun sampleExpansion(npc: Any?) {
+        if (npc == null) return
+        mFrac?.let { m ->
+            val v = runCatching { (m.invoke(npc) as? Number)?.toFloat() }.getOrNull()
+            if (v != null && v.isFinite()) {
+                shadeFracSample = v.coerceIn(0f, 1f)
+                shadeFracSeen = true
+            }
+        }
+        qsFrac?.let { m ->
+            val v = runCatching { (m.invoke(npc) as? Number)?.toFloat() }.getOrNull()
+            if (v != null && v.isFinite()) {
+                qsFracSample = v.coerceIn(0f, 1f)
+                qsFracSeen = true
+            }
+        }
+    }
+
+    /** 非锁屏 scrim 进度：读采集缓存；从未成功采集过才返回 0（初始状态，无突变可言）。 */
+    private fun shadeFraction(): Float =
+        if (shadeFracSeen) shadeFracSample.coerceIn(0f, 1f) else 0f
+
+    /**
+     * 锁屏 QS scrim 进度：QS 专属比例已采集则用它（与 ROM 模糊同源，平滑），
+     * 否则回落到整体 shade 比例；两者都没有才 0。
+     */
+    private fun lockScreenFraction(): Float = when {
+        qsFracSeen -> qsFracSample.coerceIn(0f, 1f)
+        shadeFracSeen -> shadeFracSample.coerceIn(0f, 1f)
+        else -> 0f
+    }
+
+    /**
      * 统一刷新调度：根据锁屏状态分流到两套 scrim（互斥，避免重叠）。
      * - 非锁屏：全屏 scrim（覆盖通知中心 + QS，插入 mQsFrame 父容器）。
      * - 锁屏：QS 面板 scrim（插入 mQsFrame 内部，仅覆盖锁屏下拉的 QS 面板）。
@@ -822,12 +875,15 @@ object MonetQSHooks {
      * 故锁屏 QS「模糊开始渲染」也驱动锁屏 scrim 淡入。
      */
     private fun refreshAll(module: XposedModule, npc: Any?) {
+        // ★ 先采集进度到缓存（chain.proceed 之后已由调用方保证），再消费。
+        sampleExpansion(npc)
+        lastNpc = npc
         lastNpc = npc
         if (isKeyguard(npc)) {
-            (scrims[npc] as? View)?.visibility = View.GONE
+            scrims[npc]?.visibility = View.GONE
             refreshLockScreenScrim(module, npc)
         } else {
-            (lockScrims[npc] as? View)?.visibility = View.GONE
+            lockScrims[npc]?.visibility = View.GONE
             refreshScrim(module, npc, fQsFrame, mFrac, fKeyguard)
         }
         refreshFooters(module)
@@ -850,17 +906,17 @@ object MonetQSHooks {
         lastNpc = npc
         // 锁屏下本方法不显示：交还 refreshLockScreenScrim 的 mQsFrame 子层 scrim。
         if (isKeyguard(npc)) {
-            (scrims[npc] as? View)?.visibility = View.GONE
+            scrims[npc]?.visibility = View.GONE
             return
         }
         val qsFrame = runCatching { fQsFrame.get(npc) }.getOrNull() as? View ?: return
         val parent = qsFrame.parent as? ViewGroup ?: return
         val ctx = qsFrame.context
         val pal = paletteFor(module, isDark(ctx), ctx) ?: run {
-            (scrims[npc] as? View)?.visibility = View.GONE
+            scrims[npc]?.visibility = View.GONE
             return
         }
-        var scrim = scrims[npc] as? View
+        var scrim = scrims[npc]
         if (scrim == null || scrim.parent != parent) {
             // ★ 热重载安全：热重载时 libxposed 重新执行 install()，但旧模块实例
             //   插入的 scrim View 仍在父容器里、且再也无人重绘——它会残留成一层
@@ -915,12 +971,10 @@ object MonetQSHooks {
         // 遮罩透明度 = 配置值 × 面板展开比例（getExpandedFraction，0 收起 → 1 全展开）。
         // ★ 不再间接依赖 ROM scrim_behind 的 setViewAlpha 捕获值（ROM 未必每帧调用，
         //   捕获值滞留会让遮罩「固定在某一透明度、滑块怎么改都不动」——实测根因）。
-        //   展开比例由 setExpandedHeight / setQsExpansion 钩子逐帧驱动刷新，同样平滑无硬切。
+        // ★ 进度改走采集缓存（shadeFraction）：由 refreshAll 逐帧采集，读失败保持上次值，
+        //   消除「初始/个别帧反射丢值 → 不透明度突变到 0」。详见 sampleExpansion / shadeFraction。
         val op = (scrimOpacity(module) / 100f).coerceIn(0f, 1f)
-        // ★ 199：壁纸缩放跟踪源已彻底移除（实测造成上拉 QS 时遮罩闪烁）。
-        //   回到单一、稳定的驱动源：面板展开比例。
-        val frac = runCatching { (mFrac?.invoke(npc) as? Float) ?: 0f }
-            .getOrDefault(0f).coerceIn(0f, 1f)
+        val frac = shadeFraction()
         val alpha = (op * frac * 255f).toInt().coerceIn(0, 255)
         val color = if (alpha <= 0) 0 else {
             // 染色浓度：0% 纯中性（黑/白），100% 完全呈现 pal.scrim（带色相的染色目标）。
@@ -950,17 +1004,17 @@ object MonetQSHooks {
         if (npc == null || fQsFrame == null) return
         lastNpc = npc
         if (!isKeyguard(npc)) {
-            (lockScrims[npc] as? View)?.visibility = View.GONE
+            lockScrims[npc]?.visibility = View.GONE
             return
         }
         val qsFrame = (runCatching { fQsFrame!!.get(npc) }.getOrNull() as? ViewGroup) ?: return
         // 锁屏 QS 专属比例（与 ROM 模糊半径同源），平滑跟随下拉；兜底用整体 shade 比例。
-        // ★ 199：回到单一展开比例驱动源（壁纸缩放跟踪源已移除，见 refreshScrim 注释）。
-        val frac = runCatching { ((qsFrac ?: mFrac)?.invoke(npc) as? Float) ?: 0f }
-            .getOrDefault(0f).coerceIn(0f, 1f)
+        // ★ 改走采集缓存（lockScreenFraction）：QS 比例优先、shade 兜底，读失败保持上次值，
+        //   不再每帧现场反射导致丢值突变（详见 sampleExpansion / lockScreenFraction）。
+        val frac = lockScreenFraction()
         val ctx = qsFrame.context
         val pal = paletteFor(module, isDark(ctx), ctx)
-        var scrim = lockScrims[npc] as? View
+        var scrim = lockScrims[npc]
         if (pal == null) {
             // 未启用 / 调色板不可用：直接撤掉，交还 ROM。
             scrim?.visibility = View.GONE
@@ -1393,7 +1447,7 @@ object MonetQSHooks {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
             runCatching {
-                c!!.declaredMethods.firstOrNull {
+                c.declaredMethods.firstOrNull {
                     it.name == "handleStateChanged" && it.parameterTypes.size == 1
                 }
             }.getOrNull()?.let { return it }
@@ -1621,7 +1675,7 @@ object MonetQSHooks {
                             d++
                         }
                         HookLog.i(module, TAG,
-                            "event=brightness_diag pal=${pal != null} m3e=$m3e $sb2")
+                            "event=brightness_diag pal=ok m3e=$m3e $sb2")
                     }
                 }
                 // 在 onDraw 顶层（proceed 之后）自绘：进度实时跟随 slider.progress。
@@ -1630,10 +1684,10 @@ object MonetQSHooks {
                 if (active && bw > 0f && bh > 0f) {
                     val bmax = self.max.coerceAtLeast(1)
                     val bfrac = self.progress.coerceIn(0, bmax).toFloat() / bmax
-                    if (m3e) drawM3eBrightness(canvas, bw, bh, bfrac, pal!!)
-                    else drawB1Brightness(canvas, bw, bh, bfrac, self.context, pal!!)
+                    if (m3e) drawM3eBrightness(canvas, bw, bh, bfrac, pal)
+                    else drawB1Brightness(canvas, bw, bh, bfrac, self.context, pal)
                     // 亮度图标：仅保留右侧 brightness_icon，隐藏左侧；右侧做莫奈取色 + 把手重叠位移动画。
-                    runCatching { updateBrightnessIcon(self, pal!!, m3e, bw, bh, bfrac, state) }
+                    runCatching { updateBrightnessIcon(self, pal, m3e, bw, bh, bfrac, state) }
                 } else if (!active) {
                     // 未启用：还原图标（显示左侧、清除 tint、复位位移），交还 ROM 原生亮度条。
                     runCatching { restoreBrightnessIcon(state) }
@@ -2088,7 +2142,8 @@ object MonetQSHooks {
      *  周期性掉帧的直接元凶（此前 300ms→1500ms 节流都只是缓解）。 */
     @Volatile private var lastQsExpanded = false
     private fun maybeForceRefreshQs(module: XposedModule) {
-        val frac = runCatching { (mFrac?.invoke(lastNpc) as? Float) ?: 0f }.getOrDefault(0f)
+        // 同样改走采集缓存，避免现场反射丢值导致展开上升沿误判。
+        val frac = shadeFraction()
         if (frac < 0.05f) {
             lastQsExpanded = false
             return               // 仅 QS 真正展开时接管，避免打扰纯通知栏展开
@@ -2112,6 +2167,12 @@ object MonetQSHooks {
         brightnessStates.clear()
         inactiveAlpha = 0.35f
         keyguardShowing = false
+        // 进度采集缓存复位：重载后从「从未采集」起步，第一帧 sampleExpansion 立即重建，
+        // 避免沿用旧实例的 seen/值造成不透明度跳变。
+        shadeFracSeen = false
+        shadeFracSample = 0f
+        qsFracSeen = false
+        qsFracSample = 0f
         // ★ 216（对齐原 0.2.47）：热重载时清掉逐 View 的染色戳，让 refreshFooters
         // 重新对现存的 footer Drawable 上一次色；footerViews 本身故意不清
         // （onFinishInflate 不会在重载后重跑，View 仍在界面里）。

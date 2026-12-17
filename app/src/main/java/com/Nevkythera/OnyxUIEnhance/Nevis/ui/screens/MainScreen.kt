@@ -964,6 +964,9 @@ private val SETTING_SEARCH_INDEX = listOf(
     SearchSettingItem(NevisConfig.KEY_LAUNCHER_SWIPE_KILL_PACKAGES, R.string.swipe_kill_process, R.string.swipe_kill_process_desc),
     // 锁屏 / PIN 屏（LockScreenActivity）
     SearchSettingItem(NevisConfig.KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, R.string.lock_double_tap_clock_sleep, R.string.lock_double_tap_clock_sleep_desc),
+    // ★ 新卡片三处注册②：Pixel 风格锁屏时钟总开关 + 视觉风格（LockScreenActivity；SystemUI）
+    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK, R.string.pixel_clock, R.string.pixel_clock_desc),
+    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_STYLE, R.string.pixel_clock_style, R.string.pixel_clock_style_desc),
     SearchSettingItem(NevisConfig.KEY_LOCKSCREEN_SCRIM_OPACITY, R.string.lockscreen_scrim_opacity, R.string.lockscreen_scrim_opacity_desc),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, R.string.unlock_bg_opacity_enabled, null),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY, R.string.unlock_bg_opacity, null),

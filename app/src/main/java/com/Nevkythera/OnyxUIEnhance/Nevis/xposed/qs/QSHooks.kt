@@ -89,7 +89,7 @@ object QSHooks {
             val fBarState = cls.getDeclaredField("mBarState").apply { isAccessible = true }
             val fQs = cls.getDeclaredField("mQs").apply { isAccessible = true }
             val fQsExpanded = cls.getDeclaredField("mQsExpanded").apply { isAccessible = true }
-            val getCurrentExpandVelocity = cls.superclass.getDeclaredMethod("getCurrentExpandVelocity")
+            val getCurrentExpandVelocity = cls.superclass!!.getDeclaredMethod("getCurrentExpandVelocity")
             // ==================================================================================
             // 修复依据：与「系统界面onyx1.9」逐方法对照
             // ==================================================================================
@@ -146,7 +146,7 @@ object QSHooks {
             }.getOrNull()
             // 面板层当前展开高度 / 最大高度：用于判断「QS 已全开」
             val fExpandedHeight = runCatching {
-                cls.superclass.getDeclaredField("mExpandedHeight").apply { isAccessible = true }
+                cls.superclass!!.getDeclaredField("mExpandedHeight").apply { isAccessible = true }
             }.getOrNull()
             val mGetMaxPanelHeight = runCatching {
                 cls.getDeclaredMethod("getMaxPanelHeight").apply { isAccessible = true }
@@ -154,7 +154,7 @@ object QSHooks {
             // 手势起点是否为「面板闭合」（onTouchEvent DOWN 时由 isFullyCollapsed() 写入，
             // 整个手势期间保持不变）：用于区分「下拉打开」与「已开状态下的回拉」。
             val fPanelClosedOnDown = runCatching {
-                cls.superclass.getDeclaredField("mPanelClosedOnDown").apply { isAccessible = true }
+                cls.superclass!!.getDeclaredField("mPanelClosedOnDown").apply { isAccessible = true }
             }.getOrNull()
 
             if (mVTV == null) {
@@ -263,7 +263,7 @@ object QSHooks {
             //
             // 「下拉打开 QS」时 mQsExpanded 尚未置位、面板高度也远小于满高，两道门都过不去；
             // 「背景区上滑」本来就是 expand=false；锁屏/通知栏 barState != 0 —— 全部不受影响。
-            val mPanelFling = cls.superclass.declaredMethods.firstOrNull {
+            val mPanelFling = cls.superclass!!.declaredMethods.firstOrNull {
                 it.name == "fling" && it.parameterTypes.size == 4 &&
                     it.parameterTypes[0] == Float::class.javaPrimitiveType &&
                     it.parameterTypes[1] == Boolean::class.javaPrimitiveType &&

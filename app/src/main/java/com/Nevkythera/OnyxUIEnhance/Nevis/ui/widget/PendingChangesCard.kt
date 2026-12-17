@@ -159,7 +159,7 @@ fun PendingChangesCard(
                                         Modifier.clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                        ) { onChangeClick?.invoke(change.key) }
+                                        ) { onChangeClick.invoke(change.key) }
                                     } else {
                                         Modifier
                                     }

@@ -23,8 +23,8 @@ android {
         //     行为变更（如 SplashScreen API、Monet 系统取色）在编译期被引入。
         minSdk = 30
         targetSdk = 30
-        versionCode = 393
-        versionName = "0.5.22"
+        versionCode = 397
+        versionName = "0.5.26"
 
         // 仅打包 arm64-v8a 原生库
         ndk {

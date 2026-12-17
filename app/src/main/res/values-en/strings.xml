@@ -550,6 +550,12 @@
     <string name="group_unlock">PIN screen</string>
     <string name="lock_double_tap_clock_sleep">Double-tap clock to sleep</string>
     <string name="lock_double_tap_clock_sleep_desc">When &quot;double-tap lock screen to sleep&quot; is on, double-tapping the clock also sleeps</string>
+    <string name="pixel_clock">Pixel-style lock screen clock</string>
+    <string name="pixel_clock_desc">Replaces the lock screen clock with a Pixel-style variable-font clock for all clock styles; scales to screen width for high-dpi devices</string>
+    <string name="pixel_clock_style">Clock visual style</string>
+    <string name="pixel_clock_style_desc">Both styles recreated from COE: simple variable-font digits / overlapping dual-tone gradient digits</string>
+    <string name="pixel_clock_style_simple">Simple digits</string>
+    <string name="pixel_clock_style_overlap">Overlap gradient</string>
     <string name="lockscreen_scrim_opacity">Scrim opacity</string>
     <string name="lockscreen_scrim_opacity_desc">Leftmost follows the system; otherwise an absolute opacity</string>
     <string name="unlock_bg_opacity_enabled">PIN screen background opacity</string>

@@ -13,12 +13,14 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.LinearInterpolator
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
@@ -29,14 +31,21 @@ import java.lang.reflect.Method
  *
  * ## 功能
  *
- *  1. **双击时钟息屏**：hook `KeyguardClockSwitch.dispatchTouchEvent(MotionEvent)`，
- *     把事件喂给 [GestureDetector]，双击即 `PowerManager.goToSleep()`。
- *     走 dispatchTouchEvent 而非 setOnTouchListener：dispatch 在所有子 View 分发**之前**
- *     必经此处，无论 ROM 提供哪种时钟样式（插件大钟 / 默认 TextClock）或子控件是否
- *     可点击，都能稳定收到事件。
- *     **仅锁屏首页生效**，四类场景排除：息屏显示（AOD，`setIsDozing` 追踪 dozing 状态，
+ *  1. **双击时钟息屏**：hook 顶层窗口 `NotificationShadeWindowView`【自己重写】的
+ *     `dispatchTouchEvent(MotionEvent)`——这是所有锁屏触摸的唯一必经入口。★ 关键★：目标 ROM
+ *     的该方法先交 `handleDispatchTouchEvent`，返回非 null 就直接 return 不走 super，故旧实现
+ *     hook「继承的 ViewGroup.dispatchTouchEvent」会漏掉被顶层消费的时钟点击（双击时钟无效、
+ *     只有状态栏/通知中心生效的根因）。用**全局单例**双击检测 + 事件去重，双击即
+ *     `PowerManager.goToSleep()`。
+ *     ★ 命中判定改用 PixelClock 每帧真实字形 ink 包围盒（[PixelClockHooks.isTapInsideLiveClock]，
+ *       屏幕坐标）——真正的时钟 View 挂在全屏兄弟容器 `big_clock_container`，与
+ *       `keyguard_status_view` / `KeyguardClockSwitch` 子树无包含关系；旧实现用「接收分发事件的
+ *       ViewGroup 的 getGlobalVisibleRect」判定，会把真正时钟错误排除、反让状态栏 / 通知中心误通过。
+ *       PixelClock 未接管 / 尚未绘制时回退到容器矩形判定（原生时钟兜底）。
+ *     **仅锁屏首页生效**，四类场景排除：息屏显示（AOD，广播追踪 dozing 状态，
  *     ROM 的息屏显示下 isInteractive 可能为 true，必须以 dozing 为准）、系统休眠
- *     （isInteractive=false）、密码输入界面（Bouncer 展开度 <0.9）、QS 面板展开（>0.5）。
+ *     （isInteractive=false）、密码输入界面（Bouncer 展开度 <0.9）、QS 面板展开（>0.5）；
+ *     另排除下拉通知中心与输入法。
  *
  *  2. **解锁界面背景不透明度**：bouncer 显示时 ROM 用 ScrimController 的**两块原生遮罩**
  *     （`scrim_behind` + `scrim_in_front`，BOUNCER 态都提到 1.0——纯黑）。本功能在
@@ -172,12 +181,24 @@ object LockScreenHooks {
 
     private const val CLS_CLOCK_SWITCH =
         "com.android.keyguard.KeyguardClockSwitch"
+    /**
+     * ★ 双击息屏的唯一可靠触摸入口★：目标 ROM 的顶层通知栏窗口 View。
+     * 它【重写】了 dispatchTouchEvent（先交给 handleDispatchTouchEvent，返回非 null 就直接
+     * return、不走 super），因此 hook 继承的 ViewGroup.dispatchTouchEvent 会漏掉被顶层 handler
+     * 消费的时钟区域点击——正是「双击时钟不生效、双击状态栏/通知中心生效」的根因。
+     * 直接 hook 这个重写方法，则任何触摸（无论 handler 是否消费）都必经此处。
+     */
+    private const val CLS_SHADE_WINDOW_VIEW =
+        "com.android.systemui.statusbar.phone.NotificationShadeWindowView"
     private const val CLS_BOUNCER =
         "com.android.systemui.statusbar.phone.KeyguardBouncer"
     private const val CLS_SHADE_WINDOW_CTRL =
         "com.android.systemui.statusbar.phone.NotificationShadeWindowController"
     private const val CLS_PANEL_VIEW_CTRL =
         "com.android.systemui.statusbar.phone.NotificationPanelViewController"
+    /** setExpandedHeight 声明在父类 PanelViewController 上。 */
+    private const val CLS_PANEL_VIEW_BASE =
+        "com.android.systemui.statusbar.phone.PanelViewController"
     private const val CLS_STATE_CTRL =
         "com.android.systemui.statusbar.StatusBarStateControllerImpl"
     private const val CLS_SCRIM_CTRL =
@@ -253,8 +274,34 @@ object LockScreenHooks {
     /** QS 面板展开度缓存（0=收起，1=完全展开）。 */
     @Volatile private var qsExpansion: Float = 0f
 
-    /** 每个时钟实例一个手势探测器（dispatchTouchEvent hook 里懒建）。 */
-    private val detectors = mutableMapOf<View, GestureDetector>()
+    /**
+     * 通知面板展开度缓存（0=锁屏首页，>0=下拉通知中心）。由
+     * `NotificationPanelViewController.setExpandedHeight(F)` 追踪。
+     * 修复「下拉通知中心（未展开 QS）时点击背景误触双击息屏」—— qsExpansion 在只看
+     * 通知栏不拉 QS 时始终为 0，必须靠本字段才能挡住。
+     */
+    @Volatile private var panelExpansionPx: Float = 0f
+
+    /**
+     * 全局单例双击探测器。
+     * ★ 为什么不再按 View 分：hook 实际落在 `ViewGroup.dispatchTouchEvent`（KeyguardClockSwitch
+     *   未重写该方法），同一次物理点击会沿父→子多个 ViewGroup 重复分发。旧的
+     *   `detectors[view]` 会把 DOWN/UP 拆散到不同探测器，导致「双击真正时钟不生效、双击
+     *   状态栏/通知中心反而生效」。改为单一 detector + [feedDoubleTap] 里的事件去重。
+     */
+    @Volatile private var doubleTapDetector: GestureDetector? = null
+
+    /**
+     * 事件去重：同一 MotionEvent 会被多个 ViewGroup 的 dispatchTouchEvent 重复分发，
+     * 用 (downTime, actionMasked, eventTime) 三元组去重，同一事件只喂 detector 一次。
+     * 真实的连续两次点击 downTime 不同，不会被误判为重复。
+     */
+    private var lastFedDownTime = -1L
+    private var lastFedAction = -1
+    private var lastFedEventTime = -1L
+
+    /** 最近一次通过去重分发的 View（单例 detector 的 listener 内取 context / 门控用）。 */
+    @Volatile private var lastDoubleTapView: View? = null
 
     /** 每个 `mRoot` 实例首帧捕获的原始背景（还原用）；View 重建即换实例。 */
     private val originalBg = mutableMapOf<View, Drawable?>()
@@ -334,6 +381,7 @@ object LockScreenHooks {
 
     /** 展开度追踪钩子的去重守卫（install() 在进程内只装一次，重启后随进程回收）。 */
     private var qsTrackerInstalled = false
+    private var panelExpTrackerInstalled = false
     private var bouncerExpInstalled = false
     private var dozeTrackInstalled = false
     private var keyguardTrackInstalled = false
@@ -373,7 +421,7 @@ object LockScreenHooks {
     private fun findFieldDeep(cls: Class<*>, name: String): Field? {
         var c: Class<*>? = cls
         while (c != null && c != Any::class.java) {
-            runCatching { c!!.getDeclaredField(name) }.getOrNull()?.let { return it }
+            runCatching { c.getDeclaredField(name) }.getOrNull()?.let { return it }
             c = c.superclass
         }
         return null
@@ -395,7 +443,7 @@ object LockScreenHooks {
         val opacityOn = master &&
             (prefs?.getBoolean(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false) == true)
         val blurOn = opacityOn &&
-            (prefs?.getBoolean(NevisConfig.KEY_UNLOCK_BG_BLUR, false) == true)
+            (prefs.getBoolean(NevisConfig.KEY_UNLOCK_BG_BLUR, false) == true)
         val scrimOpacityPref = runCatching {
             prefs?.getInt(NevisConfig.KEY_LOCKSCREEN_SCRIM_OPACITY, -1) ?: -1
         }.getOrDefault(-1)
@@ -414,6 +462,7 @@ object LockScreenHooks {
         if (doubleTap) {
             installDoubleTapClockSleep(module, cl)
             installQsExpansionTracker(module, cl)
+            installPanelExpansionTracker(module, cl)
             installDozingTracker(module, cl)
         }
         if (opacityOn) {
@@ -448,85 +497,187 @@ object LockScreenHooks {
     // ---- 1. 双击时钟息屏 ----
 
     private fun installDoubleTapClockSleep(module: XposedModule, cl: ClassLoader) {
-        val cls = runCatching { cl.loadClass(CLS_CLOCK_SWITCH) }.getOrNull() ?: run {
+        // ★ 落点选择（本次真修复）★：
+        //   优先 hook 顶层窗口 NotificationShadeWindowView 自己【重写】的 dispatchTouchEvent。
+        //   目标 ROM 的该方法先调 handleDispatchTouchEvent(ev)，返回非 null 就直接 return、不调
+        //   super；旧实现 hook 的是 KeyguardClockSwitch 继承来的 ViewGroup.dispatchTouchEvent，
+        //   被顶层 handler 消费的时钟区域点击根本走不到 super → hook 永远看不到 → 双击时钟无效，
+        //   而状态栏/通知中心事件 handler 多返回 null、走 super → hook 命中 → 误表现为「只有那两处生效」。
+        //   顶层重写方法是所有锁屏触摸的唯一必经入口，无论 handler 是否消费都会经过。
+        //   每个事件在此只分发一次，手势序列完整，天然规避多层 ViewGroup 重复分发/拆散问题。
+        data class Target(val cls: String, val method: Method, val declared: Boolean)
+        val target = runCatching {
+            val top = cl.loadClass(CLS_SHADE_WINDOW_VIEW)
+            val m = top.getDeclaredMethod("dispatchTouchEvent", MotionEvent::class.java)
+            Target(CLS_SHADE_WINDOW_VIEW, m, true)
+        }.getOrNull() ?: runCatching {
+            // 兜底：ROM 无该类时退回 KeyguardClockSwitch 的继承方法（旧行为）。
+            val c = cl.loadClass(CLS_CLOCK_SWITCH)
+            val m = c.getMethod("dispatchTouchEvent", MotionEvent::class.java)
+            Target(CLS_CLOCK_SWITCH, m, false)
+        }.getOrNull()
+
+        if (target == null) {
             HookLog.w(module, TAG,
-                "event=lockscreen_install result=skip reason=class_not_found " +
-                    "cls=$CLS_CLOCK_SWITCH label=double_tap_clock_sleep"
+                "event=lockscreen_install result=skip reason=no_dispatch_target " +
+                    "label=double_tap_clock_sleep"
             )
             return
         }
-        val dispatch = runCatching {
-            cls.getMethod("dispatchTouchEvent", MotionEvent::class.java)
-        }.getOrNull() ?: run {
-            HookLog.w(module, TAG,
-                "event=lockscreen_install result=skip reason=method_not_found " +
-                    "cls=$CLS_CLOCK_SWITCH#dispatchTouchEvent label=double_tap_clock_sleep"
-            )
-            return
-        }
-        module.hook(dispatch)
+
+        module.hook(target.method)
             .setId("lockscreen_double_tap_clock_sleep")
             .setPriority(XposedInterface.PRIORITY_DEFAULT)
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
-                val result = chain.proceed()
-                val self = chain.thisObject as? View
                 val ev = chain.args.getOrNull(0) as? MotionEvent
-                if (self != null && ev != null &&
+                val self = chain.thisObject as? View
+                // ★ 先喂探测器再 proceed★：顶层 handler 可能消费事件并改变后续分发路径，
+                //   GestureDetector 只需要原始 MotionEvent 序列，入口处喂入最可靠、时序最稳。
+                if (ev != null && self != null &&
                     enabled(module, NevisConfig.KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false)
                 ) {
                     runCatching { feedDoubleTap(module, self, ev) }
                 }
-                result
+                chain.proceed()
             }
         HookLog.i(module, TAG,
             "event=lockscreen_install result=ok id=lockscreen_double_tap_clock_sleep " +
-                "target=$CLS_CLOCK_SWITCH#dispatchTouchEvent"
+                "target=${target.cls}#dispatchTouchEvent declared=${target.declared}"
         )
     }
 
-    /** 把事件喂给该时钟实例的手势探测器（探测器按实例懒建）。 */
+    /**
+     * 把事件喂给全局单例手势探测器。
+     *
+     * hook 已上移到顶层 `NotificationShadeWindowView.dispatchTouchEvent`（唯一入口），
+     * 同一 MotionEvent 正常只经过一次；但保留 (downTime, actionMasked, eventTime) 三元组去重，
+     * 作为「兜底落点=继承的 ViewGroup 方法」路径下防多 ViewGroup 重复喂入的幂等保护。
+     * 单例探测器确保双击两次点击进同一 GestureDetector；listener 内通过 [lastDoubleTapView]
+     * 取最近一次分发的 View（仅用于 context / 门控）。
+     */
     private fun feedDoubleTap(module: XposedModule, view: View, ev: MotionEvent) {
         ensureInteractiveReceiver(view.context)
-        val detector = detectors.getOrPut(view) {
-            GestureDetector(
-                view.context,
-                object : GestureDetector.SimpleOnGestureListener() {
-                    override fun onDoubleTap(e: MotionEvent): Boolean {
-                        if (canSleepOnClockTap(view)) {
-                            goToSleep(view)
-                            HookLog.i(module, TAG, "event=double_tap_clock_sleep result=ok")
-                        } else {
-                            HookLog.d(module, TAG,
-                                "event=double_tap_clock_sleep result=skip " +
-                                    "dozing=$isDozing interactive=${isInteractive(view)} " +
-                                    "bouncer=$bouncerExpansion qs=$qsExpansion"
-                            )
-                        }
-                        return true
-                    }
+
+        // (1) 事件去重：同一 MotionEvent 的多 ViewGroup 分发副本只处理一次。
+        val dt = ev.downTime
+        val ac = ev.actionMasked
+        val et = ev.eventTime
+        if (dt == lastFedDownTime && ac == lastFedAction && et == lastFedEventTime) return
+        lastFedDownTime = dt
+        lastFedAction = ac
+        lastFedEventTime = et
+
+        lastDoubleTapView = view
+        val detector = doubleTapDetector ?: GestureDetector(
+            view.context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    val v = lastDoubleTapView
+                    val allowed = v != null && canSleepOnClockTap(v, e)
+                    // ★ 恒输出诊断（WARN 级）：证明「顶层 hook 是否真的收到双击」。
+                    //   下一轮据此一眼定位：日志里完全没有本行 = 事件没进检测器（hook 落点仍被绕过）；
+                    //   有本行 allowed=false = 门控/命中判定问题；allowed=true = 已执行息屏。
+                    HookLog.w(module, TAG,
+                        "event=double_tap_clock_sleep result=${if (allowed) "ok" else "skip"} " +
+                            "raw=(${e.rawX.toInt()},${e.rawY.toInt()}) " +
+                            "sysEnable=${v?.let { systemDoubleTapSleepEnabled(it.context) }} " +
+                            "dozing=$isDozing interactive=${v?.let { isInteractive(it) }} " +
+                            "bouncer=$bouncerExpansion qs=$qsExpansion " +
+                            "panelPx=$panelExpansionPx ime=${v?.let { isInputMethodShowing(it) }} " +
+                            "inClock=${v?.let { isTapInsideClock(it, e) }} " +
+                            "liveClock=${PixelClockHooks.isTapInsideLiveClock(e.rawX, e.rawY)} " +
+                            "nativeClock=${PixelClockHooks.isTapInsideNativeClock(e.rawX, e.rawY)}"
+                    )
+                    if (allowed) goToSleep(v)
+                    return true
                 }
-            )
-        }
+            }
+        ).also { doubleTapDetector = it }
         detector.onTouchEvent(ev)
     }
 
     /**
-     * 仅在**锁屏首页**才允许双击时钟息屏。五类场景必须排除：
-     *  - **系统设置未开启（★ 本次新增）**：`Settings.System.double_tap_sleep_lockscreen != 1`
-     *    —— 模块开关开着也不生效；
-     *  - 息屏显示（AOD）：`StatusBarStateControllerImpl.setIsDozing` 追踪的 dozing 状态
-     *    （ROM 的息屏显示下 isInteractive 可能为 true，isInteractive 只作辅助排除）；
+     * 仅在**锁屏首页的时钟区域**才允许双击时钟息屏。必须排除的场景：
+     *  - **系统设置未开启**：`Settings.System.double_tap_sleep_lockscreen != 1`；
+     *  - 息屏显示（AOD）：`isDozing`（ROM 息屏下 isInteractive 可能为 true，仅作辅助）；
      *  - 系统休眠：`PowerManager.isInteractive == false`；
      *  - 密码输入界面：Bouncer 展开度 < 0.9（0=完全展开）；
-     *  - QS 面板展开：QS 展开度 > 0.5。
+     *  - QS 面板展开：QS 展开度 > 0.5；
+     *  - **输入法全屏（误触修复）**：IMF 正在接受文本 / 输入法窗口可见时禁止——
+     *    全屏输入下点击键盘区域会被误判成双击时钟；
+     *  - **点击点不在时钟容器上（核心防误触）**：rawX/rawY 必须落在「自绘钟块 ∪ 系统默认钟块」
+     *    之一内（[isTapInsideClock]）：PixelClock 开启用其数字∪日期 ink 块，关闭用 ROM 自带
+     *    TextClock 布局矩形。两套都无从判定时不命中，绝不用全屏 view 矩形兜底。
+     *
+     * ★ 关于「通知中心下拉误触」（★ 真机日志修正★）★：
+     *   曾额外用 `panelExpansionPx > 24dp*3` 判断通知中心下拉并拦截，但该 ROM 的
+     *   `PanelViewController.setExpandedHeight` 在**锁屏首页常驻就传 592~662px**，
+     *   远超旧阈值（约 198px），导致双击正常锁屏时钟被恒真误杀（真机日志实证：
+     *   bouncer=1.0 / qs=0 / inClock=true / liveClock=true 却 result=skip，唯一坏值
+     *   panelPx=592~662）。故移除该绝对 px 门控——防误触改由上面的「真实字形命中」
+     *   承担：通知中心下拉后点击落在通知背景时，坐标不在时钟字形 ink 区内，天然放行不了。
+     *   panelExpansionPx 仍追踪并写入诊断日志，仅供排查，不再参与放行判定。
      */
-    private fun canSleepOnClockTap(view: View): Boolean =
+    private fun canSleepOnClockTap(view: View, ev: MotionEvent): Boolean =
         systemDoubleTapSleepEnabled(view.context) &&
             !isDozing &&
             isInteractive(view) &&
             bouncerExpansion >= 0.9f &&
-            qsExpansion <= 0.5f
+            qsExpansion <= 0.5f &&
+            !isInputMethodShowing(view) &&
+            isTapInsideClock(view, ev)
+
+    /**
+     * 输入法（IMF）是否处于显示 / 接受文本状态。两条判据任一成立即为 true：
+     *  - `InputMethodManager.isAcceptingText()`：有输入框持有 InputConnection；
+     *  - 反射 `mInputMethodWindowVisible`：AOSP 输入法窗口可见标志（isAcceptingText
+     *    在全屏输入刚起、尚未建连时可能仍为 false，用此兜底；反射失败保守返回 false）。
+     */
+    private fun isInputMethodShowing(view: View): Boolean {
+        val imm = runCatching {
+            view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        }.getOrNull() ?: return false
+        if (runCatching { imm.isAcceptingText }.getOrDefault(false)) return true
+        return runCatching {
+            val f = InputMethodManager::class.java.getDeclaredField("mInputMethodWindowVisible")
+            f.isAccessible = true
+            f.get(imm) as? Boolean ?: false
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 双击落点是否落在**时钟容器**上——两套时钟取并集，任一命中即放行：
+     *  ① PixelClock 自绘钟（[PixelClockHooks.isTapInsideLiveClock]：数字 ∪ 日期 ink + 相对容错）；
+     *  ② 系统默认钟（[PixelClockHooks.isTapInsideNativeClock]：ROM 自带 TextClock 布局矩形 + 容错），
+     *     满足用户「系统默认自带的时钟也要包括在内」。
+     *
+     * 命中区都对应「点击后不弹『向上滑动即可打开』提示的时钟那块」，而非只有字体笔画，
+     * 且全部由实测矩形 + 无量纲比例推导，零绝对 dp/px。
+     *
+     * ★ 绝不再用事件接收 `view`（顶层全屏 `NotificationShadeWindowView`）的矩形兜底★：
+     *   它等于整屏，会让点击任意壁纸区也息屏；两套时钟都无从判定时一律不命中。
+     *   PixelClock 的 View 挂在全屏 `big_clock_container`，与该 `view` 无包含关系——这也正是
+     *   早期「拿 view 矩形导致只有状态栏/通知中心命中」误判的根因，已彻底摒弃。
+     */
+    private fun isTapInsideClock(view: View, ev: MotionEvent): Boolean {
+        // ① PixelClock 自绘时钟（数字 ∪ 日期块，含相对容错）——PixelClock 开启时生效。
+        val live = runCatching {
+            PixelClockHooks.isTapInsideLiveClock(ev.rawX, ev.rawY)
+        }.getOrNull()
+        if (live != null) return live
+
+        // ② 系统默认时钟（ROM 自带 TextClock 布局矩形 + 相对容错）——PixelClock 未接管时生效。
+        //    用户要求「系统默认自带的时钟也要包括在内」。
+        val native = runCatching {
+            PixelClockHooks.isTapInsideNativeClock(ev.rawX, ev.rawY)
+        }.getOrNull()
+        if (native != null) return native
+
+        // ★ 不再用事件接收 View（顶层全屏 NotificationShadeWindowView）的矩形兜底★：
+        //   那等于整个屏幕，会导致点击任意壁纸区也息屏。两套时钟都无从判定时一律不命中。
+        return false
+    }
 
     /**
      * 系统侧门控（设计要求）：只有 [android.provider.Settings.System] 里的
@@ -986,9 +1137,9 @@ object LockScreenHooks {
         // 底色：背景遮罩莫奈取色已**强制开启**，浓度由「染色浓度」调节
         // （0% = 纯中性黑/白，100% = 完全莫奈染色），不再有纯黑分支（避免关闭取色后全黑）。
         val color = pastelScrimColor(module, vg.context, monetConcentration(module))
-        mask?.setBackgroundColor(color)
+        mask.setBackgroundColor(color)
         // alpha 跟随上滑进度：100% 不透明度 → 目标 alpha=1（完全压暗），0% → 透出壁纸。
-        mask?.alpha = maskBaseAlpha(module) * (1f - bouncerExpansion).coerceIn(0f, 1f)
+        mask.alpha = maskBaseAlpha(module) * (1f - bouncerExpansion).coerceIn(0f, 1f)
     }
 
     /** 解锁界面背景遮罩染色浓度（0~100，默认 50，受上层「不透明度」门控）。 */
@@ -1668,6 +1819,46 @@ object LockScreenHooks {
         HookLog.i(module, TAG,
             "event=lockscreen_install result=ok id=lockscreen_qs_expansion_tracker " +
                 "target=$CLS_PANEL_VIEW_CTRL#setQsExpansion"
+        )
+    }
+
+    /**
+     * 通知面板展开高度追踪：hook `PanelViewController.setExpandedHeight(F)` 维护
+     * [panelExpansionPx]，供「双击时钟息屏」判定通知中心是否被下拉。
+     *
+     * ★ 误触修复的关键补位：只看通知不拉 QS 时 qsExpansion 恒为 0、bouncer 也不变，
+     *   原有门控全部放行——点击通知中心背景就会误触息屏。setExpandedHeight 在锁屏
+     *   首页只到状态栏高度，下拉通知后远超阈值，据此可靠区分。
+     * 类/方法缺失只 skip，不影响其他功能。
+     */
+    private fun installPanelExpansionTracker(module: XposedModule, cl: ClassLoader) {
+        if (panelExpTrackerInstalled) return
+        panelExpTrackerInstalled = true
+        val cls = runCatching { cl.loadClass(CLS_PANEL_VIEW_BASE) }.getOrNull()
+            ?: runCatching { cl.loadClass(CLS_PANEL_VIEW_CTRL) }.getOrNull()
+            ?: return
+        val m = runCatching {
+            cls.getDeclaredMethod("setExpandedHeight", Float::class.javaPrimitiveType)
+        }.getOrNull() ?: run {
+            HookLog.w(module, TAG,
+                "event=lockscreen_install result=skip reason=method_not_found " +
+                    "cls=${cls.name}#setExpandedHeight label=panel_expansion_tracker"
+            )
+            return
+        }
+        m.isAccessible = true
+        module.hook(m)
+            .setId("lockscreen_panel_expansion_tracker")
+            .setPriority(XposedInterface.PRIORITY_DEFAULT)
+            .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+            .intercept { chain ->
+                val f = (chain.args.getOrNull(0) as? Float) ?: 0f
+                panelExpansionPx = f.coerceAtLeast(0f)
+                chain.proceed()
+            }
+        HookLog.i(module, TAG,
+            "event=lockscreen_install result=ok id=lockscreen_panel_expansion_tracker " +
+                "target=${cls.name}#setExpandedHeight"
         )
     }
 

@@ -1412,6 +1412,7 @@ internal object QsTileDetailCardHooks {
      *    `QSDetail.handleScanStateChanged` > 上游 `QSTileImpl.fireScanStateChanged`）；
      *    没收到就反射读 `QSDetail.mScanState`；BT 再补 `BluetoothAdapter.isDiscovering()`。
      */
+    @Suppress("DEPRECATION")
     private fun scanningNow(): Boolean {
         if (SystemClock.elapsedRealtime() < scanGraceUntilMs) return true
         val cached = romScanning
@@ -1619,7 +1620,7 @@ internal object QsTileDetailCardHooks {
                 var mm: java.lang.reflect.Method? = null
                 while (c != null && c != Any::class.java) {
                     mm = runCatching {
-                        c!!.getDeclaredMethod("clampedTileCornerRadius")
+                        c.getDeclaredMethod("clampedTileCornerRadius")
                     }.getOrNull()
                     if (mm != null) break
                     c = c.superclass
@@ -1640,7 +1641,7 @@ internal object QsTileDetailCardHooks {
             var px = -1
             while (c != null && c != Any::class.java) {
                 val m = runCatching {
-                    c!!.getDeclaredMethod("cornerRadiusFromSetting", Context::class.java)
+                    c.getDeclaredMethod("cornerRadiusFromSetting", Context::class.java)
                 }.getOrNull()
                 if (m != null) {
                     m.isAccessible = true

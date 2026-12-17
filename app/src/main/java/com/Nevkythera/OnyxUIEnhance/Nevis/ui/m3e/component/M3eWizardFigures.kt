@@ -286,7 +286,7 @@ private fun springRecoil(phase: Float): Float {
     if (phase <= 0f || phase >= 1f) return 0f
     val omega = 2f * PI.toFloat() * 1.5f
     val damp = 3.0f
-    return (sin(phase * omega) * exp(-damp * phase)).toFloat()
+    return sin(phase * omega) * exp(-damp * phase)
 }
 
 /** 三次贝塞尔曲线在参数 [t] 处的点（x,y）。用于采样曲线本身（而不仅是控制点）。 */

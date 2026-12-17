@@ -428,7 +428,7 @@ class XposedRepo private constructor(context: Context) {
         // 或 "android"，两种都认（与 syncViaBroadcast 的包名映射同理）。
         val versionByProcess = HashMap<String, Long>()
         for (t in targets) {
-            val name = t.processName ?: continue
+            val name = t.processName
             val ver = t.loadedVersionCode
             versionByProcess[name] = ver
             if (name == SYSTEM_SERVER_PACKAGE || name == "system_server") {
@@ -551,7 +551,7 @@ class XposedRepo private constructor(context: Context) {
         // processName → 已加载版本；system_server 记作 "system_server" 或 "android"，两种都认。
         val versionByProcess = HashMap<String, Long>()
         for (t in targets) {
-            val name = t.processName ?: continue
+            val name = t.processName
             val ver = t.loadedVersionCode
             versionByProcess[name] = ver
             if (name == SYSTEM_SERVER_PACKAGE || name == "system_server") {

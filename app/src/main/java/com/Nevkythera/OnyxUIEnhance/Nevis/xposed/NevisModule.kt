@@ -22,6 +22,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.KeyguardEmergencyHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.LockScreenHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.MiscHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.MonetQSHooks
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.QsTileDetailCardHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.ShadeAppSinkSystemUIHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.StatusBarCenterItemsHooks
@@ -160,6 +161,10 @@ class NevisModule : XposedModule() {
                 SysUiConfigRefresh.install(this, param.classLoader)
                 // 锁屏界面定制：双击时钟息屏、解锁界面背景不透明度、模糊壁纸（系统跨窗口模糊）。
                 LockScreenHooks.install(this, param.classLoader)
+                // Pixel 风格锁屏时钟：仅当 ROM 时钟样式为「默认」时，用动态代理 ClockPlugin
+                // 注入自绘 LARGE/SMALL 两版时钟（可变字体 + 按屏宽自适应，适配高 dpi 手表）。
+                runCatching { PixelClockHooks.install(this, param.classLoader) }
+                    .onFailure { NevisLog.e(TAG, "event=pixel_clock_install result=fail", it) }
                 // ★ 0.2.47 新增：锁屏紧急按钮/运营商区隐藏与定制。
                 KeyguardEmergencyHooks.INSTANCE.install(this, param.classLoader)
                 // ★ 0.2.47 新增：全屏应用下状态栏/导航栏沉浸处理。

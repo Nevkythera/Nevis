@@ -4,7 +4,9 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.BatteryManager
 import android.os.Handler
@@ -14,7 +16,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.TextView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
@@ -30,23 +31,36 @@ import kotlin.math.abs
  *
  * ## 交互
  * - 开关开启 + 正在充电 + 下拉通知中心（仅通知模式）→ 在底部 FAB 正下方显示信息条：
- *   功率 `%.1fW` / 电压 `dmV` / 电流 `dmA`（与 ROM 锁屏写法同款）。
+ *   单行英文缩写 `%.1fW %dmV %dmA · XhYm until full`（功率/电压/电流/充满剩余时间）。
+ * - 文字不透明度跟随下拉程度：展开比例 frac 从 [0.06, 0.55] 线性映射到 alpha [0,1]，
+ *   刚下拉时淡入、下拉越深越清晰；仅改 paint.alpha 自绘重绘，不触发布局。
  * - 收起面板、断开电源、息屏、关闭开关 → 信息条隐藏；充电中每秒刷新一次数值。
  *
- * ## 落点（反编译 A11 OnyxUI SystemUI + 工程内 MonetQSHooks 实证）
- * - **逐帧唯一漏斗**：`PanelViewController.setExpandedHeightInternal(F)`。
- *   拖拽（TouchHandler）与惯性收起动画（ValueAnimator 回调）都直调它，hook 一处即覆盖
- *   下拉展开 + 惯性收起全部逐帧路径；`setExpandedHeight` 收起动画根本不经过。
- * - **容器**：NPC 的 `mQsFrame` 父容器 = `NotificationsQuickSettingsContainer`
- *   （`@id/notification_container_parent`），也就是 FAB「清除所有通知」所在容器。
- *   信息条以 `Gravity.BOTTOM|CENTER_HORIZONTAL` 插到 FAB 正下方，容器顶部贴 FAB 底部，
- *   高度取 FAB 的 bottomMargin（其下方可用条带），文字在容器内按上下边距垂直居中。
- * - **FAB 真身（反编译）**：`@id/clear_notifications` ImageButton = `StatusBar.mDismissAllButton`，
- *   55×55dp、bottomMargin 35dp、`layout_gravity=bottom|center`；由
- *   `StatusBar.updateDismissAllVisibility(Z)` 控制显隐。
- * - **分离式控制中心（反编译）**：`NPC.isIsNotifOnlyMode()` / `mIsNotifOnlyMode` 区分
- *   「仅通知中心」与「QS 控制面板」，FAB 只在仅通知模式出现，信息条同步只在该模式显示。
- * - **展开比例**：基类 `getExpandedFraction()`，0 收起 → 1 全展开。
+ * ## 挂载点与显示时机（用户指定：跟随 FAB，但不受系统设置开关影响）
+ * - **时机 = FAB 显隐方法**：hook `StatusBar#updateDismissAllVisibility(boolean)`。
+ *   这是 FAB「清除所有通知」的权威显隐时机——通知中心展开/收起逐帧（来自
+ *   `NPC#updateNotificationTranslucency()`）、锁屏状态切换（`onStateChanged()`）、
+ *   设置项变化（TunerService）、启动通知（`setLaunchingNotification(false)`）全部汇入此处，
+ *   与 FAB 完全同步。改为此处后，信息条时机与 FAB 一致，且不再依赖通用逐帧漏斗。
+ * - **不读取系统设置开关**：ROM 内部用 `mShowDimissButton`（设置里"显示清除按钮"开关）
+ *   决定 FAB 是否显示；本模块**绝不读取该开关**——设置关掉 FAB 时信息条照常显示。
+ *   仅复用 ROM 语义中代表"通知中心出来"的三个量：`p1` + `isIsNotifOnlyMode()` + 展开比例。
+ * - **挂载锚点 = FAB 本身**：信息条挂到 `StatusBar.mDismissAllButton`（FAB）的父容器，
+ *   并以 FAB 引用为锚计算 bottomMargin；不再走 NPC 的 `mQsFrame.parent`。这样避开
+ *   信息条与通知中心 QS 父容器（qs_frame 所在容器）重建的相互影响。
+ * - **面板运动期间同样刷新**（用户要求数值实时）。为避免 `TextView.setText()` 的
+ *   requestLayout 冒泡打断通知栈松手回落动画，信息条改用自绘 [ChargingInfoView]：
+ *   更新文字只调 `invalidate()` 重绘，**不触发 measure/layout**，从根源杜绝布局冒泡。
+ *
+ * ## 反编译依据（/tmp/nevis_decompiled_refs/systemui_dec）
+ * - FAB `@id/clear_notifications` = `StatusBar.mDismissAllButton`，55×55dp、bottomMargin 35dp、
+ *   `layout_gravity=bottom|center`；与 `qs_frame` / `notification_stack_scroller` 同父容器
+ *   （`NotificationsQuickSettingsContainer`，status_bar_expanded.xml）。
+ * - FAB 显隐条件（StatusBar#updateDismissAllVisibility）：
+ *   `mShowDimissButton && mClearableNotifications && mState != 1 && p1 && isIsNotifOnlyMode()`。
+ *   本模块排除 `mShowDimissButton` / `mClearableNotifications`，仅用 `p1` + 状态 + 通知模式 + 展开比例。
+ * - 分离式控制中心：`NPC.isIsNotifOnlyMode()` 区分「仅通知中心」与「QS 控制面板」，
+ *   信息条只在仅通知模式显示。展开比例：基类 `getExpandedFraction()`，0 收起 → 1 全展开。
  *
  * ## 数值来源（照搬 ROM 锁屏 KeyguardIndicationController，反编译实证）
  * - 电流：`BatteryManager.getProperty(BATTERY_PROPERTY_CURRENT_NOW)`（µA，带符号），
@@ -54,21 +68,32 @@ import kotlin.math.abs
  *   失败则 fallback 直接取值）；显示取绝对值 / 1000 = mA。
  * - 电压：`ACTION_BATTERY_CHANGED` sticky 的 `EXTRA_VOLTAGE`（mV）。
  * - 功率：`|电流µA| × 电压mV / 1e9`（W）——与 ROM `keyguard_indication_charging_details` 同款。
- * - 格式：`%.1fW\n%dmV · %dmA` —— 与 ROM `..._no_temp` 字符串逐字一致（两行）。
+ * - 充满剩余时间：`BatteryManager.computeChargeTimeRemaining()`（API 26+，内部即
+ *   IBatteryStats，与 ROM KeyguardIndicationController 949 行同源），毫秒；格式
+ *   "XhYm until full"（对齐 ROM `keyguard_indication_charging_time` 的 until full 语义）。
+ * - 格式：单行 `%.1fW %dmV %dmA · XhYm until full`——旧版两行格式因容器高度仅
+ *   FAB bottomMargin 且 padding 按单行算，第二行被裁，真机只显示功率，故改单行。
  */
 object QsChargingInfoHooks {
 
     private const val TAG = "Nevis.QsCharge"
     private const val PREFS = NevisConfig.PREFS_NAME
+    /** FAB 显隐时机挂载类。 */
+    private const val CLS_STATUS_BAR = "com.android.systemui.statusbar.phone.StatusBar"
+    /** 通知面板控制器类（提供 isIsNotifOnlyMode / getExpandedFraction）。 */
     private const val CLS_NPC = "com.android.systemui.statusbar.phone.NotificationPanelViewController"
-    private const val CLS_PVC = "com.android.systemui.statusbar.phone.PanelViewController"
-    /** FAB「清除所有通知」资源名（通知面板底部正中间，反编译实证）。 */
-    private const val ID_DISMISS_ALL = "clear_notifications"
-    /** SystemUI 包名，用于 getIdentifier 查 FAB id。 */
-    private const val SYSUI_PKG = "com.android.systemui"
 
     /** 展开比例阈值：超过即视为「下拉通知中心已展开」。 */
     private const val MIN_FRACTION = 0.06f
+    /**
+     * ★ 下拉进度→文字不透明度★
+     * 展开比例 frac 从 [MIN_FRACTION, ALPHA_FULL_FRACTION] 线性映射到 [0f, 1f]：
+     * 刚开始下拉（frac≈MIN）文字几乎透明，下拉越深越不透明，到 ALPHA_FULL_FRACTION
+     * 时完全不透明。位移/透明度全程无量纲比例，不依赖 dpi。
+     */
+    private const val ALPHA_FULL_FRACTION = 0.55f
+    /** 不透明度变化阈值：帧间差异小于此值不重绘，避免静止/微动时无谓 invalidate。 */
+    private const val ALPHA_EPSILON = 0.02f
     /** 数值刷新间隔。 */
     private const val REFRESH_MS = 1000L
     /** 配置读取 TTL。 */
@@ -78,12 +103,77 @@ object QsChargingInfoHooks {
 
     private val handler = Handler(Looper.getMainLooper())
 
-    /** 反射句柄：mQsFrame（容器锚点）、getExpandedFraction（展开比例）、isIsNotifOnlyMode（分离式判定）。 */
-    @Volatile private var fQsFrame: Field? = null
+    /**
+     * 自绘充电信息 View：更新文字只 `invalidate()`（重绘），**不触发 requestLayout**，
+     * 从根源上避免 setText 的布局冒泡打断通知栈松手回落动画。宽高由外层
+     * FrameLayout.LayoutParams 精确指定，本 View 不参与父容器的 measure 决策变化。
+     */
+    private class ChargingInfoView(context: Context) : View(context) {
+        private val density = context.resources.displayMetrics.density
+        @Suppress("DEPRECATION")
+        private val scaledDensity = context.resources.displayMetrics.scaledDensity
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 10f * scaledDensity
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+            setShadowLayer(3f * density, 0f, 1f * density, Color.argb(200, 0, 0, 0))
+        }
+        private var infoText = ""
+        /** 当前文字不透明度 [0,1]，由下拉进度逐帧驱动；默认 1（全不透明）。 */
+        private var contentAlpha = 1f
+
+        fun setInfoText(t: String) {
+            if (t == infoText) return
+            infoText = t
+            invalidate() // 只重绘，绝不 requestLayout
+        }
+
+        /**
+         * 设置不透明度 [0,1]：写进 paint.alpha，文字与阴影一起淡入淡出，观感自然。
+         * 纯自绘层操作——只 invalidate，不改 View.alpha（避免触发硬件层/父布局副作用），
+         * 与"不打断通知栈回落动画"的核心约束一致。帧间差异小于阈值则跳过重绘。
+         */
+        fun setContentAlpha(a: Float) {
+            val na = a.coerceIn(0f, 1f)
+            if (abs(na - contentAlpha) < ALPHA_EPSILON) return
+            contentAlpha = na
+            paint.alpha = (255 * na).toInt()
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (infoText.isEmpty() || width <= 0 || height <= 0) return
+            val fm = paint.fontMetrics
+            // 基线使文本视觉中心落在容器高度中点（FontMetrics 推导，无绝对像素猜测）。
+            val baseline = height / 2f - (fm.ascent + fm.descent) / 2f
+            val cx = width / 2f
+            val textWidth = paint.measureText(infoText)
+            if (textWidth <= width.toFloat()) {
+                canvas.drawText(infoText, cx, baseline, paint)
+            } else {
+                // 文本超宽：按实测宽度比例横向压缩，保证单行完整落在容器内（无量纲比例）。
+                val sx = width.toFloat() / textWidth
+                canvas.save()
+                canvas.scale(sx, 1f, cx, baseline)
+                canvas.drawText(infoText, cx, baseline, paint)
+                canvas.restore()
+            }
+        }
+    }
+
+    /**
+     * 反射句柄：全部挂在 FAB 链路上。
+     * - fFab：StatusBar.mDismissAllButton（FAB 真身，作为挂载锚点）。
+     * - fNpc：StatusBar.mNotificationPanelViewController（通知面板控制器）。
+     * - mFrac：getExpandedFraction（展开比例）。
+     * - mNotifOnly：isIsNotifOnlyMode（仅通知模式判定）。
+     */
+    @Volatile private var fFab: Field? = null
+    @Volatile private var fNpc: Field? = null
     @Volatile private var mFrac: Method? = null
     @Volatile private var mNotifOnly: Method? = null
-    /** FAB（@id/clear_notifications）id，install 时解析一次。 */
-    @Volatile private var dismissAllId = 0
 
     /** ROM `BatteryHealth.normalizeCurrentToUa(long, boolean)` 反射句柄。 */
     @Volatile private var normalizeCurrent: Method? = null
@@ -95,18 +185,22 @@ object QsChargingInfoHooks {
     @Volatile private var lastSync = 0L
     @Volatile private var receiverRegistered = false
 
-    private var infoRef: WeakReference<TextView>? = null
+    private var infoRef: WeakReference<ChargingInfoView>? = null
     @Volatile private var refreshing = false
+    /** 上次写入的文字：内容未变则不重绘，避免无谓 invalidate。 */
+    @Volatile private var lastInfoText: String? = null
 
     private val refreshRunnable = object : Runnable {
         override fun run() {
             if (!refreshing) return
-            val tv = infoRef?.get()
-            if (tv == null) {
+            val view = infoRef?.get()
+            if (view == null) {
                 refreshing = false
                 return
             }
-            updateText(tv)
+            // 面板运动期间同样刷新（用户要求数值实时）。updateText 内做文字去重，
+            // 内容未变不 invalidate；自绘 View 只重绘不触发布局，不会打断回落动画。
+            updateText(view)
             handler.postDelayed(this, REFRESH_MS)
         }
     }
@@ -120,41 +214,48 @@ object QsChargingInfoHooks {
             ).apply { isAccessible = true }
         }
 
-        val npc = runCatching { cl.loadClass(CLS_NPC) }.getOrNull() ?: run {
-            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=npc_not_found")
+        val sb = runCatching { cl.loadClass(CLS_STATUS_BAR) }.getOrNull() ?: run {
+            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=statusbar_not_found")
             return
         }
-        fQsFrame = findFieldDeep(npc, "mQsFrame")?.also { it.isAccessible = true }
-        mFrac = findMethodDeep(npc, "getExpandedFraction")
-        // 分离式控制中心：isIsNotifOnlyMode() 无参、返回 boolean，取不到则退化为「始终视为通知模式」。
-        mNotifOnly = findMethodDeep(npc, "isIsNotifOnlyMode")
-        if (fQsFrame == null || mFrac == null) {
-            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=no_anchor " +
-                "qsFrame=${fQsFrame != null} frac=${mFrac != null}")
-            return
-        }
-        // FAB 资源 id 在 applyAnchorParams 里用 SystemUI context 的 resources 懒解析
-        // （Resources.getSystem() 只含 framework 资源，拿不到 SystemUI 私有 id）。
+        // ★ 挂载点改到 FAB 链路 ★：mDismissAllButton 是 FAB 真身；mNotificationPanelViewController
+        // 提供 isIsNotifOnlyMode / getExpandedFraction（ROM 语义，替代被排除的系统设置开关）。
+        fFab = findFieldDeep(sb, "mDismissAllButton")?.also { it.isAccessible = true }
+        fNpc = findFieldDeep(sb, "mNotificationPanelViewController")?.also { it.isAccessible = true }
 
-        // hook PanelViewController 基类的逐帧漏斗；NPC 继承它，thisObject 即 NPC 实例。
-        val pvc = runCatching { cl.loadClass(CLS_PVC) }.getOrNull()
-        val mSetH = pvc?.let { findMethodDeep(it, "setExpandedHeightInternal", java.lang.Float.TYPE) }
-        if (mSetH == null) {
-            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=no_setExpandedHeightInternal")
+        val npcCls = runCatching { cl.loadClass(CLS_NPC) }.getOrNull()
+        mFrac = npcCls?.let { findMethodDeep(it, "getExpandedFraction") }
+        // 分离式控制中心：isIsNotifOnlyMode() 无参、返回 boolean，取不到则退化为「始终视为通知模式」。
+        mNotifOnly = npcCls?.let { findMethodDeep(it, "isIsNotifOnlyMode") }
+        if (fFab == null || fNpc == null || mFrac == null) {
+            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=no_anchor " +
+                "fab=${fFab != null} npc=${fNpc != null} frac=${mFrac != null}")
             return
         }
-        runCatching { module.deoptimize(mSetH) }
+
+        // ★ 显示时机改到 FAB 显隐方法 ★：StatusBar#updateDismissAllVisibility(boolean)。
+        // 这是 FAB 的权威时机信号——通知中心展开/收起、状态切换、设置变化全部汇入此处，
+        // 与 FAB 同步。我们不读取它内部算出的 FAB 可见性（那受 mShowDimissButton 设置开关
+        // 与 mClearableNotifications 影响），而是复用这个时机信号自己按 ROM 语义判断显隐。
+        val mUpdate = findMethodDeep(sb, "updateDismissAllVisibility", java.lang.Boolean.TYPE)
+        if (mUpdate == null) {
+            HookLog.w(module, TAG, "event=qs_charge_install result=fail reason=no_updateDismissAllVisibility")
+            return
+        }
+        runCatching { module.deoptimize(mUpdate) }
         runCatching {
-            module.hook(mSetH)
+            module.hook(mUpdate)
                 .setId("qs_charging_info_frame")
-                // 低于 MonetQSHooks(0x32) 的优先级：先让遮罩完成绘制，再叠加信息条。
                 .setPriority(0x31)
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     chain.proceed()
                     val self = chain.thisObject
-                    if (self != null && self.javaClass.name == CLS_NPC) {
-                        runCatching { onFrame(module, self) }
+                    // p1：ROM 传入的"参与透明度更新"标志，常规展开路径为 true；
+                    // 取不到时按 true 兼容，真正门槛交给展开比例判定。
+                    val p1 = (chain.args.getOrNull(0) as? Boolean) ?: true
+                    if (self != null) {
+                        runCatching { onFrame(module, self, p1) }
                             .onFailure { HookLog.w(module, TAG, "event=qs_charge_frame result=fail err=$it") }
                     }
                     null
@@ -163,27 +264,51 @@ object QsChargingInfoHooks {
             HookLog.w(module, TAG, "event=qs_charge_hook result=fail err=${it.javaClass.simpleName}")
         }
 
-        registerReceiver(module, cl)
+        // 不再在 install 时用 ActivityThread.currentApplication 取 Context（此时常为 null，
+        // 日志实证 qs_charge_receiver result=fail reason=no_context，导致接收器从未注册、
+        // charging 恒 false、信息条永不显示）。改为在 onFrame 里用 FAB / NPC 的 context 延迟注册。
         HookLog.i(module, TAG, "event=qs_charge_install result=ok")
     }
 
-    /** 逐帧回调：据展开比例 + 分离式模式决定信息条显示/隐藏，并刷新数值。 */
-    private fun onFrame(module: XposedModule, npc: Any) {
+    /** FAB 显隐时机回调：据 p1 + 分离式模式 + 展开比例决定信息条显隐，并刷新数值。 */
+    private fun onFrame(module: XposedModule, statusBar: Any, p1: Boolean) {
+        val npc = runCatching { fNpc?.get(statusBar) }.getOrNull()
+        val fab = runCatching { fFab?.get(statusBar) as? View }.getOrNull()
+
+        // ★ 用 FAB / NPC 的 context 注册广播（install 阶段拿不到 Application，这里一定拿得到）。
+        ensureReceiver(module, fab, npc)
         syncConfig(module)
+
         val frac = runCatching { (mFrac?.invoke(npc) as? Float) ?: 0f }.getOrDefault(0f)
+
         // 分离式控制中心：FAB 只在「仅通知中心」模式出现，信息条同步；取不到该状态则放行（兼容）。
         val notifOnly = runCatching {
-            (mNotifOnly?.invoke(npc) as? Boolean) ?: true
+            val mo = mNotifOnly
+            if (mo == null || npc == null) true
+            else (mo.invoke(npc) as? Boolean) ?: true
         }.getOrDefault(true)
+
+        // ★ 不读取 mShowDimissButton / mClearableNotifications ★：设置关掉 FAB、或无可清除
+        // 通知时，ROM 仍会逐帧调用本方法（来自 translucency），我们照常按"通知中心出来"显示。
         val show = cachedMaster && cachedEnabled && charging && screenOn &&
-            frac >= MIN_FRACTION && notifOnly
-        if (!show) {
+            p1 && notifOnly && frac >= MIN_FRACTION
+        if (!show || fab == null) {
             hide()
             return
         }
-        val tv = ensureView(module, npc) ?: return
-        if (tv.visibility != View.VISIBLE) tv.visibility = View.VISIBLE
-        updateText(tv)
+        val view = ensureView(module, fab) ?: return
+        if (view.visibility != View.VISIBLE) {
+            view.visibility = View.VISIBLE
+            // 只在首次显示时写一次文字（此刻通常面板已静止在展开态）；稳态刷新交给
+            // refreshRunnable。绝不在每帧写——保持逐帧路径零 invalidate。
+            updateText(view)
+        }
+        // ★ 不透明度跟随下拉程度★：frac 从 [MIN_FRACTION, ALPHA_FULL_FRACTION] 线性映射到
+        // [0,1]。本 onFrame 由 updateNotificationTranslucency 逐帧触发，frac 为当帧最新值，
+        // 故文字随下拉平滑淡入。setContentAlpha 内做阈值去重，静止时零重绘。
+        val alpha = ((frac - MIN_FRACTION) / (ALPHA_FULL_FRACTION - MIN_FRACTION))
+            .coerceIn(0f, 1f)
+        view.setContentAlpha(alpha)
         if (!refreshing) {
             refreshing = true
             handler.postDelayed(refreshRunnable, REFRESH_MS)
@@ -192,34 +317,27 @@ object QsChargingInfoHooks {
 
     /**
      * 找到或创建信息条，锚定到 FAB「清除所有通知」正下方：
-     * 容器左右居中、顶部紧贴 FAB 底边、高度取 FAB 的 bottomMargin（其下方可用条带），
-     * 容器内文字按上下边距动态垂直居中。FAB 取不到时退化为贴底居中（不拦截触摸）。
+     * 容器左右居中、顶部紧贴 FAB 底边、高度取 FAB 的 bottomMargin（其下方可用条带）。
+     * 挂载锚点用 FAB 引用本身（而非 qs_frame），避开通知中心 QS 父容器重建影响；
+     * FAB 不可见时仍占位，信息条位置稳定不跳动。
      */
-    private fun ensureView(module: XposedModule, npc: Any): TextView? {
-        val qsFrame = runCatching { fQsFrame?.get(npc) }.getOrNull() as? View ?: return null
-        val parent = qsFrame.parent as? ViewGroup ?: return null
+    private fun ensureView(module: XposedModule, fab: View): ChargingInfoView? {
+        val parent = fab.parent as? ViewGroup ?: return null
         val existing = infoRef?.get()
         if (existing != null && existing.parent === parent) {
-            // FAB 位置可能随屏幕/旋屏变化，每次确保布局参数仍正确。
-            applyAnchorParams(existing, parent)
+            // 锚定只在 view 首次创建时做一次；旋屏/配置变化时父容器会变，走下方重建分支重新锚定。
             return existing
         }
 
         // 热重载安全：清掉本模块此前的残留信息条，保证全局唯一。
         for (i in parent.childCount - 1 downTo 0) {
             val ch = parent.getChildAt(i)
-            if (ch is TextView && ch.tag == VIEW_TAG) runCatching { parent.removeView(ch) }
+            if (ch.tag == VIEW_TAG) runCatching { parent.removeView(ch) }
         }
 
-        val ctx = qsFrame.context
-        val tv = TextView(ctx).apply {
+        val ctx = fab.context
+        val view = ChargingInfoView(ctx).apply {
             tag = VIEW_TAG
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = 11f
-            setShadowLayer(3f, 0f, 1f, Color.argb(200, 0, 0, 0))
-            includeFontPadding = false
             isClickable = false
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -229,65 +347,50 @@ object QsChargingInfoHooks {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
         )
-        runCatching { parent.addView(tv, lp) }.onFailure {
+        runCatching { parent.addView(view, lp) }.onFailure {
             HookLog.w(module, TAG, "event=qs_charge_view result=fail err=$it")
             return null
         }
-        infoRef = WeakReference(tv)
-        applyAnchorParams(tv, parent)
+        infoRef = WeakReference(view)
+        applyAnchorParams(view, parent, fab)
         HookLog.i(module, TAG, "event=qs_charge_view result=attached anchored=fab")
-        return tv
+        return view
     }
 
     /**
      * 计算 FAB 底边到父容器底部的距离 D（dp）：FAB 的 bottomMargin。
      * 信息条容器放 FAB 正下方 → bottomMargin = 0、容器高度 = D，顶部正好贴 FAB 底边。
-     * 文字上下边距 = (D - 行高)/2，随 D 动态居中；FAB 不可见（无 cleared 通知）时仍占位，
-     * 信息条位置保持稳定不跳动。
+     * 文字垂直居中由 [ChargingInfoView.onDraw] 用 FontMetrics 推导，无需 padding。
      */
-    private fun applyAnchorParams(tv: TextView, parent: ViewGroup) {
-        val ctx = tv.context
-        val density = ctx.resources.displayMetrics.density
-        val lp = tv.layoutParams as? FrameLayout.LayoutParams ?: return
+    private fun applyAnchorParams(view: ChargingInfoView, parent: ViewGroup, fab: View) {
+        val density = view.context.resources.displayMetrics.density
+        val lp = view.layoutParams as? FrameLayout.LayoutParams ?: return
 
         // 默认：贴底居中，D 取 ROM dismiss_all_button_margin_bottom（反编译 = 35dp）。
         var bottomGapPx = (35f * density).toInt()
-        // 用 SystemUI context 的 resources 解析 FAB id（Resources.getSystem 拿不到 SystemUI 私有 id）。
-        if (dismissAllId == 0) {
-            dismissAllId = runCatching {
-                ctx.resources.getIdentifier(ID_DISMISS_ALL, "id", SYSUI_PKG)
-            }.getOrDefault(0)
-        }
-        val fab = if (dismissAllId != 0) {
-            runCatching { parent.findViewById<View>(dismissAllId) }.getOrNull()
-        } else null
-        if (fab != null) {
-            val flp = fab.layoutParams as? FrameLayout.LayoutParams
-            if (flp != null && flp.bottomMargin > 0) bottomGapPx = flp.bottomMargin
-        }
+        // 直接用 FAB 引用的 layoutParams.bottomMargin，不再 findViewById（更稳定、避开重建）。
+        val flp = fab.layoutParams as? FrameLayout.LayoutParams
+        if (flp != null && flp.bottomMargin > 0) bottomGapPx = flp.bottomMargin
         // 容器高度 = FAB 距底距离；信息条 bottomMargin=0 → 顶部贴 FAB 底边。
         lp.height = bottomGapPx.coerceIn((24f * density).toInt(), (72f * density).toInt())
         lp.width = FrameLayout.LayoutParams.MATCH_PARENT
         lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         lp.bottomMargin = 0
-        runCatching { tv.layoutParams = lp }
-
-        // 容器内文字按上下边距动态居中：行高约 textSize*1.25，剩余空间上下均分。
-        val lineH = (11f * 1.3f * density).toInt()
-        val vPad = ((lp.height - lineH) / 2).coerceAtLeast(0)
-        tv.setPadding(tv.paddingLeft, vPad, tv.paddingRight, vPad)
+        runCatching { view.layoutParams = lp }
     }
 
-    /** 写入数值文本（ROM 锁屏两行格式）。 */
-    private fun updateText(tv: TextView) {
-        val text = runCatching { readBatteryInfo(tv.context) }.getOrNull().orEmpty()
-        if (text.isNotEmpty()) tv.text = text
+    /** 写入数值文本（单行英文缩写格式）。内容未变则不重绘，避免无谓 invalidate。 */
+    private fun updateText(view: ChargingInfoView) {
+        val text = runCatching { readBatteryInfo(view.context) }.getOrNull().orEmpty()
+        if (text.isEmpty() || text == lastInfoText) return
+        lastInfoText = text
+        view.setInfoText(text)
     }
 
     /** 隐藏信息条并停止数值刷新。 */
     private fun hide() {
-        infoRef?.get()?.let { tv ->
-            if (tv.visibility != View.GONE) tv.visibility = View.GONE
+        infoRef?.get()?.let { view ->
+            if (view.visibility != View.GONE) view.visibility = View.GONE
         }
         if (refreshing) {
             refreshing = false
@@ -295,48 +398,79 @@ object QsChargingInfoHooks {
         }
     }
 
-    private fun registerReceiver(module: XposedModule, cl: ClassLoader) {
-        if (receiverRegistered) return
-        val ctx = runCatching {
-            val at = cl.loadClass("android.app.ActivityThread")
-            at.getMethod("currentApplication").invoke(null) as? Context
-        }.getOrNull() ?: run {
-            HookLog.w(module, TAG, "event=qs_charge_receiver result=fail reason=no_context")
+    /**
+     * ★ 用 FAB（View）/ NPC 的 context 注册广播 ★。
+     * 旧版在 install 时用 ActivityThread.currentApplication 取 Context，hook 时机过早常为 null
+     * （日志实证 reason=no_context），接收器从未注册 → charging 恒 false → 信息条永不显示。
+     * 这里在 FAB 显隐回调（面板已展开、View 已就绪）里拿到 context，可靠；并立即读
+     * BATTERY_CHANGED sticky 初始化 charging，这样即使错过 POWER_CONNECTED 广播也能立刻显示。
+     */
+    private fun ensureReceiver(module: XposedModule, fab: View?, npc: Any?) {
+        // 优先用 FAB 的 context（FAB 是 View，一定拿得到）；退而求其次从 NPC 取。
+        val ctx = fab?.context
+            ?: runCatching {
+                val f = findFieldDeep(npc!!.javaClass, "mContext")
+                f?.isAccessible = true
+                f?.get(npc) as? Context
+            }.getOrNull()
+            ?: runCatching {
+                val f = findFieldDeep(npc!!.javaClass, "mView")
+                f?.isAccessible = true
+                (f?.get(npc) as? View)?.context
+            }.getOrNull()
+            ?: runCatching { (npc as? View)?.context }.getOrNull()
+        if (ctx == null) {
+            // 仍取不到时不再刷屏，仅低频提示一次，等待下一帧 View 就绪。
+            if (!receiverRegistered) {
+                HookLog.w(module, TAG, "event=qs_charge_receiver result=wait_context")
+            }
             return
         }
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_POWER_CONNECTED -> charging = true
-                    Intent.ACTION_POWER_DISCONNECTED -> {
-                        charging = false
-                        hide()
+        if (!receiverRegistered) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_POWER_CONNECTED -> charging = true
+                        Intent.ACTION_POWER_DISCONNECTED -> {
+                            charging = false
+                            hide()
+                        }
+                        Intent.ACTION_SCREEN_OFF -> {
+                            screenOn = false
+                            hide()
+                        }
+                        Intent.ACTION_SCREEN_ON -> screenOn = true
                     }
-                    Intent.ACTION_SCREEN_OFF -> {
-                        screenOn = false
-                        hide()
-                    }
-                    Intent.ACTION_SCREEN_ON -> screenOn = true
                 }
             }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_POWER_CONNECTED)
+                addAction(Intent.ACTION_POWER_DISCONNECTED)
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
+            runCatching { ctx.registerReceiver(receiver, filter) }.onFailure {
+                HookLog.w(module, TAG, "event=qs_charge_receiver result=fail err=${it.javaClass.simpleName}")
+                return@onFailure
+            }
+            receiverRegistered = true
+            HookLog.i(module, TAG, "event=qs_charge_receiver result=ok")
         }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_POWER_CONNECTED)
-            addAction(Intent.ACTION_POWER_DISCONNECTED)
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        runCatching { ctx.registerReceiver(receiver, filter) }.onFailure {
-            HookLog.w(module, TAG, "event=qs_charge_receiver result=fail err=${it.javaClass.simpleName}")
-        }
-        receiverRegistered = true
+        // 每帧读 sticky 校准 charging：广播可能先于安装发生，sticky 是权威当前充电态。
         runCatching {
             val sticky = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            charging = sticky?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            if (sticky != null) {
+                charging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            }
         }
     }
 
-    /** 读取电压/电流/功率（照搬 ROM 锁屏算法与格式）。 */
+    /**
+     * 读取功率/电压/电流/充满剩余时间，单行英文缩写显示。
+     * 格式：`%.1fW %dmV %dmA · XhYm until full`（全部塞进一行，节约空间）。
+     * 充满时间语义对齐 ROM `keyguard_indication_charging_time` = "%1$s until full"
+     * —— 用 "until full" 而非 "to full"。
+     */
     private fun readBatteryInfo(context: Context): String? {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return null
         val sticky = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
@@ -353,8 +487,42 @@ object QsChargingInfoHooks {
         val currentMa = abs(currentUa) / 1000L
         val watts = abs(currentUa).toFloat() * voltageMv.toFloat() / 1_000_000_000f
 
-        // 与 ROM keyguard_indication_charging_details_no_temp 同款：功率一行、电压·电流一行。
-        return String.format(Locale.US, "%.1fW\n%dmV · %dmA", watts, voltageMv, currentMa)
+        // 单行的前三段：功率 / 电压 / 电流。
+        val head = String.format(Locale.US, "%.1fW %dmV %dmA", watts, voltageMv, currentMa)
+        // 第四段：充满剩余时间。仅当有有效正值时才追加，避免显示 "0m until full"。
+        val time = formatChargeTimeRemaining(bm)
+        return if (time.isNullOrEmpty()) head else "$head · $time"
+    }
+
+    /**
+     * 充满剩余时间（英文缩写），对齐 ROM 语义 "%1$s until full"。
+     *
+     * 数据源与 ROM 完全一致：`BatteryManager.computeChargeTimeRemaining()`（API 26+，
+     * 内部即 IBatteryStats.computeChargeTimeRemaining()，与 KeyguardIndicationController
+     * 反编译 949 行同源）。返回毫秒，-1 表示系统暂无法估算。
+     *
+     * 格式化为紧凑英文缩写：
+     *  - ≥60 分钟 → "XhYm until full"（整小时省略 m，如 "2h until full"）；
+     *  - <60 分钟 → "Xm until full"；
+     *  - 无有效值 → null（不追加该段）。
+     * 绝不显示超过 24h 的异常估值（系统偶发返回极大值）。
+     */
+    private fun formatChargeTimeRemaining(bm: BatteryManager): String? {
+        val remainingMs = runCatching {
+            BatteryManager::class.java
+                .getMethod("computeChargeTimeRemaining")
+                .invoke(bm) as? Long
+        }.getOrDefault(-1L) ?: -1L
+        if (remainingMs <= 0 || remainingMs > 24L * 60 * 60 * 1000) return null
+        val totalMin = (remainingMs / 60_000L).toInt().coerceAtLeast(1)
+        val hours = totalMin / 60
+        val mins = totalMin % 60
+        val dur = if (hours > 0) {
+            if (mins > 0) "${hours}h${mins}m" else "${hours}h"
+        } else {
+            "${mins}m"
+        }
+        return "$dur until full"
     }
 
     /** 反射读 BATTERY_PROPERTY_CURRENT_NOW（µA）：优先 getLongProperty，调整 getProperty。 */

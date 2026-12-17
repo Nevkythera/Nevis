@@ -24,6 +24,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.BarMetrics
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NevisPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.RestartMenu
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SegmentedChoiceWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SliderWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SwitchWidget
@@ -97,6 +98,8 @@ private fun LockScreenPage(
     }
 
     val doubleTap by config.lockDoubleTapClockSleep
+    val pixelClock by config.pixelClock
+    val pixelClockStyle by config.pixelClockStyle
     // 0.2.47 新增：隐藏 PIN 密码盘下方的「紧急呼叫」按钮容器。
     val hideEmergencyCallButton by config.hideEmergencyCallButton
     val scrimOpacity by config.lockscreenScrimOpacity
@@ -128,6 +131,30 @@ private fun LockScreenPage(
                     checked = doubleTap,
                     onCheckedChange = { config.setLockDoubleTapClockSleep(it) },
                     reserveIconSpace = false,
+                )
+            }
+            // ★ 新卡片三处注册：Pixel 风格锁屏时钟入口，与双击时钟同属「时钟」组。
+            entry(NevisConfig.KEY_PIXEL_CLOCK) {
+                SwitchWidget(
+                    title = stringResource(R.string.pixel_clock),
+                    description = stringResource(R.string.pixel_clock_desc),
+                    checked = pixelClock,
+                    onCheckedChange = { config.setPixelClock(it) },
+                    reserveIconSpace = false,
+                )
+            }
+            // ★ 新卡片三处注册：两版视觉风格分段选择（仅时钟开关开启时显示）。
+            entry(NevisConfig.KEY_PIXEL_CLOCK_STYLE, visible = pixelClock) {
+                SegmentedChoiceWidget(
+                    title = stringResource(R.string.pixel_clock_style),
+                    description = stringResource(R.string.pixel_clock_style_desc),
+                    options = listOf(
+                        stringResource(R.string.pixel_clock_style_simple),
+                        stringResource(R.string.pixel_clock_style_overlap),
+                    ),
+                    selectedIndex = pixelClockStyle,
+                    onSelect = { config.setPixelClockStyle(it) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             // ★ 原 0.2.47 的「隐藏紧急呼叫按钮」不在本组，见下方 group_unlock 首项。

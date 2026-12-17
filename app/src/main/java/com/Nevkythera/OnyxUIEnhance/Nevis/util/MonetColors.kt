@@ -119,7 +119,7 @@ object MonetColors {
             val c = hypot(lab[1], lab[2])
             // 彩度不足：灰像素，不能代表品牌色
             if (c < 10.0) continue
-            val hue = ((Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]).toDouble())) + 360.0) % 360.0
+            val hue = ((Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]))) + 360.0) % 360.0
             val b = (hue / BUCKET_DEG).toInt().coerceIn(0, HUE_BUCKETS - 1)
             count[b]++
             sumC[b] += c
@@ -340,7 +340,7 @@ object MonetColors {
 
     fun hueOf(argb: Int): Double {
         val lab = argbToLab(argb)
-        return ((Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]).toDouble())) + 360.0) % 360.0
+        return ((Math.toDegrees(kotlin.math.atan2(lab[2], lab[1]))) + 360.0) % 360.0
     }
 
     /** v427：取颜色的 CIELCh 彩度 C*（感知饱和度），供跨亮度复用同源彩度。 */

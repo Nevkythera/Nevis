@@ -543,6 +543,12 @@
     <string name="group_unlock">解锁界面</string>
     <string name="lock_double_tap_clock_sleep">双击时钟息屏</string>
     <string name="lock_double_tap_clock_sleep_desc">当“双击锁屏界面休眠”开启时，双击时钟也同样休眠</string>
+    <string name="pixel_clock">Pixel风格锁屏时钟</string>
+    <string name="pixel_clock_desc">替换锁屏时钟为Pixel风格可变字体时钟，作用于所有时钟样式，按屏幕宽度自适应，适配高dpi设备</string>
+    <string name="pixel_clock_style">时钟视觉风格</string>
+    <string name="pixel_clock_style_desc">两版风格均复刻自COE：简洁可变字体数字 / 数字重叠双色渐变</string>
+    <string name="pixel_clock_style_simple">简洁数字</string>
+    <string name="pixel_clock_style_overlap">重叠渐变</string>
     <string name="lockscreen_scrim_opacity">遮罩不透明度</string>
     <string name="lockscreen_scrim_opacity_desc">最左侧为跟随系统，其余为绝对不透明度</string>
     <string name="unlock_bg_opacity_enabled">解锁界面背景不透明度</string>

@@ -136,6 +136,14 @@ class NevisConfig {
      */
     var lockDoubleTapClockSleep: Boolean = false
     /**
+     * Pixel 风格锁屏时钟（复刻 COE LARGE / SMALL 两版，可变字体 + 按屏宽自适应）。
+     * 开启后仅在 ROM 时钟样式为「默认」时，用动态代理 ClockPlugin 注入自绘时钟；
+     * 非默认样式一律放行系统原时钟。作用于 SystemUI。
+     */
+    var pixelClock: Boolean = false
+    /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
+    var pixelClockStyle: Int = 0
+    /**
      * 解锁界面（密码 / PIN / 图案）背景不透明度调节总开关：开启后接管解锁界面背景，
      * 并显示「不透明度」拖拽条。作用于 SystemUI。
      */
@@ -719,6 +727,10 @@ class NevisConfig {
         const val KEY_QS_TILE_DETAIL_CARD = "qs_tile_detail_card"
         /** 锁屏双击时钟息屏开关。 */
         const val KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP = "lock_double_tap_clock_sleep"
+        /** Pixel 风格锁屏时钟（复刻 COE 两版）总开关。 */
+        const val KEY_PIXEL_CLOCK = "pixel_clock"
+        /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
+        const val KEY_PIXEL_CLOCK_STYLE = "pixel_clock_style"
         /** 解锁界面背景不透明度总开关。 */
         const val KEY_UNLOCK_BG_OPACITY_ENABLED = "unlock_bg_opacity_enabled"
         /** 解锁界面背景不透明度（0~100）。 */
@@ -1233,6 +1245,11 @@ class NevisConfig {
             KEY_MONET_M3E_BRIGHTNESS to setOf(ScopeTarget.SYSTEM_UI),
             KEY_QS_TILE_DETAIL_CARD to setOf(ScopeTarget.SYSTEM_UI),
             KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP to setOf(ScopeTarget.SYSTEM_UI),
+            // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关（作用于 SystemUI，重启生效）。
+            KEY_PIXEL_CLOCK to setOf(ScopeTarget.SYSTEM_UI),
+            // 媒体信息开关：走 committed + 广播即时生效，由 PixelClockHooks 动态显隐，无需重启。
+            // 视觉风格刻意不登记 SCOPE_TAGS：切换走 committed + 广播即时生效，
+            // 由 PixelClockHooks.onStyleChanged 让存活 View 直接换绘制分支，无需重启 SystemUI。
             KEY_UNLOCK_BG_OPACITY_ENABLED to setOf(ScopeTarget.SYSTEM_UI),
             KEY_UNLOCK_BG_OPACITY to setOf(ScopeTarget.SYSTEM_UI),
             KEY_UNLOCK_BG_BLUR to setOf(ScopeTarget.SYSTEM_UI),
@@ -1332,6 +1349,9 @@ class NevisConfig {
             KEY_MONET_M3E_BRIGHTNESS to R.string.monet_m3e_brightness,
             KEY_QS_TILE_DETAIL_CARD to R.string.qs_tile_detail_card,
             KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP to R.string.lock_double_tap_clock_sleep,
+            // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关 + 视觉风格显示名。
+            KEY_PIXEL_CLOCK to R.string.pixel_clock,
+            KEY_PIXEL_CLOCK_STYLE to R.string.pixel_clock_style,
             KEY_UNLOCK_BG_OPACITY_ENABLED to R.string.unlock_bg_opacity_enabled,
             KEY_UNLOCK_BG_OPACITY to R.string.unlock_bg_opacity,
             KEY_UNLOCK_BG_BLUR to R.string.unlock_bg_blur,
@@ -1465,6 +1485,8 @@ class NevisConfig {
             qsScrimConcentration = repo.getInt(KEY_QS_SCRIM_CONCENTRATION, 50)
             monetM3eBrightness = repo.getBoolean(KEY_MONET_M3E_BRIGHTNESS, false)
             lockDoubleTapClockSleep = repo.getBoolean(KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false)
+            pixelClock = repo.getBoolean(KEY_PIXEL_CLOCK, false)
+            pixelClockStyle = repo.getInt(KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
             unlockBgOpacityEnabled = repo.getBoolean(KEY_UNLOCK_BG_OPACITY_ENABLED, false)
             unlockBgOpacity = repo.getInt(KEY_UNLOCK_BG_OPACITY, 100)
             unlockBgBlur = repo.getBoolean(KEY_UNLOCK_BG_BLUR, false)
@@ -1767,6 +1789,12 @@ class ConfigStore(private val repo: XposedRepo) {
     /** 锁屏双击时钟息屏。作用于 SystemUI 作用域。 */
     val lockDoubleTapClockSleep: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false))
+    /** Pixel 风格锁屏时钟。作用于 SystemUI 作用域。 */
+    val pixelClock: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_PIXEL_CLOCK, false))
+    /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
+    val pixelClockStyle: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1))
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     val unlockBgOpacityEnabled: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false))
@@ -2198,6 +2226,12 @@ class ConfigStore(private val repo: XposedRepo) {
     /** 锁屏双击时钟息屏。作用于 SystemUI 作用域。 */
     fun setLockDoubleTapClockSleep(v: Boolean) =
         update(NevisConfig.KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, v) { lockDoubleTapClockSleep.value = v }
+    /** Pixel 风格锁屏时钟。作用于 SystemUI 作用域。 */
+    fun setPixelClock(v: Boolean) =
+        update(NevisConfig.KEY_PIXEL_CLOCK, v) { pixelClock.value = v }
+    /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
+    fun setPixelClockStyle(v: Int) =
+        update(NevisConfig.KEY_PIXEL_CLOCK_STYLE, v.coerceIn(0, 1)) { pixelClockStyle.value = v.coerceIn(0, 1) }
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     fun setUnlockBgOpacityEnabled(v: Boolean) =
         update(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, v) { unlockBgOpacityEnabled.value = v }

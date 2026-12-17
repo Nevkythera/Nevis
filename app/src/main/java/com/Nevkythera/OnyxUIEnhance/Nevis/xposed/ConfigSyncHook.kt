@@ -12,6 +12,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import io.github.libxposed.api.XposedModule
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 
 /**
  * 配置同步广播接收端（运行在**每个安装了本 Hook 的作用域进程内**：SystemUI / Launcher3）。
@@ -74,6 +75,7 @@ object ConfigSyncHook {
     private fun registerReceiver(module: XposedModule, app: Application, attempt: Int) {
         try {
             val receiver = object : BroadcastReceiver() {
+                @Suppress("DEPRECATION")
                 override fun onReceive(context: Context, intent: Intent) {
                     try {
                         val group = intent.getStringExtra(XposedRepo.EXTRA_GROUP)
@@ -90,6 +92,20 @@ object ConfigSyncHook {
                             //   内部按类存在性安全跳过。见 LauncherIconEnhanceHooks.doRefresh。
                             if (containsIconEnhanceKey(kv)) {
                                 LauncherIconEnhanceHooks.onConfigChanged(module, context.classLoader)
+                            }
+                            // ★ 像素时钟风格切换即时生效：收到 pixel_clock_style 广播时，
+                            //   让 SystemUI 进程内已注入的存活 View 直接换绘制分支，无需重启 SystemUI。
+                            //   非 SystemUI 进程无存活 View，onStyleChanged 内部安全跳过。
+                            if (kv.containsKey(NevisConfig.KEY_PIXEL_CLOCK_STYLE)) {
+                                PixelClockHooks.onStyleChanged(module)
+                            }
+                            // ★ 像素时钟开关即时生效★：改开关 + 热重载不杀 SystemUI，
+                            // setClockPlugin 不会再被调；收到开关键广播后主动触发自愈注入/撤出，
+                            // 无需重启作用域（开关广播比样式广播多一个 master_switch 触发源）。
+                            if (kv.containsKey(NevisConfig.KEY_PIXEL_CLOCK) ||
+                                kv.containsKey(NevisConfig.KEY_MASTER_SWITCH)
+                            ) {
+                                PixelClockHooks.onSwitchChanged(module)
                             }
                             // ★ 诊断：无论下面远程偏好是否只读，都先打印本次落地的键集合，
                             //   以及「划卡结束进程」白名单的条数。这样只读实现下也能一眼看出

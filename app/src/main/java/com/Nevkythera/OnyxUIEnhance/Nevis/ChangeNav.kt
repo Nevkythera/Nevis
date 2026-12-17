@@ -73,6 +73,9 @@ object ChangeNav {
         NevisConfig.KEY_ICON_BG_COLOR_MODE to LauncherActivity::class.java,
         // 锁屏 / 解锁背景（LockScreenActivity）
         NevisConfig.KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP to LockScreenActivity::class.java,
+        // ★ 新卡片三处注册③：Pixel 风格锁屏时钟总开关 + 视觉风格 → 锁屏页并高光定位。
+        NevisConfig.KEY_PIXEL_CLOCK to LockScreenActivity::class.java,
+        NevisConfig.KEY_PIXEL_CLOCK_STYLE to LockScreenActivity::class.java,
         NevisConfig.KEY_LOCKSCREEN_SCRIM_OPACITY to LockScreenActivity::class.java,
         NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED to LockScreenActivity::class.java,
         NevisConfig.KEY_UNLOCK_BG_OPACITY to LockScreenActivity::class.java,

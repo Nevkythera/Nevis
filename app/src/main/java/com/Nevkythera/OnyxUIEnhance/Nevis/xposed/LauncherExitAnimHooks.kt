@@ -813,7 +813,7 @@ object LauncherExitAnimHooks {
                 var cxOverlayOrig: Float? = null
                 if (doOverlay) {
                     // ★ v286：每帧渲染即时叠加「完整」页面位移 deltaX（系数 1.0，弹簧轨迹一丝不动）。
-                    val overlay = rec!!.deltaX
+                    val overlay = rec.deltaX
                     val orig = runCatching { rec.centerXField.getFloat(anim) }.getOrDefault(0f)
                     rec.centerXField.setFloat(anim, orig + overlay)
                     cxOverlayOrig = orig
