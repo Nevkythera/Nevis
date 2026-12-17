@@ -2,6 +2,7 @@ pluginManagement {
     repositories {
         maven("https://repo1.maven.org/maven2/")
         maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        gradlePluginPortal()
     }
 }
 
@@ -10,6 +11,8 @@ dependencyResolutionManagement {
     repositories {
         maven("https://repo1.maven.org/maven2/")
         maven("https://mirrors.cloud.tencent.com/nexus/repository/maven-public/")
+        // YukiHook 备用仓库（Sonatype-OSS 故障时兜底）
+        maven("https://raw.githubusercontent.com/HighCapable/maven-repository/main/repository/releases")
     }
 }
 

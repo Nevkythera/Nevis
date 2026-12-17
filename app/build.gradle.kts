@@ -6,6 +6,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("com.google.devtools.ksp")
 }
 
 android {
@@ -104,10 +105,34 @@ configurations.all {
         if (requested.group == "androidx.compose.material3" && requested.name == "material3") {
             useVersion("1.4.0-alpha16")
         }
+        // YukiHook 的 android-bom 会把 androidx.core 拉到 1.19.0（要求 AGP 9.1.0）、
+        // 把 androidx.activity 拉到 1.13.0（其 ComponentActivity 引用 core 1.16+ 才有的
+        // PictureInPictureProvider）。项目钉在 AGP 8.13.0 / Android 11，锁回已长期验证的
+        // core 1.15.0 + activity 1.10.1 组合。
+        if (requested.group == "androidx.core" &&
+            (requested.name == "core" || requested.name == "core-ktx")
+        ) {
+            useVersion("1.15.0")
+        }
+        if (requested.group == "androidx.activity" &&
+            (requested.name == "activity" || requested.name == "activity-ktx" ||
+                requested.name == "activity-compose")
+        ) {
+            useVersion("1.10.1")
+        }
     }
 }
 
 dependencies {
+    // ===== YukiHook 1.5.2（libxposed 底座）=====
+    // BOM 统一管理各模块版本，同时施加到 implementation 与 ksp configuration。
+    val yukihookBom = platform("com.highcapable.yukihookapi:yukihook-bom:1.5.2")
+    implementation(yukihookBom)
+    ksp(yukihookBom)
+    implementation("com.highcapable.yukihookapi:yukihook-core")
+    ksp("com.highcapable.yukihookapi:yukihook-compiler")
+    implementation("com.highcapable.yukihookapi:yukihook-runtime-libxposed")
+
     // LSPosed (libxposed) API 102 —— 仅编译期依赖，运行期由框架注入实现
     compileOnly("io.github.libxposed:api:102.0.0")
     //

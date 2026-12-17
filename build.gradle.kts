@@ -10,4 +10,7 @@ plugins {
     // 用 Kotlin 2.0 编译的库不受影响），因此升到 2.2.0 是最小改动方案。
     id("org.jetbrains.kotlin.android") version "2.4.10" apply false
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.10" apply false
+    // YukiHook 编译器需要 KSP 处理 @YukiHookLibXposedEntry 入口注解。
+    // KSP 版本跟随 Kotlin 大版本；当前仓库可用版本见下方实测。
+    id("com.google.devtools.ksp") version "2.3.16" apply false
 }
