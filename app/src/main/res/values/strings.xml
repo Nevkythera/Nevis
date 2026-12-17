@@ -2,7 +2,7 @@
 <resources>
     <string name="app_name">Nevis</string>
     <string name="module_name">OnyxUI增强 Nevis</string>
-    <string name="module_description">OnyxUI增强模块，使用现代框架 libxposed，OnyxUI版本需v1.10.25.+</string>
+    <string name="module_description">OnyxUI增强模块，基于 YukiHook 框架，OnyxUI版本需v1.10.25.+</string>
 
     <!-- 激活状态 -->
     <string name="activated">已激活</string>

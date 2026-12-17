@@ -16,7 +16,7 @@
 -->
 <resources>
     <string name="module_name">OnyxUI Enhance Nevis</string>
-    <string name="module_description">OnyxUI enhancement module, built on the modern libxposed framework. Requires OnyxUI v1.10.25.+</string>
+    <string name="module_description">OnyxUI enhancement module, built on YukiHook framework. Requires OnyxUI v1.10.25.+</string>
 
     <!-- Activation state -->
     <string name="activated">Activated</string>
