@@ -39,6 +39,7 @@ import com.highcapable.yukihookapi.hook.xposed.YukiHookXposedModule
     targetApiVersion = 102,
     scope = ["com.android.systemui", "com.android.launcher3", "com.android.deskclock", "com.android.settings", "system"],
     hotReload = YukiHookLibXposedEntry.HotReload.MANUAL,
+    staticScope = true,
 )
 object YukiHookEntry : YukiHookXposedModule {
 
