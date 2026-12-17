@@ -42,7 +42,7 @@ import android.widget.TextView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import kotlin.math.cos
 import kotlin.math.exp
@@ -292,7 +292,7 @@ internal object QsTileDetailCardHooks {
 
     // ---- 安装 ----
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_QS_DETAIL) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=qs_detail_card result=skip reason=cls_not_found")
             return
@@ -381,7 +381,7 @@ internal object QsTileDetailCardHooks {
      * 真机 logcat 过滤 `scan_signal` / `scan_detail` / `scan_poll` 即可抓到整条链，
      * 快速定位哪一环断了 —— 这正是「负责检测搜索」的部分。
      */
-    private fun installScanSignalHook(module: XposedModule, cl: ClassLoader) {
+    private fun installScanSignalHook(module: YukiModule, cl: ClassLoader) {
         installDetailScanHook(module, cl)
         installTileScanHook(module, cl)
     }
@@ -407,7 +407,7 @@ internal object QsTileDetailCardHooks {
      * 「检测搜索」的落点。无条件缓存（只受 featureOn 门控），不需要 showing / cardKind /
      * DetailAdapter 恒等匹配 —— 那三重门控正是信号全丢的根因。
      */
-    private fun installDetailScanHook(module: XposedModule, cl: ClassLoader) {
+    private fun installDetailScanHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_QS_DETAIL) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=qs_detail_card scan_detail skip reason=cls_not_found")
             return
@@ -439,7 +439,7 @@ internal object QsTileDetailCardHooks {
      * `*.DetailAdapter.updateItems()` 调用；只在权威点还没给过信号时写入，避免别的磁贴
      * 的扫描状态污染当前卡片。
      */
-    private fun installTileScanHook(module: XposedModule, cl: ClassLoader) {
+    private fun installTileScanHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_QS_TILE_IMPL) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=qs_detail_card scan_signal skip reason=cls_not_found")
             return
@@ -488,7 +488,7 @@ internal object QsTileDetailCardHooks {
      * 都无效。这里直接 hook `StatusBar.onBackPressed()`：浮层显示中不放行原逻辑，改走
      * [requestRomClose] 触发卡片收起动画，并 return true 表示已消费。
      */
-    private fun installBackKeyHook(module: XposedModule, cl: ClassLoader) {
+    private fun installBackKeyHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_STATUS_BAR) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=qs_detail_card back_hook skip reason=cls_not_found")
             return
@@ -527,7 +527,7 @@ internal object QsTileDetailCardHooks {
 
     // ---- 开关 / 取色 ----
 
-    private fun featureOn(module: XposedModule): Boolean =
+    private fun featureOn(module: YukiModule): Boolean =
         runCatching {
             val p = module.getRemotePreferences(PREFS)
             p.getBoolean(KEY_MASTER, true) && p.getBoolean(KEY_FEATURE, false)
@@ -543,7 +543,7 @@ internal object QsTileDetailCardHooks {
         }
     }
 
-    private fun resolveSeed(module: XposedModule, ctx: Context?): Int {
+    private fun resolveSeed(module: YukiModule, ctx: Context?): Int {
         val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
             ?: return NevisConfig.DEFAULT_SEED
         val source = p.getInt(NevisConfig.KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM)
@@ -573,7 +573,7 @@ internal object QsTileDetailCardHooks {
         return NevisConfig.DEFAULT_SEED
     }
 
-    private fun paletteFor(module: XposedModule, ctx: Context?): QsColorEngine.QsPalette? {
+    private fun paletteFor(module: YukiModule, ctx: Context?): QsColorEngine.QsPalette? {
         val dark = darkNow(ctx)
         val seed = resolveSeed(module, ctx)
         val cached = palette
@@ -660,7 +660,7 @@ internal object QsTileDetailCardHooks {
      * hook 本就在主线程（QSDetail 的 Runnable 走 UI handler），同步构建浮层，不再无条件 post
      * 一帧 —— 那一帧里 ROM 原生 QSDetail 会先闪出来。
      */
-    private fun showCard(module: XposedModule, anchor: View, adapter: Any, ax: Int, ay: Int) {
+    private fun showCard(module: YukiModule, anchor: View, adapter: Any, ax: Int, ay: Int) {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             showCardNow(module, anchor, adapter, ax, ay)
         } else {
@@ -668,7 +668,7 @@ internal object QsTileDetailCardHooks {
         }
     }
 
-    private fun showCardNow(module: XposedModule, anchor: View, adapter: Any, ax: Int, ay: Int) {
+    private fun showCardNow(module: YukiModule, anchor: View, adapter: Any, ax: Int, ay: Int) {
         runCatching {
             val ctx = anchor.context ?: return@runCatching
             val vg = topHost(anchor) ?: run {
@@ -904,7 +904,7 @@ internal object QsTileDetailCardHooks {
 
     /** 依据真实磁贴矩形（或 ROM x/y 兜底）构造 container transform 几何。 */
     private fun buildGeom(
-        module: XposedModule,
+        module: YukiModule,
         ctx: Context,
         anchor: View,
         ax: Int, ay: Int,
@@ -1039,7 +1039,7 @@ internal object QsTileDetailCardHooks {
         ctx: Context,
         pal: QsColorEngine.QsPalette,
         adapter: Any,
-        module: XposedModule,
+        module: YukiModule,
         cardW: Int,
         kind: CardKind,
     ): LinearLayout {
@@ -1339,7 +1339,7 @@ internal object QsTileDetailCardHooks {
      *
      * 用 `host === owner` 守卫，浮层被移除后自动停。
      */
-    private fun startCardWatcher(module: XposedModule, ctx: Context) {
+    private fun startCardWatcher(module: YukiModule, ctx: Context) {
         val owner = host ?: return
         val adapter = currentAdapter
         val tick = object : Runnable {
@@ -1463,7 +1463,7 @@ internal object QsTileDetailCardHooks {
         ctx: Context,
         adapter: Any,
         parent: ViewGroup,
-        module: XposedModule,
+        module: YukiModule,
         cardW: Int,
     ): View? {
         val cat = runCatching {
@@ -1899,7 +1899,7 @@ internal object QsTileDetailCardHooks {
     // ---- 关闭 ----
 
     /** 由「完成」/遮罩/「更多设置」主动关闭：通知 ROM 关详情，触发 adapter==null 收起流程。 */
-    private fun requestRomClose(module: XposedModule) {
+    private fun requestRomClose(module: YukiModule) {
         // 动画播放中、或已发起过关闭 → 直接吞掉点击，避免「立即复位并重新
         // 播放一次收起动画」。遮罩/完成/更多设置三个入口都走这里，统一屏蔽。
         if (animationRunning || closeRequested) {
@@ -1936,7 +1936,7 @@ internal object QsTileDetailCardHooks {
     }
 
     /** 折叠整个 QS 面板（通知栏）：反射 StatusBarManager.collapsePanels（隐藏 API）。 */
-    private fun collapseQsPanel(ctx: Context, module: XposedModule) {
+    private fun collapseQsPanel(ctx: Context, module: YukiModule) {
         val ok = runCatching {
             val sbm = ctx.getSystemService("statusbar") ?: return@runCatching false
             val cls = sbm.javaClass
@@ -1956,7 +1956,7 @@ internal object QsTileDetailCardHooks {
      * 设计要求「点击后先播放完卡片收起动画，再收起 QS 面板」，因此 startActivity 与
      * collapsePanels 都不能在点击当下执行，统一延后到这里。
      */
-    private fun drainPendingActions(module: XposedModule) {
+    private fun drainPendingActions(module: YukiModule) {
         val ctx = pendingActionCtx
         val si = pendingMoreSettings
         val collapse = pendingCollapseQs
@@ -1972,7 +1972,7 @@ internal object QsTileDetailCardHooks {
     }
 
     /** 收起：反向动画 → 移除浮层 → 执行「更多设置」延迟动作。幂等。 */
-    private fun dismissCard(module: XposedModule) {
+    private fun dismissCard(module: YukiModule) {
         mainHandler.post {
             // 收起动画已在播（ROM 可能因重复点击多次回调 handleShowingDetail）
             // → 直接忽略，避免重新播放一次收起动画。

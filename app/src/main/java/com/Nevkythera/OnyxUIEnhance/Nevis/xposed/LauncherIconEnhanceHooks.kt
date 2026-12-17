@@ -8,7 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -51,7 +51,7 @@ object LauncherIconEnhanceHooks {
     /** FixedScaleDrawable.LEGACY_ICON_SCALE：legacy 图标被额外缩小的硬编码系数。 */
     private const val LEGACY_ICON_SCALE = 0.46669f
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         installFillLegacy(module, cl)
         installBgFromIcon(module, cl)
         installExitFollowBg(module, cl)
@@ -77,11 +77,11 @@ object LauncherIconEnhanceHooks {
     private val refreshHandler = Handler(Looper.getMainLooper())
 
     /** 供 ConfigSyncHook 在收到图标配置广播时调用（热重载/即时同步两条路都覆盖）。 */
-    fun onConfigChanged(module: XposedModule, cl: ClassLoader) {
+    fun onConfigChanged(module: YukiModule, cl: ClassLoader) {
         requestIconCacheRefresh(module, cl, delayMs = 400L)
     }
 
-    private fun requestIconCacheRefresh(module: XposedModule, cl: ClassLoader, delayMs: Long) {
+    private fun requestIconCacheRefresh(module: YukiModule, cl: ClassLoader, delayMs: Long) {
         val now = System.currentTimeMillis()
         if (now - lastRefreshMs < 800L) return
         lastRefreshMs = now
@@ -91,7 +91,7 @@ object LauncherIconEnhanceHooks {
         }, delayMs)
     }
 
-    private fun doRefresh(module: XposedModule, cl: ClassLoader) {
+    private fun doRefresh(module: YukiModule, cl: ClassLoader) {
         val appStateCls = runCatching { cl.loadClass("com.android.launcher3.LauncherAppState") }.getOrNull()
             ?: return run { HookLog.w(module, TAG, "event=icon_refresh result=missing_appstate") }
         val appState = runCatching {
@@ -135,25 +135,25 @@ object LauncherIconEnhanceHooks {
         return null
     }
 
-    private fun readBool(module: XposedModule, key: String): Boolean =
+    private fun readBool(module: YukiModule, key: String): Boolean =
         if (HookConfigCache.contains(key)) HookConfigCache.getBoolean(key, false)
         else runCatching { module.getRemotePreferences(PREFS).getBoolean(key, false) }.getOrDefault(false)
 
     /** 百分比滑块：50~100，缺省 85（85% 铺满，100% 恰好盖满）。 */
-    private fun readInt(module: XposedModule, key: String, def: Int): Int =
+    private fun readInt(module: YukiModule, key: String, def: Int): Int =
         if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, def).coerceIn(50, 100)
         else runCatching { module.getRemotePreferences(PREFS).getInt(key, def) }
             .getOrDefault(def).coerceIn(50, 100)
 
     /** 取色模式：0=整体主色（默认），1=四周颜色。 */
-    private fun readColorMode(module: XposedModule): Int =
+    private fun readColorMode(module: YukiModule): Int =
         if (HookConfigCache.contains(NevisConfig.KEY_ICON_BG_COLOR_MODE))
             HookConfigCache.getInt(NevisConfig.KEY_ICON_BG_COLOR_MODE, 0).coerceIn(0, 1)
         else runCatching { module.getRemotePreferences(PREFS).getInt(NevisConfig.KEY_ICON_BG_COLOR_MODE, 0) }
             .getOrDefault(0).coerceIn(0, 1)
 
     /** 是否任一「生成期」增强开启（需要绕过图标缓存重新生成）。 */
-    private fun needRegen(module: XposedModule): Boolean =
+    private fun needRegen(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_ICON_FILL_LEGACY) ||
                 readBool(module, NevisConfig.KEY_ICON_BG_FROM_ICON)
 
@@ -162,7 +162,7 @@ object LauncherIconEnhanceHooks {
     //    内部会做 mScale = p1 * 0.46669；把入参除以该系数即可抵消缩小。
     //    setScale 仅在「把非自适应图标包进 AdaptiveIconDrawable」时调用，命中即目标图标。
     // ==================================================================
-    private fun installFillLegacy(module: XposedModule, cl: ClassLoader) {
+    private fun installFillLegacy(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_FIXED_SCALE) }.getOrNull()
         if (cls == null) {
             HookLog.w(module, TAG, "event=icon_fill result=missing_class")
@@ -200,7 +200,7 @@ object LauncherIconEnhanceHooks {
     //    返回值若为 AdaptiveIconDrawable，取其前景 drawable 光栅化提主色，
     //    写进背景 ColorDrawable（覆盖 ROM 写死的白色）。原生 / 被包装图标均覆盖。
     // ==================================================================
-    private fun installBgFromIcon(module: XposedModule, cl: ClassLoader) {
+    private fun installBgFromIcon(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_LINEAGE_FACTORY) }.getOrNull()
         if (cls == null) {
             HookLog.w(module, TAG, "event=icon_bg result=missing_class")
@@ -278,7 +278,7 @@ object LauncherIconEnhanceHooks {
     //      FixedScaleDrawable（funnel 的 cond_2 分支专用），据此精确命中被包装的非自适应图标。
     //      命中即把视差字段归零，使前景随背景整体移动；原生自适应图标则保留视差。
     // ==================================================================
-    private fun installExitFollowBg(module: XposedModule, cl: ClassLoader) {
+    private fun installExitFollowBg(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_CLIP_ICON) }.getOrNull()
         if (cls == null) {
             HookLog.w(module, TAG, "event=icon_follow result=missing_class")
@@ -337,7 +337,7 @@ object LauncherIconEnhanceHooks {
     //    全桌面所有显示应用图标的位置一次性覆盖，无需逐个 view 加 hook。
     //    仅在铺满或染色任一开启时拦截，否则原样放行（关闭时零开销）。
     // ==================================================================
-    private fun installCacheBypass(module: XposedModule, cl: ClassLoader) {
+    private fun installCacheBypass(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_BASE_ICON_CACHE) }.getOrNull()
         if (cls == null) {
             HookLog.w(module, TAG, "event=icon_cache result=missing_class")

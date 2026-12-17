@@ -6,7 +6,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.FrameworkImmersiveHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.SettingsHomeEntryHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.FullscreenBarsHooks
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 
 /**
@@ -18,12 +18,12 @@ import java.lang.reflect.Method
 class DispatchHookerA : XposedInterface.Hooker {
     private val ctorKind: Int
     private val variant: Int
-    private val module: XposedModule
+    private val module: YukiModule
     private val owner: Any?
     private val tag: Any?
 
-    /** 原包 xposed/a.java: a(Object owner, XposedModule module, Object tag, int variant)。 */
-    constructor(owner: Any?, module: XposedModule, tag: Any?, variant: Int) {
+    /** 原包 xposed/a.java: a(Object owner, YukiModule module, Object tag, int variant)。 */
+    constructor(owner: Any?, module: YukiModule, tag: Any?, variant: Int) {
         this.ctorKind = 0
         this.owner = owner
         this.module = module
@@ -31,8 +31,8 @@ class DispatchHookerA : XposedInterface.Hooker {
         this.variant = variant
     }
 
-    /** 原包 systemui/a.java: a(XposedModule module, int variant)。 */
-    constructor(module: XposedModule, variant: Int) {
+    /** 原包 systemui/a.java: a(YukiModule module, int variant)。 */
+    constructor(module: YukiModule, variant: Int) {
         this.ctorKind = 1
         this.owner = null
         this.module = module

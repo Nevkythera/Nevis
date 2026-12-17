@@ -13,7 +13,7 @@ import android.view.animation.TranslateAnimation
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 
 /**
@@ -100,7 +100,7 @@ object TaskTransitionAnimHooks {
     @Volatile private var installed = false
     private var fNextAppTransitionType: Field? = null
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
         runCatching {
             val cls = cl.loadClass("com.android.server.wm.AppTransition")
@@ -126,21 +126,21 @@ object TaskTransitionAnimHooks {
     }
 
     /** 每次转场实时读配置（hot reload）。缓存优先（含广播推送），远程偏好兜底。 */
-    private fun readBool(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun readBool(module: YukiModule, key: String, def: Boolean): Boolean {
         if (HookConfigCache.contains(key)) return HookConfigCache.getBoolean(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getBoolean(key, def)
         }.getOrDefault(def)
     }
 
-    private fun readInt(module: XposedModule, key: String, def: Int): Int {
+    private fun readInt(module: YukiModule, key: String, def: Int): Int {
         if (HookConfigCache.contains(key)) return HookConfigCache.getInt(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getInt(key, def)
         }.getOrDefault(def)
     }
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val master = readBool(module, NevisConfig.KEY_MASTER_SWITCH, true)
         val enabled = readBool(module, NevisConfig.KEY_CUSTOM_TASK_TRANSITION, false)
         // 移除"旋转开关开启时让位"的旧逻辑。
@@ -207,7 +207,7 @@ object TaskTransitionAnimHooks {
 
     // ------------------------------------------------------------ 拦截主体
 
-    private fun handle(module: XposedModule, chain: XposedInterface.Chain): Any? {
+    private fun handle(module: YukiModule, chain: XposedInterface.Chain): Any? {
         val original = chain.proceed()
         return try {
             if (!switchOn(module)) return original
@@ -377,7 +377,7 @@ object TaskTransitionAnimHooks {
      *  - close + enter=true  → 下层页回正：起点 = closeParallax(x,y) → 落点原生；淡变起点用 close-par alpha
      */
     private fun buildAnimation(
-        module: XposedModule,
+        module: YukiModule,
         isOpen: Boolean,
         enter: Boolean,
         rtl: Boolean,

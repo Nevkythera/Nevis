@@ -10,7 +10,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
@@ -171,7 +171,7 @@ object PixelClockHooks {
     @Volatile private var lastWrittenScale = -1f
     @Volatile private var lastPaddingWriteAtMs = 0L
     /** 供无参形变帧回调写诊断日志（lambda 内拿不到 module 参数）。 */
-    @Volatile private var hookModule: XposedModule? = null
+    @Volatile private var hookModule: YukiModule? = null
     /** 当前生效的风格值，仅用于日志诊断。 */
     @Volatile private var currentStyle: Int = 0
     /** 当前通知可见性，仅用于日志诊断（占位改由 PixelClockView.preferredYRatio 提供）。 */
@@ -250,7 +250,7 @@ object PixelClockHooks {
      */
     @Volatile private var pendingRestore = false
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
         installed = true
         hookModule = module
@@ -502,7 +502,7 @@ object PixelClockHooks {
      * 反射调用 positionClockAndNotifications() 让系统用新的 getPreferredY 重算通知栈 padding，
      * 从而实现「时钟容器收缩→通知平滑上移、清空后恢复」，全程不 hook 通知横幅本身。
      */
-    private fun installRepositionHook(module: XposedModule, cl: ClassLoader) {
+    private fun installRepositionHook(module: YukiModule, cl: ClassLoader) {
         val panelCls = runCatching { cl.loadClass(CLS_PANEL_CONTROLLER) }.getOrNull() ?: return
         val method = runCatching {
             panelCls.getDeclaredMethod(METHOD_POSITION_CLOCK)
@@ -535,7 +535,7 @@ object PixelClockHooks {
      * 仅锁屏/下拉态（state 1/2）生效；解锁后通知中心(NORMAL)一律放行原值。
      * 零绝对值：只乘系统算出的 raw 值，无固定 dp/px。
      */
-    private fun installIntrinsicPaddingHook(module: XposedModule, cl: ClassLoader) {
+    private fun installIntrinsicPaddingHook(module: YukiModule, cl: ClassLoader) {
         val scrollerCls = runCatching { cl.loadClass(CLS_STACK_SCROLLER) }.getOrNull()
         val method = scrollerCls?.let { c ->
             runCatching { c.getDeclaredMethod(METHOD_SET_INTRINSIC_PADDING, Int::class.javaPrimitiveType) }.getOrNull()
@@ -598,7 +598,7 @@ object PixelClockHooks {
      *  - LARGE scale=1.0 放行；COMPACT scale≈0.52 压紧；中间帧线性插值。
      * 与线A 双保险，确保通知起点真正上移、清空后平滑恢复。零绝对值：只乘系统算出的 raw。
      */
-    private fun installUpdateTopPaddingHook(module: XposedModule, cl: ClassLoader) {
+    private fun installUpdateTopPaddingHook(module: YukiModule, cl: ClassLoader) {
         val scrollerCls = runCatching { cl.loadClass(CLS_STACK_SCROLLER) }.getOrNull()
         val method = scrollerCls?.let { c ->
             runCatching {
@@ -656,7 +656,7 @@ object PixelClockHooks {
      * 实际日期文字，喂给自绘 View，并隐藏原 mTitle（保留 mRow 天气/充电等不受影响）。
      * 仅在开关开启 + 锁屏/下拉态（state=1/2）时隐藏，解锁后的通知中心(NORMAL)放行 ROM 日期。
      */
-    private fun installDateHook(module: XposedModule, cl: ClassLoader) {
+    private fun installDateHook(module: YukiModule, cl: ClassLoader) {
         val sliceCls = runCatching { cl.loadClass(CLS_SLICE_VIEW) }.getOrNull() ?: return
         val method = runCatching {
             sliceCls.getDeclaredMethod(METHOD_SHOW_SLICE)
@@ -700,7 +700,7 @@ object PixelClockHooks {
      * ③ 不依赖 mTitle 是否 VISIBLE。这里只读取返回值、不改变系统行为，把日期写入缓存
      * 并喂给存活 View。即使 showSlice hook 因 ROM 差异未命中，本 hook 也能兜底提供日期。
      */
-    private fun installDateSourceHook(module: XposedModule, cl: ClassLoader) {
+    private fun installDateSourceHook(module: YukiModule, cl: ClassLoader) {
         val providerCls = runCatching { cl.loadClass(CLS_SLICE_PROVIDER) }.getOrNull() ?: return
         val method = runCatching {
             providerCls.getDeclaredMethod(METHOD_FORMATTED_DATE)
@@ -743,7 +743,7 @@ object PixelClockHooks {
      * 修复：hook 这两个权威方法，放行 ROM 后用 post 断言「强制 VISIBLE + 取消 ROM 残留动画 +
      * 幂等平移」。仅当本功能开启且处于 AOD（lastAodAmountHigh）时介入，非 AOD 时把可见性交还 ROM。
      */
-    private fun installIconAreaControllerHook(module: XposedModule, cl: ClassLoader) {
+    private fun installIconAreaControllerHook(module: YukiModule, cl: ClassLoader) {
         val ctrlCls = runCatching { cl.loadClass(CLS_ICON_AREA_CONTROLLER) }.getOrNull()
         if (ctrlCls == null) {
             HookLog.w(module, TAG,
@@ -851,7 +851,7 @@ object PixelClockHooks {
      * 非 AOD 态把可见性与位置交还 ROM（仅还原我们施加过的平移）。
      * 用 post 延后到 ROM 的 200ms 出场动画启动之后执行，先取消残留动画再设位，避免被拉回 0。
      */
-    private fun onAodIconsRomUpdated(module: XposedModule) {
+    private fun onAodIconsRomUpdated(module: YukiModule) {
         // ★ 出场动画期间不介入★：updateAodNotificationIcons / setDarkAmount 会在退出 AOD
         // 的同帧再次回调，若走 restoreAodIcons 会把向下出场动画拦腰往上拉回，方向反转。
         if (aodIconExitAnimating) return
@@ -882,7 +882,7 @@ object PixelClockHooks {
      * ★ 零绝对 dp：gap 取图标自身高度的相对比例；X 直接对齐日期锚点，不写死任何 px/dp。
      * ★ 非 AOD（amount<=0.5）恢复原生 translation，避免污染亮屏锁屏/通知中心。
      */
-    private fun installAodIconPositionHook(module: XposedModule, cl: ClassLoader) {
+    private fun installAodIconPositionHook(module: YukiModule, cl: ClassLoader) {
         val statusCls = runCatching { cl.loadClass(CLS_STATUS_VIEW) }.getOrNull()
         val method = statusCls?.let { c ->
             runCatching {
@@ -997,7 +997,7 @@ object PixelClockHooks {
      * AOD 态：把原生通知图标容器平移到自绘日期行下方、左端对齐。
      * 用 post 延后到布局稳定后执行（setDarkAmount 可能早于 mNotificationIcons 完成布局/可见性更新）。
      */
-    private fun applyAodIconPosition(module: XposedModule) {
+    private fun applyAodIconPosition(module: YukiModule) {
         // ★ 出场动画期间不重定位★：退出 AOD 的 setDarkAmount 过渡帧仍可能以 isHigh=true
         // 走到这里，若此刻重新对齐到 AOD 位置会覆盖向下出场动画、方向再次反转。
         if (aodIconExitAnimating) return
@@ -1116,7 +1116,7 @@ object PixelClockHooks {
      * 全程零绝对 dp：出场位移量 = 图标容器自身高度的相对比例；动画结束复位到 ROM 基线。
      * 位移 / 时长仅用无量纲比例与 View 实测高度推导。
      */
-    private fun animateAodIconsExitDown(module: XposedModule) {
+    private fun animateAodIconsExitDown(module: YukiModule) {
         val v = aodIcons
         if (v == null || !aodIconsBaselineCaptured) {
             aodIconExitAnimating = false
@@ -1181,7 +1181,7 @@ object PixelClockHooks {
      * 在文字更新时缓存 TextView 实例（WeakReference 避免泄漏），并立即施加当前位移。
      * 与 COE 一致：充电 title 与时钟共用同一份 burnIn 偏移。仅在 pixel 时钟开启时生效。
      */
-    private fun installChargeTitleHook(module: XposedModule, cl: ClassLoader) {
+    private fun installChargeTitleHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_INDICATION_TEXT_VIEW) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=pixel_clock_charge_title result=skip reason=class_not_found cls=$CLS_INDICATION_TEXT_VIEW")
@@ -1268,7 +1268,7 @@ object PixelClockHooks {
      * 发布 ROM 日期：先写静态缓存（供 View 创建时回填），再喂给当前存活 View。
      * 注意仅更新文字、不在这里隐藏控件（隐藏由 showSlice hook 负责）。
      */
-    private fun publishDateText(text: CharSequence, module: XposedModule) {
+    private fun publishDateText(text: CharSequence, module: YukiModule) {
         val s = text.toString()
         if (s == cachedDateText && liveClock?.currentDateText() == s) return
         cachedDateText = s
@@ -1362,25 +1362,25 @@ object PixelClockHooks {
     }
 
     /** 缓存优先（含广播推送）、远程偏好兜底地读取布尔配置（与其余 SystemUI hook 同口径）。 */
-    private fun readBool(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun readBool(module: YukiModule, key: String, def: Boolean): Boolean {
         if (HookConfigCache.contains(key)) return HookConfigCache.getBoolean(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getBoolean(key, def)
         }.getOrDefault(def)
     }
 
-    private fun readInt(module: XposedModule, key: String, def: Int): Int {
+    private fun readInt(module: YukiModule, key: String, def: Int): Int {
         if (HookConfigCache.contains(key)) return HookConfigCache.getInt(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getInt(key, def)
         }.getOrDefault(def)
     }
 
-    private fun switchOn(module: XposedModule): Boolean =
+    private fun switchOn(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_PIXEL_CLOCK, false)
 
-    private fun appContext(module: XposedModule): Context? = runCatching {
+    private fun appContext(module: YukiModule): Context? = runCatching {
         Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentApplication").invoke(null) as? Application
     }.getOrNull()
@@ -1402,7 +1402,7 @@ object PixelClockHooks {
      * 风格/场景切换走 [onStyleChanged] / [onSceneChanged] 让存活 View 直接更新，无需重启 SystemUI。
      */
     @Synchronized
-    private fun proxyFor(ctx: Context, pluginInterface: Class<*>, module: XposedModule): Any {
+    private fun proxyFor(ctx: Context, pluginInterface: Class<*>, module: YukiModule): Any {
         cachedProxy?.let { return it }
         val style = readInt(module, NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
         val pxStyle = PixelClockView.styleOf(style)
@@ -1449,7 +1449,7 @@ object PixelClockHooks {
      *  - 开关关、View 仍在 → 反射重调 setClockPlugin(originalPlugin) 让系统恢复默认钟。
      * selfHealing 标志防止反射调用重入这三个 hook 造成递归。
      */
-    private fun ensureInjected(module: XposedModule, clockSwitch: Any?, reason: String) {
+    private fun ensureInjected(module: YukiModule, clockSwitch: Any?, reason: String) {
         if (clockSwitch == null || selfHealing) return
         // ★ 热重载自愈①：热重载会重建模块类、清空所有 companion 静态字段（含
         //   liveClockSwitch），但 SystemUI 进程与 View 树不重建。任何宿主 hook 进来
@@ -1569,7 +1569,7 @@ object PixelClockHooks {
      * View 就挂在这个容器里，一旦 GONE 就整个消失。故这里 post 一个任务强制把容器恢复为
      * VISIBLE / alpha=1（此时系统的 Fade 动画已排程，post 到队尾在其后执行）。
      */
-    fun onSceneChanged(module: XposedModule, hasNotifications: Boolean, clockSwitch: Any? = null) {
+    fun onSceneChanged(module: YukiModule, hasNotifications: Boolean, clockSwitch: Any? = null) {
         liveHasNotifications = hasNotifications
         val clock = liveClock ?: return
         // ★ 透出回归修复★：state 必须在 post【执行时】读取，不能在调度时读。
@@ -1749,7 +1749,7 @@ object PixelClockHooks {
     }
 
     /** 风格切换回调（ConfigSyncHook 收到 pixel_clock_style 广播时调用）。 */
-    fun onStyleChanged(module: XposedModule) {
+    fun onStyleChanged(module: YukiModule) {
         val style = readInt(module, NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
         currentStyle = style
         val clock = liveClock
@@ -1771,7 +1771,7 @@ object PixelClockHooks {
      * 配置已由广播写入 HookConfigCache，这里立刻用缓存的宿主触发一次自愈注入/撤出，
      * 让「改开关」无需重启作用域即时生效（热重载后同样靠这条 + 高频 hook 兜底）。
      */
-    fun onSwitchChanged(module: XposedModule) {
+    fun onSwitchChanged(module: YukiModule) {
         var csw = liveClockSwitch
         if (csw == null) {
             // ★ 热重载核心修复★：热重载清空 companion 静态字段后，宿主引用丢失。

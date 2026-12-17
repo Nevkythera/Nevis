@@ -13,7 +13,7 @@ import android.view.animation.TranslateAnimation
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
  * 「自定义旋转动画」——整屏旋转（framework ScreenRotationAnimation）侧实现。
@@ -77,7 +77,7 @@ object ScreenRotationHooks {
 
     @Volatile private var installed = false
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
         runCatching {
             val cls = cl.loadClass("android.view.animation.AnimationUtils")
@@ -101,27 +101,27 @@ object ScreenRotationHooks {
         }
     }
 
-    private fun readBool(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun readBool(module: YukiModule, key: String, def: Boolean): Boolean {
         if (HookConfigCache.contains(key)) return HookConfigCache.getBoolean(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getBoolean(key, def)
         }.getOrDefault(def)
     }
 
-    private fun readInt(module: XposedModule, key: String, def: Int): Int {
+    private fun readInt(module: YukiModule, key: String, def: Int): Int {
         if (HookConfigCache.contains(key)) return HookConfigCache.getInt(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getInt(key, def)
         }.getOrDefault(def)
     }
 
-    private fun switchOn(module: XposedModule): Boolean =
+    private fun switchOn(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_CUSTOM_ROTATION_ANIM, false)
 
     // ------------------------------------------------------------ 拦截主体
 
-    private fun handle(module: XposedModule, chain: XposedInterface.Chain): Any? {
+    private fun handle(module: YukiModule, chain: XposedInterface.Chain): Any? {
         val args = chain.getArgs()
         val resId = (args.getOrNull(1) as? Number)?.toInt()
         if (resId == null || resId !in ROTATION_IDS) return chain.proceed()
@@ -150,7 +150,7 @@ object ScreenRotationHooks {
      * 位移/缩放/淡变按「进入层起点可调→回正 / 退出层回正→落点可调」重建，各用本段曲线插值器。
      */
     private fun buildRotationAnimation(
-        module: XposedModule,
+        module: YukiModule,
         native: Any?,
         resId: Int,
         enter: Boolean,

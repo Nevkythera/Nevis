@@ -8,7 +8,7 @@ import android.widget.TextView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Method
 import java.util.Collections
@@ -214,7 +214,7 @@ object StatusBarCenterItemsHooks {
     @Volatile private var lastApplyLog = 0L
     @Volatile private var rootRef: WeakReference<View>? = null
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_ROOT) }.getOrNull() ?: run {
             HookLog.w(
                 module, TAG,
@@ -292,7 +292,7 @@ object StatusBarCenterItemsHooks {
     }
 
     /** hook BatteryMeterView 的布局重置点，返回成功挂载的方法数。 */
-    private fun installBatteryReapply(module: XposedModule, cl: ClassLoader): Int {
+    private fun installBatteryReapply(module: YukiModule, cl: ClassLoader): Int {
         val cls = runCatching { cl.loadClass(CLS_BATTERY) }.getOrNull() ?: return 0
         var hooked = 0
         for (name in listOf("scaleBatteryMeterViews", "updateBatteryStyle")) {
@@ -326,7 +326,7 @@ object StatusBarCenterItemsHooks {
         }.getOrNull()
 
     /** hook 回调统一入口：读开关（50ms TTL）→ 开启则应用、关闭则还原。 */
-    private fun applyToRoot(module: XposedModule, self: Any?, log: Boolean = true) {
+    private fun applyToRoot(module: YukiModule, self: Any?, log: Boolean = true) {
         val root = self as? View ?: return
         if (self.javaClass.name == CLS_ROOT) rootRef = WeakReference(root)
         syncConfig(module)
@@ -571,7 +571,7 @@ object StatusBarCenterItemsHooks {
         }
     }
 
-    private fun syncConfig(module: XposedModule) {
+    private fun syncConfig(module: YukiModule) {
         val now = SystemClock.uptimeMillis()
         if (lastSync != 0L && now - lastSync < CONFIG_TTL_MS) return
         lastSync = now

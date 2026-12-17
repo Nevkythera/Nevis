@@ -4,7 +4,7 @@ import android.hardware.display.DisplayManager
 import android.os.Build
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Executable
 import java.lang.reflect.Field
 import java.util.function.BiConsumer
@@ -64,7 +64,7 @@ object DisableFlagSecureHooks {
     @Volatile private var lastKnown = false
 
     /** 总开关 + 本功能开关（默认关闭）。任何异常都按「关闭」兜底，绝不误改系统行为。 */
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
             ?: return lastKnown
         val on = runCatching {
@@ -76,7 +76,7 @@ object DisableFlagSecureHooks {
     }
 
     /** 每项 hook 独立 try/catch：类不存在（如非 AOSP 路径）静默跳过，其它异常记一行日志。 */
-    private inline fun safe(module: XposedModule, name: String, block: () -> Unit) {
+    private inline fun safe(module: YukiModule, name: String, block: () -> Unit) {
         try {
             block()
         } catch (t: Throwable) {
@@ -90,12 +90,12 @@ object DisableFlagSecureHooks {
     }
 
     /** 上游 `hookE()`：hook + setId(方法签名)，保证 hook id 唯一、不与 Nevis 其它 hook 冲突。 */
-    private fun hookE(module: XposedModule, executable: Executable): XposedInterface.HookBuilder =
+    private fun hookE(module: YukiModule, executable: Executable): YukiHookBuilder =
         module.hook(executable).setId("dfs_" + executable.toGenericString())
 
     /** 上游 `hookMethods()`：按方法名批量 hook（同名重载全部挂上）。 */
     private fun hookMethods(
-        module: XposedModule,
+        module: YukiModule,
         clazz: Class<*>,
         names: Array<out String>,
         hooker: (XposedInterface.Chain) -> Any?,
@@ -110,7 +110,7 @@ object DisableFlagSecureHooks {
     // system_server 侧（NevisModule.onSystemServerStarting 调用）
     // ======================================================================
 
-    fun installSystemServer(module: XposedModule, cl: ClassLoader) {
+    fun installSystemServer(module: YukiModule, cl: ClassLoader) {
         // 上游 deoptimizeSystemServer：解除 ART 内联，保证下面的 hook 真正生效。
         safe(module, "deoptimize") { deoptimizeSystemServer(module, cl) }
 
@@ -141,7 +141,7 @@ object DisableFlagSecureHooks {
         HookLog.i(module, TAG, "event=dfs_install result=ok where=system_server")
     }
 
-    private fun deoptimizeSystemServer(module: XposedModule, cl: ClassLoader) {
+    private fun deoptimizeSystemServer(module: YukiModule, cl: ClassLoader) {
         deoptimizeMethods(module, cl.loadClass("com.android.server.wm.WindowStateAnimator"), "createSurfaceLocked")
         deoptimizeMethods(module, cl.loadClass("com.android.server.wm.WindowManagerService"), "relayoutWindow")
         for (i in 0 until 20) {
@@ -156,7 +156,7 @@ object DisableFlagSecureHooks {
         }
     }
 
-    private fun deoptimizeMethods(module: XposedModule, clazz: Class<*>, vararg names: String) {
+    private fun deoptimizeMethods(module: YukiModule, clazz: Class<*>, vararg names: String) {
         val wanted = names.toHashSet()
         clazz.declaredMethods.filter { it.name in wanted }.forEach { m ->
             runCatching { module.deoptimize(m) }
@@ -164,7 +164,7 @@ object DisableFlagSecureHooks {
     }
 
     /** `WindowState.isSecureLocked()`：除 surface 创建路径外一律返回 false。 */
-    private fun hookWindowState(module: XposedModule, cl: ClassLoader) {
+    private fun hookWindowState(module: YukiModule, cl: ClassLoader) {
         val ws = cl.loadClass("com.android.server.wm.WindowState")
         val sysServerCl = ws.classLoader
         val m = ws.getDeclaredMethod("isSecureLocked")
@@ -184,7 +184,7 @@ object DisableFlagSecureHooks {
     }
 
     /** `CaptureArgs.mCaptureSecureLayers`（Baklava+ 为 mSecureContentPolicy）强制置为允许。 */
-    private fun hookScreenCapture(module: XposedModule, cl: ClassLoader) {
+    private fun hookScreenCapture(module: YukiModule, cl: ClassLoader) {
         val screenCaptureClazz: Class<*>
         val captureArgsClazz: Class<*>
         if (isBaklava1) {
@@ -213,7 +213,7 @@ object DisableFlagSecureHooks {
     }
 
     /** `DisplayControl.createDisplay/createVirtualDisplay` 的 secure 参数强制 true。 */
-    private fun hookDisplayControl(module: XposedModule, cl: ClassLoader) {
+    private fun hookDisplayControl(module: YukiModule, cl: ClassLoader) {
         val dc = if (isAtLeastU) cl.loadClass("com.android.server.display.DisplayControl")
         else cl.loadClass("android.view.SurfaceControl")
         val sysServerCl = dc.classLoader
@@ -239,7 +239,7 @@ object DisableFlagSecureHooks {
     }
 
     /** `VirtualDisplayAdapter.createVirtualDisplayLocked` 给 flags 加上 VIRTUAL_DISPLAY_FLAG_SECURE。 */
-    private fun hookVirtualDisplayAdapter(module: XposedModule, cl: ClassLoader) {
+    private fun hookVirtualDisplayAdapter(module: YukiModule, cl: ClassLoader) {
         val c = cl.loadClass("com.android.server.display.VirtualDisplayAdapter")
         hookMethods(module, c, arrayOf("createVirtualDisplayLocked")) { chain ->
             if (!switchOn(module)) return@hookMethods chain.proceed()
@@ -257,7 +257,7 @@ object DisableFlagSecureHooks {
     }
 
     /** U+：`registerScreenCaptureObserver` 不注册（关闭截图检测）。 */
-    private fun hookActivityTaskManagerService(module: XposedModule, cl: ClassLoader) {
+    private fun hookActivityTaskManagerService(module: YukiModule, cl: ClassLoader) {
         val cls = cl.loadClass("com.android.server.wm.ActivityTaskManagerService")
         val iBinder = cl.loadClass("android.os.IBinder")
         val observer = cl.loadClass("android.app.IScreenCaptureObserver")
@@ -268,7 +268,7 @@ object DisableFlagSecureHooks {
     }
 
     /** V+：`registerScreenRecordingCallback` 返回 false（关闭录屏检测）。 */
-    private fun hookWindowManagerService(module: XposedModule, cl: ClassLoader) {
+    private fun hookWindowManagerService(module: YukiModule, cl: ClassLoader) {
         val cls = cl.loadClass("com.android.server.wm.WindowManagerService")
         val cb = cl.loadClass("android.window.IScreenRecordingCallback")
         val m = cls.getDeclaredMethod("registerScreenRecordingCallback", cb)
@@ -278,7 +278,7 @@ object DisableFlagSecureHooks {
     }
 
     /** S~T：黑屏内容截屏权限检查换成 READ_FRAME_BUFFER。 */
-    private fun hookActivityManagerService(module: XposedModule, cl: ClassLoader) {
+    private fun hookActivityManagerService(module: YukiModule, cl: ClassLoader) {
         val cls = cl.loadClass("com.android.server.am.ActivityManagerService")
         val m = cls.getDeclaredMethod(
             "checkPermission",
@@ -298,7 +298,7 @@ object DisableFlagSecureHooks {
     }
 
     /** `ScreenshotHardwareBuffer.containsSecureLayers()` 恒 false。 */
-    private fun hookScreenshotHardwareBuffer(module: XposedModule, cl: ClassLoader) {
+    private fun hookScreenshotHardwareBuffer(module: YukiModule, cl: ClassLoader) {
         val cls = if (isBaklava1) {
             cl.loadClass("android.window.ScreenCaptureInternal\$ScreenshotHardwareBuffer")
         } else if (isAtLeastU) {
@@ -321,7 +321,7 @@ object DisableFlagSecureHooks {
      * 合成时强制允许捕获安全图层。未在 LSPosed 作用域内勾选的进程会因类找不到被 [safe] 静默跳过。
      * 其它定制 ROM 的 app 侧分支（MIUI / OPlus / Flyme）已删除。
      */
-    fun installPackage(module: XposedModule, pkg: String, cl: ClassLoader) {
+    fun installPackage(module: YukiModule, pkg: String, cl: ClassLoader) {
         when (pkg) {
             SYSTEMUI -> {
                 if (!isAtLeastU) safe(module, "AppScreenCapture") { hookScreenCapture(module, cl) }

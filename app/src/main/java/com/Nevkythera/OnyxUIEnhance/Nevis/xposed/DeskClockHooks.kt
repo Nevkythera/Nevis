@@ -18,7 +18,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.ListFactory
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryCounter
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.WalkCallback
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
@@ -35,7 +35,7 @@ import org.xmlpull.v1.XmlPullParser
  * R8 synthetic lambda 回调由 WalkCallback / DispatchHookerA 桩替代，静态签名保持与 Java 版一致。
  */
 class DeskClockHooks private constructor() {
-    private fun applyCompact(module: XposedModule, view: View) {
+    private fun applyCompact(module: YukiModule, view: View) {
         synchronized(handled) {
             if (handled.containsKey(view)) return
             handled[view] = true
@@ -128,7 +128,7 @@ class DeskClockHooks private constructor() {
         setLpField(linearLayout, "verticalBias", 0.5f)
     }
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val master = if (HookConfigCache.contains(KEY_MASTER)) {
             HookConfigCache.getBoolean(KEY_MASTER, true)
         } else {
@@ -152,7 +152,7 @@ class DeskClockHooks private constructor() {
         }
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         val inflaterCls = runCatching { cl.loadClass("android.view.LayoutInflater") }.getOrNull()
@@ -404,7 +404,7 @@ class DeskClockHooks private constructor() {
         @Throws(Throwable::class)
         fun `install$lambda$2$0$0`(
             self: DeskClockHooks,
-            module: XposedModule,
+            module: YukiModule,
             id: String?,
             chain: XposedInterface.Chain,
         ): Any? {

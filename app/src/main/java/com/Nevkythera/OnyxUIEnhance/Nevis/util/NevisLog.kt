@@ -1,7 +1,7 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.util
 
 import android.util.Log
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
  * 日志包装：自动在每条日志末尾追加当前 APK 的 versionCode（v=NNN）。
@@ -28,10 +28,10 @@ object NevisLog {
     private val V = " v=" + com.Nevkythera.OnyxUIEnhance.Nevis.BuildConfig.VERSION_CODE
 
     /** LSPosed 模块实例：用于把日志同时落到 LSPosed 文件日志。可能为 null（未绑定）。 */
-    @Volatile private var boundModule: XposedModule? = null
+    @Volatile private var boundModule: YukiModule? = null
 
     /** 绑定 LSPosed 模块实例，使后续日志同时写入 LSPosed 文件日志。重复调用无害。 */
-    @JvmStatic fun bind(module: XposedModule?) {
+    @JvmStatic fun bind(module: YukiModule?) {
         boundModule = module
     }
 

@@ -14,7 +14,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.ShadeAppSinkState
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryCounter
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryRunnable
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -33,10 +33,10 @@ class ShadeAppSinkSystemUIHooks private constructor() {
     // ------------------------------------------------------------ 进度发布
 
     /** 记录并发送一次进度。 */
-    fun emit(module: XposedModule, value: Float) = emit(module, value, "callback")
+    fun emit(module: YukiModule, value: Float) = emit(module, value, "callback")
 
     /** 215：带来源标记，心跳与回调在日志里可区分。 */
-    private fun emit(module: XposedModule, value: Float, origin: String) {
+    private fun emit(module: YukiModule, value: Float, origin: String) {
         lastSentMs = SystemClock.elapsedRealtime()
         lastSentValue = value
         emitOrigin = origin
@@ -44,7 +44,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
     }
 
     /** 按原包节流策略发布当前下拉比例；到 0 或 1 时立即发一次。 */
-    private fun publish(module: XposedModule) {
+    private fun publish(module: YukiModule) {
         if (!masterOn() || !switchOn()) {
             // ★ 215：这里绝不 emit(0)，真关闭由心跳统一发一次明确的 0。
             wasEnabled = false
@@ -142,7 +142,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         return null
     }
 
-    private fun send(module: XposedModule, value: Float) {
+    private fun send(module: YukiModule, value: Float) {
         val ctx = ctxRef
         if (ctx == null) {
             val n = SystemClock.elapsedRealtime()
@@ -249,13 +249,13 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         moduleRef?.getRemotePreferences(PREFS)
     }.getOrNull()
 
-    private fun resolveContext(module: XposedModule) {
+    private fun resolveContext(module: YukiModule) {
         // 共享桩：RetryRunnable 会回调 resolveContext$tryResolve，签名必须保持。
         `resolveContext$tryResolve`(module, RetryCounter(), Handler(Looper.getMainLooper()))
     }
 
     /** 229：记录 ROM 模糊半径归一化值并触发一次发布。 */
-    private fun noteBlurZoom(module: XposedModule, zoom: Float) {
+    private fun noteBlurZoom(module: YukiModule, zoom: Float) {
         blurZoom = zoom
         blurZoomSeen = true
         lastZoomMs = SystemClock.elapsedRealtime()
@@ -277,7 +277,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
     }
 
     /** 229：装载 WallpaperManager.setWallpaperZoomOut 只读 hook（主进度源）。 */
-    private fun installZoomHook(module: XposedModule, cl: ClassLoader): Boolean = runCatching {
+    private fun installZoomHook(module: YukiModule, cl: ClassLoader): Boolean = runCatching {
         val wm = cl.loadClass(CLS_WALLPAPER_MANAGER)
         val m = findMethod(wm, "setWallpaperZoomOut", IBinder::class.java, java.lang.Float.TYPE)
         if (m == null) {
@@ -297,7 +297,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
     }
 
     /** 229：模糊半径只读 hook + 三个 QS/shade 展开 hook（兜底）+ 广播心跳。 */
-    fun install(module: XposedModule, classLoader: ClassLoader) {
+    fun install(module: YukiModule, classLoader: ClassLoader) {
         if (installed) return
         installed = true
         moduleRef = module
@@ -395,7 +395,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         @Volatile private var lastZoomMs = 0L
         @Volatile private var masterCache = true
         @Volatile private var masterFalseStreak = 0
-        @Volatile private var moduleRef: XposedModule? = null
+        @Volatile private var moduleRef: YukiModule? = null
         @Volatile private var qsCollapseLatch = false
         @Volatile private var qsExpansion = 0.0f
         @Volatile private var qsFragmentHooked = false
@@ -413,7 +413,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
          * SystemUI 启动时拿不到 Application 的 500ms 重试链（RetryRunnable 回调入口）。
          */
         @JvmStatic
-        fun `resolveContext$tryResolve`(module: XposedModule, counter: RetryCounter, handler: Handler) {
+        fun `resolveContext$tryResolve`(module: YukiModule, counter: RetryCounter, handler: Handler) {
             var app: Application? = null
             runCatching {
                 val o = Class.forName("android.app.ActivityThread")
@@ -437,7 +437,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         /** NotificationShadeDepthController#onPanelExpansionChanged：读 shade。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$0$0`(self: ShadeAppSinkSystemUIHooks, module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$0$0`(self: ShadeAppSinkSystemUIHooks, module: YukiModule, chain: XposedInterface.Chain): Any? {
             val args = chain.args
             val a0 = args.firstOrNull()
             if (a0 is Number) {
@@ -451,7 +451,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         /** NPVC#setQsExpansion：先 proceed 再反射读 QS 分数（兜底）。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$2$0`(self: ShadeAppSinkSystemUIHooks, module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$2$0`(self: ShadeAppSinkSystemUIHooks, module: YukiModule, chain: XposedInterface.Chain): Any? {
             val ret = chain.proceed()
             if (!qsFragmentHooked) {
                 val q = self.readQsFraction(chain.thisObject)
@@ -467,7 +467,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         /** QSFragment#setQsExpansion(float,float)：归一化 QS 进度主采集点（兜底路径）。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$3$0`(self: ShadeAppSinkSystemUIHooks, module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$3$0`(self: ShadeAppSinkSystemUIHooks, module: YukiModule, chain: XposedInterface.Chain): Any? {
             val args = chain.args
             val a0 = args.firstOrNull()
             if (a0 is Number) {
@@ -481,7 +481,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         /** WallpaperManager#setWallpaperZoomOut：权威模糊半径只读采集点。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$4$0`(self: ShadeAppSinkSystemUIHooks, module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$4$0`(self: ShadeAppSinkSystemUIHooks, module: YukiModule, chain: XposedInterface.Chain): Any? {
             var zoom: Float? = null
             runCatching {
                 val args = chain.args

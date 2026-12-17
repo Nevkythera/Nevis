@@ -1,7 +1,7 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui
 
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
  * 系统界面「重启后 Configuration 缓存不刷新」修复 —— ★ 217 起**停用**（取舍）。
@@ -68,7 +68,7 @@ object SysUiConfigRefresh {
     private const val TAG = "Nevis.ConfigRefresh"
 
     @Suppress("UNUSED_PARAMETER")
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         HookLog.i(module, TAG,
             "event=config_refresh result=disabled reason=qs_paged_tile_regression " +
                 "detail=no_getConfiguration_hook")

@@ -10,7 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
  * Hook 存活探针（运行在**每个作用域进程**内，与 App 侧的 [XposedRepo.probeAliveScopes] 配对）。
@@ -51,7 +51,7 @@ object HookProbeHook {
      * 在作用域进程内安装探针。onPackageReady / onSystemServerStarting 时机通常早于
      * Application attach（currentApplication() 返回 null），故主线程延迟重试直到拿到 Context。
      */
-    fun install(module: XposedModule, scopeKey: String) {
+    fun install(module: YukiModule, scopeKey: String) {
         try {
             val main = Handler(Looper.getMainLooper())
 
@@ -86,7 +86,7 @@ object HookProbeHook {
      * 时间戳用 [System.currentTimeMillis]（wall clock）—— App 侧读文件后与自身当前时间
      * 比较，跨进程无需时钟同步（同一设备共享系统时钟）。
      */
-    private fun startHeartbeat(module: XposedModule, scopeKey: String, main: Handler) {
+    private fun startHeartbeat(module: YukiModule, scopeKey: String, main: Handler) {
         fun beat() {
             runCatching {
                 val dir = java.io.File(PROBE_DIR)
@@ -123,7 +123,7 @@ object HookProbeHook {
         return null
     }
 
-    private fun register(module: XposedModule, ctx: Context, scopeKey: String, attempt: Int) {
+    private fun register(module: YukiModule, ctx: Context, scopeKey: String, attempt: Int) {
         try {
             // 回执/心跳统一发送：token 可空（主动心跳不带 token，被动应答带回 PING 的 token）。
             fun sendPong(target: Context, token: String?) {

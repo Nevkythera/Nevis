@@ -28,7 +28,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -173,7 +173,7 @@ object MonetQSHooks {
     @Volatile private var keyguardShowing: Boolean = false
 
     /** 模块引用：供跨作用域的夜间切换刷新回调使用。 */
-    @Volatile private var mod: XposedModule? = null
+    @Volatile private var mod: YukiModule? = null
     /**
      * 最近一次挂载的 NPC 实例：供 `scrim_behind` 钩子在 ROM 更新不透明度时反查并
      * 刷新我们的 scrim（scrim_behind 与 NPC 不在同一对象上，靠此桥接）。
@@ -234,7 +234,7 @@ object MonetQSHooks {
     private val boolPrefCache = HashMap<String, Pair<Long, Boolean>>()
     private val PREF_TTL_MS = 1000L
 
-    private fun cachedInt(module: XposedModule, key: String, def: Int): Int {
+    private fun cachedInt(module: YukiModule, key: String, def: Int): Int {
         val now = SystemClock.uptimeMillis()
         intPrefCache[key]?.let { (t, v) -> if (now - t < PREF_TTL_MS) return v }
         val v = runCatching {
@@ -244,7 +244,7 @@ object MonetQSHooks {
         return v
     }
 
-    private fun cachedBool(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun cachedBool(module: YukiModule, key: String, def: Boolean): Boolean {
         val now = SystemClock.uptimeMillis()
         boolPrefCache[key]?.let { (t, v) -> if (now - t < PREF_TTL_MS) return v }
         val v = runCatching {
@@ -254,7 +254,7 @@ object MonetQSHooks {
         return v
     }
 
-    private fun enabled(module: XposedModule): Boolean =
+    private fun enabled(module: YukiModule): Boolean =
         cachedBool(module, KEY_MASTER, DEF_MASTER) && cachedBool(module, KEY_OPTIMIZE, false)
 
     // accent 色解析缓存：getIdentifier 结果（id 稳定，永久缓存）+ 色值（2s TTL，
@@ -265,7 +265,7 @@ object MonetQSHooks {
     private const val ACCENT_TTL_MS = 2000L
 
     /** 当前种子的 ARGB（自定义源用 custom_seed；其它源取 ROM 已生效的 accent1_600 反推）。 */
-    private fun resolveSeed(module: XposedModule, ctx: Context?): Int {
+    private fun resolveSeed(module: YukiModule, ctx: Context?): Int {
         val source = cachedInt(module, KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM)
         if (source == NevisConfig.SEED_SOURCE_CUSTOM) {
             val c = cachedInt(module, KEY_CUSTOM_SEED, 0)
@@ -298,7 +298,7 @@ object MonetQSHooks {
 
     /** 取（必要时重建）调色板，按传入门控决定是否放行（QS 用 [enabled]）。 */
     private fun paletteForGate(
-        module: XposedModule,
+        module: YukiModule,
         dark: Boolean,
         ctx: Context?,
         gate: () -> Boolean,
@@ -317,7 +317,7 @@ object MonetQSHooks {
     }
 
     /** QS 磁贴 / scrim 取色（受 QS 莫奈优化总开关门控）。 */
-    private fun paletteFor(module: XposedModule, dark: Boolean, ctx: Context?): QsColorEngine.QsPalette? =
+    private fun paletteFor(module: YukiModule, dark: Boolean, ctx: Context?): QsColorEngine.QsPalette? =
         paletteForGate(module, dark, ctx) { enabled(module) }
 
     /** 用 Context 判断当前是否深色主题（兼容旧调用点）。 */
@@ -359,7 +359,7 @@ object MonetQSHooks {
     // 1. 磁贴背景 / 图标圆：hook QSTileBaseView 的两个取色方法
     // ==================================================================
 
-    private fun installTileColors(module: XposedModule, cl: ClassLoader) {
+    private fun installTileColors(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_TILE_BASE) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=base_not_found")
             return
@@ -383,7 +383,7 @@ object MonetQSHooks {
      *   （ROM 原实现里不可用态 alpha 仅 0.12，明显比未激活的 0.35 淡，观感不一致，设计要求统一）。
      * - state == 1（未激活）及其它：交回 ROM 原逻辑。
      */
-    private fun installTileBgHook(module: XposedModule, cls: Class<*>) {
+    private fun installTileBgHook(module: YukiModule, cls: Class<*>) {
         val m = findIntMethodDeep(cls, "getTileBackgroundColor") ?: run {
             HookLog.w(module, TAG,
                 "event=monet_install result=skip reason=method_not_found m=getTileBackgroundColor cls=${cls.simpleName}")
@@ -418,7 +418,7 @@ object MonetQSHooks {
      * 否则交回 `chain.proceed()` 走原逻辑。
      */
     private fun installIntColorHook(
-        module: XposedModule,
+        module: YukiModule,
         cls: Class<*>,
         methodName: String,
         id: String,
@@ -489,7 +489,7 @@ object MonetQSHooks {
     // 2. 磁贴文字色：替换 QSTileView 的三个 ColorStateList 字段
     // ==================================================================
 
-    private fun installLabelColors(module: XposedModule, cl: ClassLoader) {
+    private fun installLabelColors(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_TILE_VIEW) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=tileview_not_found")
             return
@@ -574,7 +574,7 @@ object MonetQSHooks {
      * 锁屏（含密码/图案 bouncer）下我们**不**触碰 ROM 的 scrim_behind，也不显示自己的 scrim，
      * 完全交还 ROM，避免破坏锁屏输入遮罩、也不在锁屏强制显示 scrim。
      */
-    private fun installKeyguardState(module: XposedModule, cl: ClassLoader) {
+    private fun installKeyguardState(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_KEYGUARD_STATE) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=monet_install result=skip reason=keyguardstate_not_found")
@@ -609,7 +609,7 @@ object MonetQSHooks {
      * 字段读取，对象身份匹配），供 [refreshScrim] 兜底压 0 与
      * [installScrimBehindHide] 的身份匹配兜底。
      */
-    private fun installScrimCapture(module: XposedModule, cl: ClassLoader) {
+    private fun installScrimCapture(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching {
             cl.loadClass("com.android.systemui.statusbar.phone.ScrimController")
         }.getOrNull() ?: run {
@@ -646,7 +646,7 @@ object MonetQSHooks {
      * 必须让整层不可见。这里 hook `setViewAlpha(float)`，对 scrim_behind 强制 alpha=0，
      * 让模糊层透出，改由我们自己的 scrim 遮罩接管配色；scrim_in_front 等其它层不受影响。
      */
-    private fun installScrimBehindHide(module: XposedModule, cl: ClassLoader) {
+    private fun installScrimBehindHide(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_SCRIM_VIEW) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=scrimview_not_found")
             return
@@ -708,7 +708,7 @@ object MonetQSHooks {
      * 也覆盖 QS（ROM 自带的全屏色块已在 (a) 中隐藏）。展开比例来自 `PanelViewController` 基类
      * 的 `setExpandedHeight` / `getExpandedFraction`，通知中心与 QS 的任意展开都会触发刷新。
      */
-    private fun installScrim(module: XposedModule, cl: ClassLoader) {
+    private fun installScrim(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_NPC) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=npc_not_found")
             return
@@ -874,7 +874,7 @@ object MonetQSHooks {
      * 其中 updateQsExpansion 正是 ROM 对锁屏 mQsFrame 应用模糊（mKeyguardQsBlur.apply）的同名方法，
      * 故锁屏 QS「模糊开始渲染」也驱动锁屏 scrim 淡入。
      */
-    private fun refreshAll(module: XposedModule, npc: Any?) {
+    private fun refreshAll(module: YukiModule, npc: Any?) {
         // ★ 先采集进度到缓存（chain.proceed 之后已由调用方保证），再消费。
         sampleExpansion(npc)
         lastNpc = npc
@@ -896,7 +896,7 @@ object MonetQSHooks {
      * 复用 ROM scrim_behind 的实时不透明度平滑淡入淡出（无硬切）。锁屏下完全不显示（交还锁屏专用 scrim）。
      */
     private fun refreshScrim(
-        module: XposedModule,
+        module: YukiModule,
         npc: Any?,
         fQsFrame: Field?,
         mFrac: Method?,
@@ -1000,7 +1000,7 @@ object MonetQSHooks {
      * 全程用 View.alpha 连续过渡，**绝不做 GONE/VISIBLE 瞬切**（那是先前版本「硬切」的根因）。
      * 展开比例为 0 时 alpha→0 自然隐去，但 View 仍 VISIBLE，因此从收起到展开无任何跳变。
      */
-    private fun refreshLockScreenScrim(module: XposedModule, npc: Any?) {
+    private fun refreshLockScreenScrim(module: YukiModule, npc: Any?) {
         if (npc == null || fQsFrame == null) return
         lastNpc = npc
         if (!isKeyguard(npc)) {
@@ -1059,10 +1059,10 @@ object MonetQSHooks {
         scrim.visibility = View.VISIBLE
     }
 
-    private fun scrimOpacity(module: XposedModule): Int =
+    private fun scrimOpacity(module: YukiModule): Int =
         cachedInt(module, NevisConfig.KEY_QS_SCRIM_OPACITY, 70)
 
-    private fun scrimConcentration(module: XposedModule): Int =
+    private fun scrimConcentration(module: YukiModule): Int =
         cachedInt(module, NevisConfig.KEY_QS_SCRIM_CONCENTRATION, 50)
 
     /** 两个 ARGB 颜色按 t∈[0,1] 线性混合（忽略各自 alpha，调用方另行叠加）。 */
@@ -1092,7 +1092,7 @@ object MonetQSHooks {
      * 旧实现接成 `mEditContainer / mSettingsContainer / mPowerButton`，既漏掉两个
      * 真正要染色的容器，又对一个图标按钮做无效 tint —— 这是本次要修的接线错误。
      */
-    private fun installFooterButtons(module: XposedModule, cl: ClassLoader) {
+    private fun installFooterButtons(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_QS_FOOTER) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=qsfooter_not_found")
             return
@@ -1182,7 +1182,7 @@ object MonetQSHooks {
      * 217 直接复刻 ROM 公式：基色读 `qs_tile_bg_inactive`，alpha 现场读 ROM 设置
      * （`getIntForUser(-2)` 优先），每次刷新重算不缓存 → 取色与不透明度都实时跟随磁贴。
      */
-    private fun refreshFooters(module: XposedModule) {
+    private fun refreshFooters(module: YukiModule) {
         if (footerViews.isEmpty()) return
         val ctx = footerViews.first().context
         val dark = isDark(ctx)
@@ -1348,7 +1348,7 @@ object MonetQSHooks {
     // ==================================================================
     private const val CLS_TILE_IMPL = "com.android.systemui.qs.tileimpl.QSTileImpl"
 
-    private fun installIconTint(module: XposedModule, cl: ClassLoader) {
+    private fun installIconTint(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_TILE_IMPL) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=tileimpl_not_found")
             return
@@ -1400,7 +1400,7 @@ object MonetQSHooks {
      * [QsColorEngine.QsPalette.labelInactive]，与磁贴文字一致；不可用态不接管，交还 ROM。
      * 用 `getTag(R.id.nevis_aux_tint)` 记录上次色值做去抖；模块关闭时统一清 tint 还原。
      */
-    private fun installAuxIconTint(module: XposedModule, cl: ClassLoader) {
+    private fun installAuxIconTint(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_TILE_VIEW) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=tileview_not_found id=monet_aux")
             return
@@ -1511,7 +1511,7 @@ object MonetQSHooks {
      * 箭头的可见性），按 State 激活态给它们染 labelActive/labelInactive，与磁贴文字一致。
      * 因为 `SignalTileView` 同时是 WifiTile 与 CellularTile 的图标视图，一次 hook 覆盖两者。
      */
-    private fun installSignalTrafficTint(module: XposedModule, cl: ClassLoader) {
+    private fun installSignalTrafficTint(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_SIGNAL_TILE_VIEW) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=monet_install result=skip reason=signaltileview_not_found id=monet_traffic")
             return
@@ -1591,7 +1591,7 @@ object MonetQSHooks {
      * 亮度图标：ROM 自带的左右 ImageView 保留。
      * 作用范围严格限定亮度条：按类名过滤，音量条等其它进度条一律原样放行。
      */
-    private fun installBrightness(module: XposedModule, cl: ClassLoader) {
+    private fun installBrightness(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_TOGGLE_SEEKBAR) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=monet_install result=skip reason=toggleseekbar_not_found")
@@ -2035,7 +2035,7 @@ object MonetQSHooks {
      * 捕获后登记到 [qsPanels]，并借机取到 SystemUI 进程上下文用于注册深色广播。这样「接管所有 QS 控件」
      * 直接遍历已挂载的 panel，不再依赖面板是否曾被下拉展开过。
      */
-    private fun installQSPanelCapture(module: XposedModule, cl: ClassLoader) {
+    private fun installQSPanelCapture(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_QS_PANEL) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=monet_install result=skip reason=qspanel_not_found")
@@ -2122,7 +2122,7 @@ object MonetQSHooks {
      * 同时重刷底部按钮、亮度条、通知卡片——全部由本模块配色，不依赖 ROM 自身在切深色时
      * 「只刷一小部分 / 不刷新」的破损管道。直接遍历 [qsPanels]，不再依赖面板是否曾被展开过。
      */
-    private fun forceRefreshQs(module: XposedModule) {
+    private fun forceRefreshQs(module: YukiModule) {
         val panels = ArrayList(qsPanels.keys)
         var tiles = 0
         for (p in panels) tiles += refreshQSPanel(p)
@@ -2141,7 +2141,7 @@ object MonetQSHooks {
      *  也会在 ROM 重绘时实时触发——展开中周期性全量重绑纯属浪费，是拖拽中途
      *  周期性掉帧的直接元凶（此前 300ms→1500ms 节流都只是缓解）。 */
     @Volatile private var lastQsExpanded = false
-    private fun maybeForceRefreshQs(module: XposedModule) {
+    private fun maybeForceRefreshQs(module: YukiModule) {
         // 同样改走采集缓存，避免现场反射丢值导致展开上升沿误判。
         val frac = shadeFraction()
         if (frac < 0.05f) {
@@ -2153,7 +2153,7 @@ object MonetQSHooks {
         forceRefreshQs(module)
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         mod = module
         // ★ 热重载安全：libxposed 重载模块代码时进程不重启，onPackageReady 会再次跑到这里。
         //   静态缓存的旧状态（调色板 / 已插入的 scrim View / 已套用的亮度条 Drawable）

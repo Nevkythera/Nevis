@@ -14,7 +14,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.DispatchHookerA
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.ListCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.PrefixCompat
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -47,7 +47,7 @@ class FullscreenBarsHooks private constructor() {
         return runCatching { field.getBoolean(obj) }.getOrDefault(fallback)
     }
 
-    private fun cleanupPolicyBackup(module: XposedModule, context: Context?) {
+    private fun cleanupPolicyBackup(module: YukiModule, context: Context?) {
         if (cleanupDone || context == null) return
         cleanupDone = true
         runCatching {
@@ -69,7 +69,7 @@ class FullscreenBarsHooks private constructor() {
         }
     }
 
-    private fun diagW(module: XposedModule, str: String) {
+    private fun diagW(module: YukiModule, str: String) {
         Log.w(TAG, str)
         HookLog.w(module, TAG, str)
     }
@@ -101,7 +101,7 @@ class FullscreenBarsHooks private constructor() {
         return runCatching { field.getInt(obj) }.getOrDefault(fallback)
     }
 
-    private fun logDiagOnce(module: XposedModule, obj: Any, view: View) {
+    private fun logDiagOnce(module: YukiModule, obj: Any, view: View) {
         if (diagLogged) return
         diagLogged = true
         diagW(
@@ -112,7 +112,7 @@ class FullscreenBarsHooks private constructor() {
         )
     }
 
-    private fun logThrottled(module: XposedModule, str: String) {
+    private fun logThrottled(module: YukiModule, str: String) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastLogMs < LOG_THROTTLE_MS) return
         lastLogMs = now
@@ -128,7 +128,7 @@ class FullscreenBarsHooks private constructor() {
     private fun orientationOf(view: View): Int =
         runCatching { view.resources.configuration.orientation }.getOrDefault(0)
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val master: Boolean = if (HookConfigCache.contains(KEY_MASTER)) {
             HookConfigCache.getBoolean(KEY_MASTER, true)
         } else {
@@ -156,7 +156,7 @@ class FullscreenBarsHooks private constructor() {
         return runCatching { field.get(obj) as? View }.getOrNull()
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         val cls = runCatching { cl.loadClass(CLS_STATUS_BAR) }.getOrNull()
@@ -258,7 +258,7 @@ class FullscreenBarsHooks private constructor() {
         /** DispatchHookerA(ctorKind=1, variant=2) 转发入口。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$4`(module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$4`(module: YukiModule, chain: XposedInterface.Chain): Any? {
             Checks.f(chain, "chain")
             val thisObject = chain.thisObject
             val viewOf = thisObject?.let { INSTANCE.viewOf(it, fStatusBarView) }
@@ -304,7 +304,7 @@ class FullscreenBarsHooks private constructor() {
         /** DispatchHookerA(ctorKind=1, variant=3) 转发入口。 */
         @JvmStatic
         @Throws(Throwable::class)
-        fun `install$lambda$5`(module: XposedModule, chain: XposedInterface.Chain): Any? {
+        fun `install$lambda$5`(module: YukiModule, chain: XposedInterface.Chain): Any? {
             Checks.f(chain, "chain")
             if (!INSTANCE.switchOn(module)) return chain.proceed()
             val thisObject = chain.thisObject ?: return chain.proceed()

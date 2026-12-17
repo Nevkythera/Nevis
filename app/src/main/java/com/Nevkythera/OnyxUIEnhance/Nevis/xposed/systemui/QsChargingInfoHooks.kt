@@ -19,7 +19,7 @@ import android.widget.FrameLayout
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -205,7 +205,7 @@ object QsChargingInfoHooks {
         }
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         // 解析 BatteryHealth.normalizeCurrentToUa 反射句柄（ROM 私有类，失败则 fallback）。
         runCatching {
             val bh = cl.loadClass("com.android.internal.util.crdroid.BatteryHealth")
@@ -271,7 +271,7 @@ object QsChargingInfoHooks {
     }
 
     /** FAB 显隐时机回调：据 p1 + 分离式模式 + 展开比例决定信息条显隐，并刷新数值。 */
-    private fun onFrame(module: XposedModule, statusBar: Any, p1: Boolean) {
+    private fun onFrame(module: YukiModule, statusBar: Any, p1: Boolean) {
         val npc = runCatching { fNpc?.get(statusBar) }.getOrNull()
         val fab = runCatching { fFab?.get(statusBar) as? View }.getOrNull()
 
@@ -321,7 +321,7 @@ object QsChargingInfoHooks {
      * 挂载锚点用 FAB 引用本身（而非 qs_frame），避开通知中心 QS 父容器重建影响；
      * FAB 不可见时仍占位，信息条位置稳定不跳动。
      */
-    private fun ensureView(module: XposedModule, fab: View): ChargingInfoView? {
+    private fun ensureView(module: YukiModule, fab: View): ChargingInfoView? {
         val parent = fab.parent as? ViewGroup ?: return null
         val existing = infoRef?.get()
         if (existing != null && existing.parent === parent) {
@@ -405,7 +405,7 @@ object QsChargingInfoHooks {
      * 这里在 FAB 显隐回调（面板已展开、View 已就绪）里拿到 context，可靠；并立即读
      * BATTERY_CHANGED sticky 初始化 charging，这样即使错过 POWER_CONNECTED 广播也能立刻显示。
      */
-    private fun ensureReceiver(module: XposedModule, fab: View?, npc: Any?) {
+    private fun ensureReceiver(module: YukiModule, fab: View?, npc: Any?) {
         // 优先用 FAB 的 context（FAB 是 View，一定拿得到）；退而求其次从 NPC 取。
         val ctx = fab?.context
             ?: runCatching {
@@ -545,7 +545,7 @@ object QsChargingInfoHooks {
         return runCatching { m.invoke(null, raw, isCharging) as Long }.getOrDefault(raw)
     }
 
-    private fun syncConfig(module: XposedModule) {
+    private fun syncConfig(module: YukiModule) {
         val now = SystemClock.uptimeMillis()
         if (lastSync != 0L && now - lastSync < CONFIG_TTL_MS) return
         lastSync = now

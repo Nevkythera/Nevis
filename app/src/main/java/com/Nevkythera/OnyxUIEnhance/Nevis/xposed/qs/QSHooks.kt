@@ -4,7 +4,7 @@ import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 
 /**
@@ -37,7 +37,7 @@ import java.lang.reflect.Method
  * 受 `master_switch` 与 `fix_qs_swipe_exit` 两个开关实时控制（读远程偏好；
  * 远程偏好由 App 侧经 ConfigSyncHook 广播通道代写，见 xposed/ConfigSyncHook）。
  *
- * 所有日志走 [XposedModule.log]（写入 LSPosed 模块日志），便于导出日志定位。
+ * 所有日志走 [YukiModule.log]（写入 LSPosed 模块日志），便于导出日志定位。
  */
 object QSHooks {
 
@@ -63,7 +63,7 @@ object QSHooks {
         }
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         try {
             val cls = runCatching { cl.loadClass(CLS_NPC) }.getOrNull() ?: run {
                 HookLog.w(module, TAG, "event=install_hook result=skip reason=class_not_found cls=$CLS_NPC")

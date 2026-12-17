@@ -4,7 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.HandlerThread
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 
 /**
@@ -92,7 +92,7 @@ object LauncherSwipeKillService {
      * 结果通过 [HookLog] 输出，格式：
      * `event=launcher_swipe_kill_process pkg=… result=ok|fail uid=… pids=N … alive_after=N`
      */
-    fun submit(module: XposedModule, pkg: String) {
+    fun submit(module: YukiModule, pkg: String) {
         if (worker == null) init(null)
         val h = worker
         if (h == null) {

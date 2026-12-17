@@ -6,7 +6,7 @@ import android.view.View
 import android.view.animation.Interpolator
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import kotlin.math.abs
 
 /**
@@ -108,19 +108,19 @@ object LauncherIconAnimHooks {
      * 读布尔配置（用于 Launcher 图标动画总门控）。门控走 pending → 确认后写入远程偏好，
      * hook 侧实时读取。默认 false（未装/未开时原样放行）。
      */
-    private fun readBool(module: XposedModule, key: String, def: Boolean = false): Boolean =
+    private fun readBool(module: YukiModule, key: String, def: Boolean = false): Boolean =
         if (HookConfigCache.contains(key)) HookConfigCache.getBoolean(key, def)
         else runCatching { module.getRemotePreferences(PREFS).getBoolean(key, def) }.getOrDefault(def)
 
     /** Launcher 图标动画总门控：关闭时所有数值子项按「跟随系统」放行。默认 false。 */
-    private fun masterOn(module: XposedModule): Boolean =
+    private fun masterOn(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_LAUNCHER_ICON_ANIM, false)
 
     /**
      * 读数值子项。★ 总门控关闭时一律返回 [def]（-1=跟随系统），使曲线/速度 hook 全部走
      * 原生放行路径——数值虽已存储但不生效，直到在设置页打开总门控。
      */
-    private fun readInt(module: XposedModule, key: String, def: Int = -1): Int {
+    private fun readInt(module: YukiModule, key: String, def: Int = -1): Int {
         if (!masterOn(module)) return def
         return if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, def)
         else runCatching { module.getRemotePreferences(PREFS).getInt(key, def) }.getOrDefault(def)
@@ -150,7 +150,7 @@ object LauncherIconAnimHooks {
     }
 
     /** 实时读取当前配置并推导三条曲线的目标时长（取 max）。 */
-    private fun snapshot(module: XposedModule): Snap {
+    private fun snapshot(module: YukiModule): Snap {
         // 复用历史 key（持久化兼容）：STIFFNESS 槽存「初曲度」，DAMPING 槽存「末曲度」，值域 -1..100。
         val xs = readInt(module, NevisConfig.KEY_START_X_STIFFNESS)
         val xe = readInt(module, NevisConfig.KEY_START_X_DAMPING)
@@ -201,7 +201,7 @@ object LauncherIconAnimHooks {
      */
     private val neededAnimatorMs = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Float>())
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         // ★ 无条件安装 hook：热重载要求闭包不捕获配置，且「全跟随」时也必须装上。
         //   ★ v310：每个 install 独立 runCatching —— 此前三者顺序裸调用，任一（ctor/duration）
         //   抛异常都会中断后续 installFloatingFade，导致淡入淡出 hook 从未挂上、恒定 200ms。
@@ -234,7 +234,7 @@ object LauncherIconAnimHooks {
     // 与 $6/$9 共享同一个 KEY_LAUNCHER_ICON_ANIM_ICON_FADE 值，语义一致。
     // -1（跟随系统）→ rate=0 → 不动，零副作用。
     // ==================================================================
-    private fun installFloatingFade(module: XposedModule, cl: ClassLoader) {
+    private fun installFloatingFade(module: YukiModule, cl: ClassLoader) {
         val fic = runCatching { cl.loadClass(CLS_FLOATING_ICON) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=floating_fade result=missing class=$CLS_FLOATING_ICON")
             return
@@ -295,7 +295,7 @@ object LauncherIconAnimHooks {
     //   $6 打开：1=mDx 2=mDy 3=mScale 4=mIconAlpha 5=mCroppedSize 6=mWindowRadius
     //   每次 intercept 内实时读配置（热重载关键）。
     // ==================================================================
-    private fun installFloatPropCtor(module: XposedModule, cl: ClassLoader) {
+    private fun installFloatPropCtor(module: YukiModule, cl: ClassLoader) {
         val ctorIndex = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Any, Int>())
         val fp = runCatching { cl.loadClass(CLS_FLOAT_PROP) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=icon_anim_ctor result=missing class=$CLS_FLOAT_PROP")
@@ -409,7 +409,7 @@ object LauncherIconAnimHooks {
     // 270：总时长 = X/Y/缩放三条时长卡的 max（三组并行）；全跟随时不改写。
     // maxDuration 在第一帧实时读取（热重载关键）。
     // ==================================================================
-    private fun installDuration(module: XposedModule, cl: ClassLoader) {
+    private fun installDuration(module: YukiModule, cl: ClassLoader) {
         val mvl = runCatching { cl.loadClass(CLS_MVL) }.getOrNull() ?: return
         val onUpdate = runCatching {
             mvl.getDeclaredMethod("onAnimationUpdate", ValueAnimator::class.java)

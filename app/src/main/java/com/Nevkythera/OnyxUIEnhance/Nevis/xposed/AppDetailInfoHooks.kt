@@ -11,7 +11,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.ListCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.ListFactory
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.StringCompat
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -142,7 +142,7 @@ class AppDetailInfoHooks private constructor() {
     private fun screenClass(classLoader: ClassLoader): Class<*>? =
         runCatching { classLoader.loadClass("androidx.preference.PreferenceScreen") }.getOrNull()
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val master = if (HookConfigCache.contains(KEY_MASTER)) {
             HookConfigCache.getBoolean(KEY_MASTER, true)
         } else {
@@ -161,7 +161,7 @@ class AppDetailInfoHooks private constructor() {
      * 开关开启时按 FIELDS 创建/更新 4 行（版本名、版本号、minSdk、targetSdk，长按可复制）；关闭时移除。
      * 全部通过反射调用 androidx.preference 的 findPreference / addPreference / removePreference。
      */
-    private fun sync(module: XposedModule, controller: Any) {
+    private fun sync(module: YukiModule, controller: Any) {
         val classLoader = controller.javaClass.classLoader ?: run {
             HookLog.w(module, TAG, "event=app_detail_sync result=skip reason=cl_null")
             return
@@ -227,7 +227,7 @@ class AppDetailInfoHooks private constructor() {
         HookLog.i(module, TAG, "event=app_detail_sync on=$enabled touched=$touched info=${packageInfo != null}")
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         val cls = runCatching { cl.loadClass(CLS_CONTROLLER) }.getOrNull()
@@ -354,7 +354,7 @@ class AppDetailInfoHooks private constructor() {
         @Throws(Throwable::class)
         fun `install$lambda$7$0$0`(
             self: AppDetailInfoHooks,
-            module: XposedModule,
+            module: YukiModule,
             methodName: String?,
             chain: XposedInterface.Chain,
         ): Any? {

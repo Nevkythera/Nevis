@@ -10,7 +10,7 @@ import android.os.Bundle
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 
@@ -41,7 +41,7 @@ object ConfigSyncHook {
 
     private const val TAG = "Nevis.Sync"
 
-    fun install(module: XposedModule) {
+    fun install(module: YukiModule) {
         try {
             // onPackageReady 时机早于 Application attach（实测 currentApplication() 为
             // null，日志 event=sync_hook result=skip reason=no_application 证实），
@@ -72,7 +72,7 @@ object ConfigSyncHook {
         }
     }
 
-    private fun registerReceiver(module: XposedModule, app: Application, attempt: Int) {
+    private fun registerReceiver(module: YukiModule, app: Application, attempt: Int) {
         try {
             val receiver = object : BroadcastReceiver() {
                 @Suppress("DEPRECATION")

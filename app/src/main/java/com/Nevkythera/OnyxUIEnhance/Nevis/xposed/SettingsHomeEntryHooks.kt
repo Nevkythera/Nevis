@@ -7,7 +7,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.DispatchHookerA
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.HookTarget
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.PrefixCompat
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.Locale
@@ -36,7 +36,7 @@ class SettingsHomeEntryHooks private constructor() {
         }
     }
 
-    private fun findOnyxTile(module: XposedModule, obj: Any, cls: Class<*>?): Any? {
+    private fun findOnyxTile(module: YukiModule, obj: Any, cls: Class<*>?): Any? {
         val collected = ArrayList<Any>()
         collect(obj, cls, collected, 0)
         val sb = StringBuilder()
@@ -72,7 +72,7 @@ class SettingsHomeEntryHooks private constructor() {
         return 0
     }
 
-    private fun launchMain(module: XposedModule, context: Context?) {
+    private fun launchMain(module: YukiModule, context: Context?) {
         if (context == null) return
         runCatching {
             val intent = Intent()
@@ -88,7 +88,7 @@ class SettingsHomeEntryHooks private constructor() {
         return runCatching { target.javaClass.getMethod(methodName).invoke(target) }.getOrNull()
     }
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val master = if (HookConfigCache.contains(KEY_MASTER)) {
             HookConfigCache.getBoolean(KEY_MASTER, true)
         } else {
@@ -103,7 +103,7 @@ class SettingsHomeEntryHooks private constructor() {
     }
 
     /** v286：仅当 fragment 是设置首页 TopLevelSettings 的实例才返回 true。 */
-    private fun isSettingsHome(module: XposedModule, fragment: Any?): Boolean {
+    private fun isSettingsHome(module: YukiModule, fragment: Any?): Boolean {
         if (fragment == null) return false
         var top = sTopLevelClass
         if (top == null) {
@@ -119,7 +119,7 @@ class SettingsHomeEntryHooks private constructor() {
         return home
     }
 
-    private fun sync(module: XposedModule, fragment: Any?) {
+    private fun sync(module: YukiModule, fragment: Any?) {
         if (!isSettingsHome(module, fragment)) return
         val screen = noArg(fragment, "getPreferenceScreen") ?: return
         val classLoader = fragment!!.javaClass.classLoader ?: return
@@ -237,7 +237,7 @@ class SettingsHomeEntryHooks private constructor() {
         return runCatching { method.invoke(target, *args) }.getOrNull()
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         val targets = ArrayList<HookTarget>()
@@ -295,7 +295,7 @@ class SettingsHomeEntryHooks private constructor() {
         @Throws(Throwable::class)
         fun `install$lambda$4$0$0`(
             self: SettingsHomeEntryHooks,
-            module: XposedModule,
+            module: YukiModule,
             id: String?,
             chain: XposedInterface.Chain,
         ): Any? {
@@ -318,7 +318,7 @@ class SettingsHomeEntryHooks private constructor() {
         @Suppress("UNUSED_PARAMETER")
         fun `sync$lambda$9$0`(
             self: SettingsHomeEntryHooks,
-            module: XposedModule,
+            module: YukiModule,
             context: Context,
             entry: Any?,
             proxy: Any?,

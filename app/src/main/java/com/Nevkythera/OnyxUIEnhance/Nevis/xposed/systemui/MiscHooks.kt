@@ -3,8 +3,8 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Field
 
 /**
@@ -31,7 +31,7 @@ import java.lang.reflect.Field
  * 开关经 `nevis_prefs` 远程偏好实时读取；配置改动按本模块既有流程（待应用 → 重启作用域
  * 杀 SystemUI → 进程重启时 <clinit> 重跑并读取最新值）生效，与 QS 修复一致。
  *
- * 所有日志走 [XposedModule.log]（写入 LSPosed 模块日志）。
+ * 所有日志走 [YukiModule.log]（写入 LSPosed 模块日志）。
  */
 object MiscHooks {
 
@@ -54,7 +54,7 @@ object MiscHooks {
     private const val DEF = false
 
     /** 开关实时读取：总开关与具体开关都开启时才生效。 */
-    private fun switchOn(module: XposedModule, key: String): Boolean {
+    private fun switchOn(module: YukiModule, key: String): Boolean {
         val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull() ?: return false
         val master = prefs.getBoolean(KEY_MASTER, DEF_MASTER)
         return master && prefs.getBoolean(key, DEF)
@@ -65,7 +65,7 @@ object MiscHooks {
      * 再直接置位一次（覆盖 hook 安装时类已初始化的情况）。
      */
     private fun installClinitForce(
-        module: XposedModule,
+        module: YukiModule,
         cl: ClassLoader,
         clsName: String,
         fieldName: String,
@@ -124,7 +124,7 @@ object MiscHooks {
         }
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         // 安卓14样式返回指示器（胶囊）：强置 sUseNewBackAnimation=true
         installClinitForce(
             module, cl, CLS_EDGE_PANEL, FLD_USE_NEW_BACK, KEY_BACK, "a14_back_indicator"

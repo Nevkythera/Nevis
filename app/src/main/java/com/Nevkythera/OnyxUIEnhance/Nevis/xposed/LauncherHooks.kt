@@ -5,7 +5,7 @@ import android.view.View
 import java.util.ArrayList
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
@@ -50,15 +50,15 @@ object LauncherHooks {
     // 不依赖 daemon binder 推送、也不受远程偏好只读实现限制，是最可靠的一份。
     // 只有在缓存里没有该键时（例如广播尚未到达的极短窗口）才回落远程偏好。
     // ==================================================================
-    private fun readBoolCached(module: XposedModule, key: String, def: Boolean): Boolean =
+    private fun readBoolCached(module: YukiModule, key: String, def: Boolean): Boolean =
         if (HookConfigCache.contains(key)) HookConfigCache.getBoolean(key, def)
         else runCatching { module.getRemotePreferences(PREFS).getBoolean(key, def) }.getOrDefault(def)
 
-    private fun readIntCached(module: XposedModule, key: String, def: Int): Int =
+    private fun readIntCached(module: YukiModule, key: String, def: Int): Int =
         if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, def)
         else runCatching { module.getRemotePreferences(PREFS).getInt(key, def) }.getOrDefault(def)
 
-    private fun readStringCached(module: XposedModule, key: String, def: String): String =
+    private fun readStringCached(module: YukiModule, key: String, def: String): String =
         if (HookConfigCache.contains(key)) HookConfigCache.getString(key, def)
         else runCatching {
             module.getRemotePreferences(PREFS).getString(key, def) ?: def
@@ -69,10 +69,10 @@ object LauncherHooks {
      * （「跟随系统」哨兵为 0）；= [NevisConfig.SCHEMA_VERSION_CURRENT] 表示已统一为 -1。
      * 用于 Hook 侧在升级过渡期按旧/新两套语义解释同一个 raw 值，防止数值错位。
      */
-    private fun readSchema(module: XposedModule): Int =
+    private fun readSchema(module: YukiModule): Int =
         readIntCached(module, NevisConfig.PREFS_SCHEMA_VERSION, 0)
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         val stateCls = runCatching { cl.loadClass(CLS_LAUNCHER_STATE) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=launcher_install result=skip reason=class_not_found cls=$CLS_LAUNCHER_STATE")
@@ -110,7 +110,7 @@ object LauncherHooks {
             "event=launcher_install_summary swipe_kill=ok icon_anim=ok exit_anim=ok icon_enhance=ok mode=detach_driven")
     }
 
-    private fun hookGetDepth(module: XposedModule, cls: Class<*>) {
+    private fun hookGetDepth(module: YukiModule, cls: Class<*>) {
         val m = runCatching { cls.getDeclaredMethod("getDepth", Context::class.java) }.getOrNull()
             ?: runCatching { cls.getDeclaredMethod("getDepth") }.getOrNull()
             ?: return
@@ -130,7 +130,7 @@ object LauncherHooks {
     }
 
     /** 强度系数：-1=跟随系统（1f 透传）；0~150px → v/150。带短 TTL 缓存，降低读取频率。 */
-    private fun readFactor(module: XposedModule): Float {
+    private fun readFactor(module: YukiModule): Float {
         val now = System.currentTimeMillis()
         val rev = HookConfigCache.revision
         // 缓存版本变化（广播刚写入新配置）时强制重算，避免 TTL 让新值最多延迟 500ms。
@@ -175,7 +175,7 @@ object LauncherHooks {
     @Volatile private var blurRadiusCache = -2
     @Volatile private var blurRadiusMs = 0L
     @Volatile private var blurRadiusCacheRev = -1
-    private fun readBlurRadius(module: XposedModule): Int {
+    private fun readBlurRadius(module: YukiModule): Int {
         val now = System.currentTimeMillis()
         val rev = HookConfigCache.revision
         // -2 为「尚未缓存」哨兵（跟随系统合法值为 -1，不能用 -1 当哨兵）。
@@ -196,7 +196,7 @@ object LauncherHooks {
         return v
     }
 
-    private fun installHomeBlur(module: XposedModule, cl: ClassLoader) {
+    private fun installHomeBlur(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_DEPTH_CONTROLLER) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=launcher_install result=skip reason=depth_controller_not_found cls=$CLS_DEPTH_CONTROLLER")
@@ -295,7 +295,7 @@ object LauncherHooks {
      */
     private const val DETACH_KILL_TTL_MS = 3000L
 
-    private fun installSwipeKillProcess(module: XposedModule, cl: ClassLoader) {
+    private fun installSwipeKillProcess(module: YukiModule, cl: ClassLoader) {
         // ★ 不同 ROM / 版本下 RecentsView 可能位于 launcher3 或 quickstep 包下，逐一尝试。
         val recentsCls = resolveClass(cl, CLS_RECENTS_VIEW, "com.android.launcher3.quickstep.views.RecentsView")
             ?: run {
@@ -392,7 +392,7 @@ object LauncherHooks {
      * 故只挂一次监听器（[detachListenerAttached] 去重），但每次都刷新包名与时刻，
      * 保证「以最近一次划卡为准」、并让久远的陈旧 detach 被 TTL 过滤。
      */
-    private fun attachKillOnDetach(module: XposedModule, view: View?, pkg: String) {
+    private fun attachKillOnDetach(module: YukiModule, view: View?, pkg: String) {
         if (view == null) return
         detachKillTs[view] = System.currentTimeMillis()
         detachKillPkg[view] = pkg
@@ -419,7 +419,7 @@ object LauncherHooks {
     }
 
     /** detach 触发后的真正强杀：1s 同包去重，再交给常驻服务异步结束进程。 */
-    private fun killSwipedPkg(module: XposedModule, ctx: Context?, pkg: String) {
+    private fun killSwipedPkg(module: YukiModule, ctx: Context?, pkg: String) {
         val now = System.currentTimeMillis()
         val dup = pkg == lastSwipeKillPkg && now - lastSwipeKillMs < 1000L
         lastSwipeKillMs = now
@@ -537,7 +537,7 @@ object LauncherHooks {
      * 多为 package-private / protected，仅用 [Class.getMethod]（仅 PUBLIC 方法）无法命中。
      * **所有出口（含取不到）都打印日志**：pkg_extract（成功=path=…、失败=path=none cls=…）。
      */
-    private fun makePkgExtractor(module: XposedModule): (Any?) -> String? {
+    private fun makePkgExtractor(module: YukiModule): (Any?) -> String? {
         return fun(taskView: Any?): String? {
             if (taskView == null) {
                 HookLog.w(module, TAG, "event=pkg_extract path=none reason=null_arg")
@@ -674,7 +674,7 @@ object LauncherHooks {
     }
 
     /** 唯一门控 = 应用列表勾选非空 + 包名命中；实际杀进程交给常驻服务异步执行。 */
-    private fun maybeKillSwipedApp(module: XposedModule, ctx: Context?, pkg: String) {
+    private fun maybeKillSwipedApp(module: YukiModule, ctx: Context?, pkg: String) {
         // ★ 用真实上下文惰性补全服务：安装期 init(null) 若因上下文为空导致 IAM 句柄没取到，
         //   这里会用真实上下文（dismiss 阶段传 TaskView/RecentsView 的 context，removeTask
         //   阶段传服务缓存的桌面 Application Context）重建，避免服务「挂空」。

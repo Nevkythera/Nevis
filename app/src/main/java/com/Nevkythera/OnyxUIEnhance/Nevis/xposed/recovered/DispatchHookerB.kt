@@ -4,7 +4,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.AppDetailInfoHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.FrameworkShadeSinkHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.KeyguardEmergencyHooks
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
  * 【0.2.47 真实分发还原】对应原包两个 R8 synthetic 回调类：
@@ -41,7 +41,7 @@ class DispatchHookerB : XposedInterface.Hooker {
     override fun intercept(chain: XposedInterface.Chain): Any? {
         if (ctorKind == 1) {
             return when (variant) {
-                0 -> KeyguardEmergencyHooks.`install$lambda$3$0`(owner as KeyguardEmergencyHooks, extra as XposedModule, chain)
+                0 -> KeyguardEmergencyHooks.`install$lambda$3$0`(owner as KeyguardEmergencyHooks, extra as YukiModule, chain)
                 else -> null
             }
         }

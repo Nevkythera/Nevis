@@ -4,7 +4,7 @@ import android.content.Context
 import android.graphics.PointF
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.util.Collections
@@ -209,7 +209,7 @@ object LauncherExitAnimHooks {
      * 故它非空即代表旧退出动画仍存活 —— 正是需要冻结位移叠加 / 放行图标层的时刻。
      * 顺带剔除已自然结束（mAnimsStarted=false）的陈旧记录，避免标记长期误判。
      */
-    private fun isParallelActive(module: XposedModule): Boolean {
+    private fun isParallelActive(module: YukiModule): Boolean {
         if (!readBool(module, NevisConfig.KEY_EXIT_ICON_PARALLEL_ANIM)) return false
         if (activeAnims.isEmpty()) return false
         val fStarted = startedFieldRef
@@ -234,7 +234,7 @@ object LauncherExitAnimHooks {
     private val inLaunchSetCurrentAnimation = ThreadLocal.withInitial { false }
 
     /** Launcher 图标动画总门控：关闭时所有退出数值子项按「跟随系统」放行。默认 false。 */
-    private fun launcherAnimMasterOn(module: XposedModule): Boolean =
+    private fun launcherAnimMasterOn(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_LAUNCHER_ICON_ANIM)
 
     /**
@@ -242,19 +242,19 @@ object LauncherExitAnimHooks {
      * hook 全部走原生放行路径——数值虽已存储但不生效，直到打开总门控。
      * 注意：触摸保护 / 图标并行动画是独立布尔开关（走 [readBool]），不受本门控影响。
      */
-    private fun readInt(module: XposedModule, key: String): Int {
+    private fun readInt(module: YukiModule, key: String): Int {
         if (!launcherAnimMasterOn(module)) return -1
         return if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, -1)
         else runCatching { module.getRemotePreferences(PREFS).getInt(key, -1) }.getOrDefault(-1)
     }
 
-    private fun readBool(module: XposedModule, key: String): Boolean =
+    private fun readBool(module: YukiModule, key: String): Boolean =
         if (HookConfigCache.contains(key)) HookConfigCache.getBoolean(key, false)
         else runCatching { module.getRemotePreferences(PREFS).getBoolean(key, false) }.getOrDefault(false)
 
     private fun rateOf(v: Int): Float = if (v < 0) 0f else v.coerceIn(RATE_MIN, RATE_MAX) / 100f
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         // ★ 无条件安装三路 hook：热重载要求闭包不捕获配置，且「全跟随」时也必须装上，
         //   否则从跟随改成自定义后无 hook 可用。
         installXY(module, cl)
@@ -287,7 +287,7 @@ object LauncherExitAnimHooks {
     //   (Object, FloatPropertyCompat, F, F, F, OnAnimationEndListener, DynamicAnimation, Z, F, F)
     //   args[1]=property  args[3]=stiffness  args[4]=damping
     // ==================================================================
-    private fun installXY(module: XposedModule, cl: ClassLoader) {
+    private fun installXY(module: YukiModule, cl: ClassLoader) {
         val flingCls = runCatching { cl.loadClass(CLS_FLING_SPRING) }.getOrNull()
         val rectCls = runCatching { cl.loadClass(CLS_RECT_SPRING) }.getOrNull()
         if (flingCls == null || rectCls == null) {
@@ -393,7 +393,7 @@ object LauncherExitAnimHooks {
     // FlingSpringAnim 仅用于退出动画 X/Y 两条弹簧，命中即目标，不误伤其它 fling。
     // ★ 实时读配置（热重载）。
     // ==================================================================
-    private fun installFlingFriction(module: XposedModule, cl: ClassLoader) {
+    private fun installFlingFriction(module: YukiModule, cl: ClassLoader) {
         val flingCls = runCatching { cl.loadClass(CLS_FLING_SPRING) }.getOrNull()
         if (flingCls == null) {
             HookLog.w(module, TAG, "event=exit_friction result=missing_class")
@@ -435,7 +435,7 @@ object LauncherExitAnimHooks {
     // 缩放的 SpringForce 在该方法体内同步 new + setter（smali 978~992 行）。
     // ★ setter 内实时读配置（热重载关键）。
     // ==================================================================
-    private fun installScale(module: XposedModule, cl: ClassLoader) {
+    private fun installScale(module: YukiModule, cl: ClassLoader) {
         val rectCls = runCatching { cl.loadClass(CLS_RECT_SPRING) }.getOrNull()
         val forceCls = runCatching { cl.loadClass(CLS_SPRING_FORCE) }.getOrNull()
         if (rectCls == null || forceCls == null) {
@@ -471,7 +471,7 @@ object LauncherExitAnimHooks {
     }
 
     private fun hookForceSetter(
-        module: XposedModule,
+        module: YukiModule,
         forceCls: Class<*>,
         name: String,
         label: String,
@@ -513,7 +513,7 @@ object LauncherExitAnimHooks {
     // mHomeAlpha 的当前 ObjectAnimator 改时长。该 factory 仅在上滑回桌面时构造，命中精确。
     // ★ 每次 intercept 内实时读速度倍率（热重载关键）。
     // ==================================================================
-    private fun installSpeed(module: XposedModule, cl: ClassLoader) {
+    private fun installSpeed(module: YukiModule, cl: ClassLoader) {
         val factory = runCatching { cl.loadClass(CLS_HOME_FACTORY) }.getOrNull()
         if (factory == null) {
             HookLog.w(module, TAG, "event=exit_speed result=missing_factory")
@@ -583,7 +583,7 @@ object LauncherExitAnimHooks {
     // 三条弹簧即可继续自然播完：桌面触摸、滑页都不再强制销毁退出动画。
     // 开关关闭时全部原样放行（默认行为完全不变）。开关每次 intercept 实时读（热重载）。
     // ==================================================================
-    private fun installTouchKeep(module: XposedModule, cl: ClassLoader) {
+    private fun installTouchKeep(module: YukiModule, cl: ClassLoader) {
         val rectCls = runCatching { cl.loadClass(CLS_RECT_SPRING) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=exit_touch_keep result=missing_class")
             return
@@ -668,7 +668,7 @@ object LauncherExitAnimHooks {
     //
     // 开关关闭 / 无活动动画 / Dock 图标时，① 仅 proceed，零副作用。
     // ==================================================================
-    private fun installRetarget(module: XposedModule, cl: ClassLoader) {
+    private fun installRetarget(module: YukiModule, cl: ClassLoader) {
         val rectCls = runCatching { cl.loadClass(CLS_RECT_SPRING) }.getOrNull()
         val pagedCls = runCatching { cl.loadClass(CLS_PAGED_VIEW) }.getOrNull()
         val iconCls = runCatching { cl.loadClass(CLS_FLOATING_ICON) }.getOrNull()
@@ -932,7 +932,7 @@ object LauncherExitAnimHooks {
     // （exit 动画 setAnimation 时才会对 FloatingIconView 调用），移除点为 onAnimationEnd；
     // 避免误伤从桌面启动应用等普通场景的 FloatingIconView。
     // ==================================================================
-    private fun installIconKeep(module: XposedModule, cl: ClassLoader) {
+    private fun installIconKeep(module: YukiModule, cl: ClassLoader) {
         val iconCls = runCatching { cl.loadClass(CLS_FLOATING_ICON) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=exit_icon_keep result=missing_class")
             return
@@ -1029,7 +1029,7 @@ object LauncherExitAnimHooks {
     // 做法：设置 forceDestroying 旁路标记 → 反射调用真实 RectFSpringAnim.end() 与
     // FloatingIconView.fastFinish()（此时上面的抑制 hook 因旁路标记放行）→ 复位标记。
     // ==================================================================
-    private fun installForceDestroy(module: XposedModule, cl: ClassLoader) {
+    private fun installForceDestroy(module: YukiModule, cl: ClassLoader) {
         val launcherCls = runCatching { cl.loadClass(CLS_LAUNCHER) }.getOrNull()
         val managerCls = runCatching { cl.loadClass(CLS_STATE_MANAGER) }.getOrNull()
         val stateCls = runCatching { cl.loadClass(CLS_LAUNCHER_STATE) }.getOrNull()
@@ -1194,7 +1194,7 @@ object LauncherExitAnimHooks {
      * 发生在 proceed 内部；若推迟到 proceed 之后（v283 旧做法）则读取时 deltaX 仍叠加着。
      * 逐动画标记而非全局开关，保证「无 app_open 的正常退出滑页」图标照常跟随位移。
      */
-    private fun markParallelBeforeLaunch(module: XposedModule) {
+    private fun markParallelBeforeLaunch(module: YukiModule) {
         if (!readBool(module, NevisConfig.KEY_EXIT_ANIM_TOUCH_KEEP)) return
         if (!readBool(module, NevisConfig.KEY_EXIT_ICON_PARALLEL_ANIM)) return
         synchronized(activeAnims) {
@@ -1207,7 +1207,7 @@ object LauncherExitAnimHooks {
     }
 
     /** 主动销毁所有正在播放的退出动画（窗口 + 图标），绕过抑制。可重复调用（幂等）。 */
-    private fun forceDestroyActive(module: XposedModule, tag: String) {
+    private fun forceDestroyActive(module: YukiModule, tag: String) {
         if (!readBool(module, NevisConfig.KEY_EXIT_ANIM_TOUCH_KEEP)) return
 
         // ★「图标并行动画」子开关：仅对「点击桌面图标打开新应用」这一条链路放行 ——
@@ -1288,7 +1288,7 @@ object LauncherExitAnimHooks {
     //   比直接吞 reapplyState 更安全：不触碰全局状态机的 setState。
     //   非并行 / 非 launch 触发时一律放行，避免影响正常状态切换。
     // ==================================================================
-    private fun installIconLayerKeep(module: XposedModule, cl: ClassLoader) {
+    private fun installIconLayerKeep(module: YukiModule, cl: ClassLoader) {
         val managerCls = runCatching { cl.loadClass(CLS_STATE_MANAGER) }.getOrNull()
         if (managerCls == null) {
             HookLog.w(module, TAG, "event=icon_layer_keep result=manager_class_missing")
@@ -1372,7 +1372,7 @@ object LauncherExitAnimHooks {
     //   isDockIcon()（mOriginalIcon 向上找 Hotseat）。反射拿不到字段/类时按非 Dock 放行，
     //   保证 workspace 图标的跟随不失效。
     // ==================================================================
-    private fun installFadeFollow(module: XposedModule, cl: ClassLoader) {
+    private fun installFadeFollow(module: YukiModule, cl: ClassLoader) {
         val iconCls = runCatching { cl.loadClass(CLS_FLOATING_ICON) }.getOrNull() ?: run {
             HookLog.w(module, TAG, "event=fade_follow result=missing_icon_class")
             return

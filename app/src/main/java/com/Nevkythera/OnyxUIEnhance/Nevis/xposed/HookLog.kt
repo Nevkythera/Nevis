@@ -2,7 +2,6 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.xposed
 
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
-import io.github.libxposed.api.XposedModule
 
 /**
  * Hook 侧统一日志出口 —— 受「关于 / 应用配置 → 详细日志」开关控制。
@@ -19,7 +18,7 @@ import io.github.libxposed.api.XposedModule
  * 开关 `verbose_log` **不在** [NevisConfig.SCOPE_TAGS] 里：它只影响日志、不影响行为，
  * 所以写完立即推远程偏好、无需重载任何作用域；Hook 侧每次输出时实时读取，改完即生效。
  *
- * 日志最终走 [XposedModule.log]，写入 LSPosed 模块日志，便于导出排查。
+ * 日志最终走 [YukiModule.log]，写入 LSPosed 模块日志，便于导出排查。
  */
 object HookLog {
 
@@ -35,7 +34,7 @@ object HookLog {
      * 远程偏好在某些进程是只读实现（读不到 / 读到的还是旧值），不依赖它。
      * 缓存里没有该键时（广播尚未到达的极短窗口）回落远程偏好兜底，读失败按关闭处理。
      */
-    private fun verbose(module: XposedModule): Boolean {
+    private fun verbose(module: YukiModule): Boolean {
         if (HookConfigCache.contains(KEY_VERBOSE)) {
             return HookConfigCache.getBoolean(KEY_VERBOSE, DEF_VERBOSE)
         }
@@ -56,22 +55,22 @@ object HookLog {
      */
     private val VERSION_SUFFIX = " v=" + com.Nevkythera.OnyxUIEnhance.Nevis.BuildConfig.VERSION_CODE
 
-    fun i(module: XposedModule, tag: String, msg: String) {
+    fun i(module: YukiModule, tag: String, msg: String) {
         if (verbose(module)) module.log(Log.INFO, tag, msg + VERSION_SUFFIX)
     }
 
     /** DEBUG：诊断级，仅在「详细日志」开启时输出。 */
-    fun d(module: XposedModule, tag: String, msg: String) {
+    fun d(module: YukiModule, tag: String, msg: String) {
         if (verbose(module)) module.log(Log.DEBUG, tag, msg + VERSION_SUFFIX)
     }
 
     /** WARN：警告，**恒输出**（不看开关）。 */
-    fun w(module: XposedModule, tag: String, msg: String) {
+    fun w(module: YukiModule, tag: String, msg: String) {
         module.log(Log.WARN, tag, msg + VERSION_SUFFIX)
     }
 
     /** ERROR：错误，**恒输出**（不看开关）。 */
-    fun e(module: XposedModule, tag: String, msg: String) {
+    fun e(module: YukiModule, tag: String, msg: String) {
         module.log(Log.ERROR, tag, msg + VERSION_SUFFIX)
     }
 }

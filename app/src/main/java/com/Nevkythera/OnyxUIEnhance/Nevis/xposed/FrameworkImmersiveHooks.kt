@@ -13,7 +13,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.Checks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.DispatchHookerA
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.Results
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 
 /* compiled from: r8-map-id-dc446dd64174a627c6c05ec428d0aa3a1d22508dcee256f6df0f7728017cdd2c */
@@ -37,14 +37,14 @@ class FrameworkImmersiveHooks private constructor() {
         diagW("event=fw_immersive_hit $str enabled=true")
     }
 
-    private fun prefs(module: XposedModule): SharedPreferences? {
+    private fun prefs(module: YukiModule): SharedPreferences? {
         remotePrefs?.let { return it }
         val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
         remotePrefs = p
         return p
     }
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val p = prefs(module)
         if (p == null && !HookConfigCache.contains(KEY_FIX)) return lastEnabled
         val cache = HookConfigCache
@@ -57,7 +57,7 @@ class FrameworkImmersiveHooks private constructor() {
         return enabled
     }
 
-    private fun installConfigReceiver(module: XposedModule) {
+    private fun installConfigReceiver(module: YukiModule) {
         if (receiverInstalled) return
         receiverInstalled = true
         runCatching {
@@ -91,7 +91,7 @@ class FrameworkImmersiveHooks private constructor() {
      * 并对 FORCES_CALLERS 里的调用者做 deoptimize，确保内联不绕过 hook。
      * 回调交给 DispatchHookerA 的 variant 2 分发到 install$lambda$0$2。
      */
-    fun install(module: XposedModule, classLoader: ClassLoader) {
+    fun install(module: YukiModule, classLoader: ClassLoader) {
         if (installed) return
         installed = true
         moduleRef = module
@@ -169,7 +169,7 @@ class FrameworkImmersiveHooks private constructor() {
         @Volatile private var installed = false
         @Volatile private var lastEnabled = false
         @Volatile private var lastHitLogMs = 0L
-        @Volatile private var moduleRef: XposedModule? = null
+        @Volatile private var moduleRef: YukiModule? = null
         @Volatile private var receiverInstalled = false
         @Volatile private var remotePrefs: SharedPreferences? = null
 
@@ -182,7 +182,7 @@ class FrameworkImmersiveHooks private constructor() {
         @Throws(Throwable::class)
         fun `install$lambda$0$2`(
             self: FrameworkImmersiveHooks,
-            module: XposedModule,
+            module: YukiModule,
             method: Method?,
             chain: XposedInterface.Chain,
         ): Any? {

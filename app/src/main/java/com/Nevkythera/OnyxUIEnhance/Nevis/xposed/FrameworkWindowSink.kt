@@ -11,7 +11,7 @@ import android.os.SystemClock
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -250,7 +250,7 @@ object FrameworkWindowSink {
     private const val VISUAL_EPS = 0.002f
 
     @Volatile private var installed = false
-    @Volatile private var moduleRef: XposedModule? = null
+    @Volatile private var moduleRef: YukiModule? = null
 
     // ---- 运行期状态 ----
     @Volatile private var progress = 0f
@@ -444,7 +444,7 @@ object FrameworkWindowSink {
 
     // ---------------------------------------------------------------- install
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
         installed = true
         moduleRef = module
@@ -607,7 +607,7 @@ object FrameworkWindowSink {
      *
      * 因此本 hook 依旧 `chain.proceed()` 原样放行、**绝不读写 args**，壁纸缩放不受任何影响。
      */
-    private fun installSessionHook(module: XposedModule, cl: ClassLoader) {
+    private fun installSessionHook(module: YukiModule, cl: ClassLoader) {
         runCatching {
             val sessionCls = cl.loadClass(CLS_SESSION)
             val m = sessionCls.declaredMethods.firstOrNull {
@@ -646,7 +646,7 @@ object FrameworkWindowSink {
      * 主下发已移到 `driveRunnable`（16ms 自建循环 + 显式 Transaction.apply()）。
      * 这里只保留 WMS / root 引用抓取与配置刷新，成本与 v210 的 refs_only 一致。
      */
-    private fun installLayoutFrameHook(module: XposedModule, cl: ClassLoader) {
+    private fun installLayoutFrameHook(module: YukiModule, cl: ClassLoader) {
         runCatching {
             val root = cl.loadClass(CLS_ROOT)
             val m = root.declaredMethods.firstOrNull {
@@ -680,7 +680,7 @@ object FrameworkWindowSink {
      * 把 SystemUI / 壁纸 / 导航栏 / 输入法全部登记进 targets，导致整个界面被缩、
      * 壁纸缩小露出大黑边。现在**绝不新增目标**，只做白名单叠加。
      */
-    private fun installMatrixHook(module: XposedModule, cl: ClassLoader) {
+    private fun installMatrixHook(module: YukiModule, cl: ClassLoader) {
         runCatching {
             val wsc = cl.loadClass(CLS_WSC)
             val m = wsc.declaredMethods.firstOrNull {
@@ -753,7 +753,7 @@ object FrameworkWindowSink {
      *    绝不阻断进度或渲染链路。v239 的教训正是「hook 没装上却无人察觉」，故此处加重试 +
      *    成功/失败日志 + attempt 计数，实机可直接查 `wsink ams_hook` 确认是否生效。
      */
-    private fun installBroadcastCheckHook(module: XposedModule, cl: ClassLoader) {
+    private fun installBroadcastCheckHook(module: YukiModule, cl: ClassLoader) {
         if (amsHookInstalled) return
         amsHookAttempts++
         runCatching {
@@ -807,7 +807,7 @@ object FrameworkWindowSink {
      * （`fw_sync result=installed src=application attempt=2`），开机早期 AMS 未就绪时
      * 500ms 延迟重试；primary 失败再试原包 getSystemContext() 路径。
      */
-    private fun installProgressReceiver(module: XposedModule) {
+    private fun installProgressReceiver(module: YukiModule) {
         if (receiverInstalled) return
         receiverAttempts++
         val ctx = runCatching {
@@ -877,7 +877,7 @@ object FrameworkWindowSink {
         }
     }
 
-    private fun retryReceiver(module: XposedModule) {
+    private fun retryReceiver(module: YukiModule) {
         if (receiverInstalled || receiverAttempts >= 20) return
         handler.postDelayed({ if (!receiverInstalled) installProgressReceiver(module) }, 500L)
     }

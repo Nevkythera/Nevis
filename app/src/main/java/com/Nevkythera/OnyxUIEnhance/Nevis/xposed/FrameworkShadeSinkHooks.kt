@@ -25,7 +25,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.MathCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.PrefixCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.SchedRunnable
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Constructor
 import java.lang.reflect.Field
 import java.lang.reflect.InvocationHandler
@@ -276,7 +276,7 @@ class FrameworkShadeSinkHooks private constructor() {
         return null
     }
 
-    private fun installReceiver(module: XposedModule) {
+    private fun installReceiver(module: YukiModule) {
         if (receiverInstalled) return
         receiverAttempts++
         var ctx: Context? = null
@@ -361,7 +361,7 @@ class FrameworkShadeSinkHooks private constructor() {
         }
     }
 
-    private fun retryReceiver(module: XposedModule) {
+    private fun retryReceiver(module: YukiModule) {
         if (receiverInstalled || receiverAttempts >= 20) {
             if (!receiverInstalled) NevisLog.w(TAG, "event=shade_sink_fw_recv result=fail reason=retries_exhausted attempt=$receiverAttempts")
             return
@@ -371,7 +371,7 @@ class FrameworkShadeSinkHooks private constructor() {
         }, 500L)
     }
 
-    private fun installSessionHook(module: XposedModule, cl: ClassLoader) {
+    private fun installSessionHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_SESSION) }.getOrNull()
         if (cls == null) {
             NevisLog.w(TAG, "event=shade_sink_fw_hook result=skip reason=session_class_missing")
@@ -395,7 +395,7 @@ class FrameworkShadeSinkHooks private constructor() {
     }
 
     /** v239：短路 AMS 对 ACTION_PROGRESS 广播的 new Throwable() 抓栈。 */
-    private fun installBroadcastCheckHook(module: XposedModule, cl: ClassLoader) {
+    private fun installBroadcastCheckHook(module: YukiModule, cl: ClassLoader) {
         runCatching {
             val ams = cl.loadClass("com.android.server.am.ActivityManagerService")
             val target = ams.declaredMethods.firstOrNull { it.name == "checkBroadcastFromSystem" }
@@ -603,7 +603,7 @@ class FrameworkShadeSinkHooks private constructor() {
 
     private fun remotePrefs(): SharedPreferences? = runCatching { moduleRef?.getRemotePreferences(PREFS) }.getOrNull()
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         if (installed) return
@@ -682,7 +682,7 @@ class FrameworkShadeSinkHooks private constructor() {
         @Volatile private var mSetMatrix: Method? = null
         @Volatile private var mSetPosition: Method? = null
         @Volatile private var mainHandler: Handler? = null
-        @Volatile private var moduleRef: XposedModule? = null
+        @Volatile private var moduleRef: YukiModule? = null
         @Volatile private var pkgFilterAvailable = false
         @Volatile private var receiverAttempts = 0
         @Volatile private var receiverInstalled = false

@@ -22,7 +22,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -397,7 +397,7 @@ object LockScreenHooks {
     private val boolPrefCache = HashMap<String, Pair<Long, Boolean>>()
     private val PREF_TTL_MS = 1000L
 
-    private fun enabled(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun enabled(module: YukiModule, key: String, def: Boolean): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
         boolPrefCache[key]?.let { (t, v) -> if (now - t < PREF_TTL_MS) return v }
         val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
@@ -407,7 +407,7 @@ object LockScreenHooks {
         return v
     }
 
-    private fun intOf(module: XposedModule, key: String, def: Int): Int {
+    private fun intOf(module: YukiModule, key: String, def: Int): Int {
         val now = android.os.SystemClock.uptimeMillis()
         intPrefCache[key]?.let { (t, v) -> if (now - t < PREF_TTL_MS) return v }
         val v = runCatching {
@@ -435,7 +435,7 @@ object LockScreenHooks {
      * 的钩子一并跳过，绝不空转。改配置走「待应用 → 重启作用域」，进程重启后
      * install() 重跑、按新配置重新门控。
      */
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
         val master = prefs?.getBoolean(NevisConfig.KEY_MASTER_SWITCH, true) ?: true
         val doubleTap = master &&
@@ -496,7 +496,7 @@ object LockScreenHooks {
 
     // ---- 1. 双击时钟息屏 ----
 
-    private fun installDoubleTapClockSleep(module: XposedModule, cl: ClassLoader) {
+    private fun installDoubleTapClockSleep(module: YukiModule, cl: ClassLoader) {
         // ★ 落点选择（本次真修复）★：
         //   优先 hook 顶层窗口 NotificationShadeWindowView 自己【重写】的 dispatchTouchEvent。
         //   目标 ROM 的该方法先调 handleDispatchTouchEvent(ev)，返回非 null 就直接 return、不调
@@ -556,7 +556,7 @@ object LockScreenHooks {
      * 单例探测器确保双击两次点击进同一 GestureDetector；listener 内通过 [lastDoubleTapView]
      * 取最近一次分发的 View（仅用于 context / 门控）。
      */
-    private fun feedDoubleTap(module: XposedModule, view: View, ev: MotionEvent) {
+    private fun feedDoubleTap(module: YukiModule, view: View, ev: MotionEvent) {
         ensureInteractiveReceiver(view.context)
 
         // (1) 事件去重：同一 MotionEvent 的多 ViewGroup 分发副本只处理一次。
@@ -718,7 +718,7 @@ object LockScreenHooks {
      *  且异常发生在原生方法体内，导致 SystemUI 反复崩溃 → 框架进入安全模式。故改为「屏幕交互态广播」
      *  推断 dozing：AOD/息屏下设备非交互（isInteractive=false）即视为 dozing，与锁屏时钟门控口径一致，
      *  且对 ROM 原生 dozing 流程零侵入、零崩溃风险。广播接收器在首次拿到 systemui Context 时懒注册一次。 */
-    private fun installDozingTracker(module: XposedModule, cl: ClassLoader) {
+    private fun installDozingTracker(module: YukiModule, cl: ClassLoader) {
         if (dozeTrackInstalled) return
         dozeTrackInstalled = true
         HookLog.i(module, TAG,
@@ -777,7 +777,7 @@ object LockScreenHooks {
      *  这是「是否真正处于锁屏」最可靠的信号——在其它 App 里（keyguard 已解除）为 false，
      *  拉起密码盘 / QS 时仍为 true（keyguard 还在）。配合 dozing，即得到与锁屏时钟完全一致的
      *  显示/隐藏门控（见 [isLockscreen]）。 */
-    private fun installKeyguardStateLs(module: XposedModule, cl: ClassLoader) {
+    private fun installKeyguardStateLs(module: YukiModule, cl: ClassLoader) {
         if (keyguardTrackInstalled) return
         keyguardTrackInstalled = true
         val cls = runCatching { cl.loadClass(CLS_KEYGUARD_STATE_LS) }.getOrNull() ?: run {
@@ -811,7 +811,7 @@ object LockScreenHooks {
 
     // ---- 2. 解锁界面背景：模糊壁纸（跟随上滑）----
 
-    private fun installUnlockBackground(module: XposedModule, cl: ClassLoader) {
+    private fun installUnlockBackground(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_BOUNCER) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found cls=$CLS_BOUNCER label=unlock_bg"
@@ -937,7 +937,7 @@ object LockScreenHooks {
      *
      * 调用时机：inflateView 首帧、show 补试、每帧展开度回调（模糊未接管时逐帧重试直到成功）。
      */
-    private fun ensureBackgroundDecor(module: XposedModule, root: View) {
+    private fun ensureBackgroundDecor(module: YukiModule, root: View) {
         if (!enabled(module, NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false)) {
             // 总开关关闭：任何先前接管都要还原（模糊背景 + 自建遮罩）。
             if (blurDrawables.containsKey(root)) restoreRoot(root)
@@ -974,7 +974,7 @@ object LockScreenHooks {
      *    不复用固定淡入（固定淡入不会跟着手指走，体感是"硬切"）。
      *  两者解耦：遮罩跟随滑动**与模糊子开关无关**（模糊关、仅遮罩开时也要跟着滑动）。
      */
-    private fun onBouncerExpansion(module: XposedModule, bouncer: Any?, expansion: Float) {
+    private fun onBouncerExpansion(module: YukiModule, bouncer: Any?, expansion: Float) {
         if (!enabled(module, NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false)) return
         val root = bouncerRootField?.get(bouncer) as? View ?: return
         val progress = (1f - expansion).coerceIn(0f, 1f)
@@ -1017,7 +1017,7 @@ object LockScreenHooks {
      * 模糊若仍画在 `mRoot.background` 上，半径动画期间视图不再重绘 → 视觉「硬切消失」；
      * 覆盖层由本模块完全掌控生命周期可避免。
      */
-    private fun onBouncerHide(module: XposedModule, bouncer: Any?, stay: Boolean) {
+    private fun onBouncerHide(module: YukiModule, bouncer: Any?, stay: Boolean) {
         val root = bouncerRootField?.get(bouncer) as? View ?: return
         val blur = blurDrawables[root]
         val mask = maskViews[root]
@@ -1088,7 +1088,7 @@ object LockScreenHooks {
 
     /** 收尾：隐藏并移除覆盖层、销毁模糊 Drawable、清本模块按实例缓存。 */
     private fun finishBlurRelease(
-        module: XposedModule,
+        module: YukiModule,
         parent: ViewGroup,
         overlay: View,
         blur: Drawable?,
@@ -1118,7 +1118,7 @@ object LockScreenHooks {
      *    (1 - expansion) —— 跟随手指滑动从 0 渐进到目标值，不复用固定淡入（避免硬切感）。
      *  - 总开关关闭时调用方负责移除（见 [ensureBackgroundDecor] / [removeMask]）。
      */
-    private fun ensureMask(module: XposedModule, root: View) {
+    private fun ensureMask(module: YukiModule, root: View) {
         val vg = root as? ViewGroup ?: return
         var mask = maskViews[root]
         val needCreate = mask == null || mask.parent !== vg
@@ -1143,14 +1143,14 @@ object LockScreenHooks {
     }
 
     /** 解锁界面背景遮罩染色浓度（0~100，默认 50，受上层「不透明度」门控）。 */
-    private fun monetConcentration(module: XposedModule): Int {
+    private fun monetConcentration(module: YukiModule): Int {
         val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull() ?: return 50
         return runCatching { p.getInt(NevisConfig.KEY_UNLOCK_BG_MONET_CONCENTRATION, 50) }
             .getOrDefault(50).coerceIn(0, 100)
     }
 
     /** 遮罩基础不透明度 = 配置「不透明度」/100（100% = 完全压暗，0% = 透出壁纸）。 */
-    private fun maskBaseAlpha(module: XposedModule): Float {
+    private fun maskBaseAlpha(module: YukiModule): Float {
         val op = intOf(module, NevisConfig.KEY_UNLOCK_BG_OPACITY, 100).coerceIn(0, 100)
         return (op / 100f).coerceIn(0f, 1f)
     }
@@ -1179,7 +1179,7 @@ object LockScreenHooks {
      * 不会误伤其它界面。AOD / 锁屏首页（KEYGUARD `$2`）不受影响。
      * 总开关关闭时不接管（运行期 [applyBouncerScrimState] 直接交还 ROM）。
      */
-    private fun installBouncerScrimState(module: XposedModule, cl: ClassLoader) {
+    private fun installBouncerScrimState(module: YukiModule, cl: ClassLoader) {
         val base = runCatching { cl.loadClass(CLS_SCRIM_STATE) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found " +
@@ -1243,7 +1243,7 @@ object LockScreenHooks {
      * 总开关关闭时不接管，直接交还 ROM 原生遮罩（不修改任何 alpha）。
      */
     private fun applyBouncerScrimState(
-        module: XposedModule,
+        module: YukiModule,
         state: Any?,
         fFrontAlpha: Field,
         fBehindAlpha: Field,
@@ -1291,7 +1291,7 @@ object LockScreenHooks {
      *   behind 遮罩始终维持配置值；只改 behind / lerp 基准，不碰 front alpha，
      *   AOD 原生黑遮不受影响。
      */
-    private fun installWallpaperScrimTakeover(module: XposedModule, cl: ClassLoader) {
+    private fun installWallpaperScrimTakeover(module: YukiModule, cl: ClassLoader) {
         // 锁定 ScrimState 类与 KEYGUARD 枚举实例（唯一身份，不依赖合成类名）。
         val stateCls = runCatching { cl.loadClass(CLS_SCRIM_STATE) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
@@ -1346,7 +1346,7 @@ object LockScreenHooks {
      * ★ 252 注：本 hook 只负责 UNLOCKED / BUBBLE 分支的 lerp 基准，最终值仍由
      *   [installWallpaperScrimFinal] 兜底（见 252 章节）；两者都是改目标值，不逐帧抢写。
      */
-    private fun installWallpaperScrimBase(module: XposedModule, cl: ClassLoader) {
+    private fun installWallpaperScrimBase(module: YukiModule, cl: ClassLoader) {
         val ctrlCls = runCatching { cl.loadClass(CLS_SCRIM_CTRL) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found cls=$CLS_SCRIM_CTRL label=wallpaper_scrim_base")
@@ -1421,7 +1421,7 @@ object LockScreenHooks {
      * 只改 behind（字段 + View alpha），不碰 `mInFrontAlpha`：AOD 原生黑遮、
      * bouncer 自建遮罩层、解锁后的界面全部保持 ROM 原样。
      */
-    private fun installWallpaperScrimFinal(module: XposedModule, cl: ClassLoader) {
+    private fun installWallpaperScrimFinal(module: YukiModule, cl: ClassLoader) {
         val ctrlCls = runCatching { cl.loadClass(CLS_SCRIM_CTRL) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found " +
@@ -1582,7 +1582,7 @@ object LockScreenHooks {
      * 只在 [install] 期调用一次，结果整体写入 [scrimManagedStates]，运行期只读。
      * 用「按名反射 + 字段扫描」而非硬编码合成类名（`ScrimState$2` 等），避免 ROM 差异导致漏纳。
      */
-    private fun collectManagedScrimStates(module: XposedModule, cl: ClassLoader): Set<Any> {
+    private fun collectManagedScrimStates(module: YukiModule, cl: ClassLoader): Set<Any> {
         val stateCls = runCatching { cl.loadClass(CLS_SCRIM_STATE) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found " +
@@ -1647,7 +1647,7 @@ object LockScreenHooks {
         isManagedScrimState(state) || isDozing || isScreenOff()
 
     /** 锁屏壁纸遮罩不透明度：-1=跟随系统，0~100 绝对值（越高越暗）。 */
-    private fun lockscreenScrimOpacity(module: XposedModule): Int {
+    private fun lockscreenScrimOpacity(module: YukiModule): Int {
         val schema = readSchema(module)
         val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
             ?: return if (schema >= NevisConfig.SCHEMA_VERSION_CURRENT) -1 else 0
@@ -1662,7 +1662,7 @@ object LockScreenHooks {
      * （「跟随系统」哨兵为 0）；= [NevisConfig.SCHEMA_VERSION_CURRENT] 表示已统一为 -1。
      * 用于 Hook 侧在升级过渡期按旧/新两套语义解释同一个 raw 值，防止数值错位。
      */
-    private fun readSchema(module: XposedModule): Int {
+    private fun readSchema(module: YukiModule): Int {
         val v = if (HookConfigCache.contains(NevisConfig.PREFS_SCHEMA_VERSION)) {
             HookConfigCache.getInt(NevisConfig.PREFS_SCHEMA_VERSION, 0)
         } else {
@@ -1677,7 +1677,7 @@ object LockScreenHooks {
      * [concentration] 0% = 纯中性（黑/白），100% = 完全呈现带种子色相的莫奈染色目标。
      * 默认 50%（系统平衡档）：既保留莫奈色调，又不至于过艳。取色器不可用（深色/浅色兜底）。
      */
-    private fun pastelScrimColor(module: XposedModule, ctx: Context, concentration: Int): Int {
+    private fun pastelScrimColor(module: YukiModule, ctx: Context, concentration: Int): Int {
         val dark = isDark(ctx)
         val pal = runCatching { QsColorEngine.build(resolveSeed(module, ctx), dark) }.getOrNull()
             ?: return if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
@@ -1687,7 +1687,7 @@ object LockScreenHooks {
     }
 
     /** 种子解析（与 MonetQSHooks 同口径）：自定义源优先，否则取 ROM 当前 accent1_600。 */
-    private fun resolveSeed(module: XposedModule, ctx: Context): Int {
+    private fun resolveSeed(module: YukiModule, ctx: Context): Int {
         val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
         if (p != null &&
             p.getInt(NevisConfig.KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM) ==
@@ -1735,7 +1735,7 @@ object LockScreenHooks {
      * 修复：proceed 之后（flags 已按状态算完），若**模糊壁纸开启**，
      * 从 `mLpChanged.flags` 清除 FLAG_SECURE。仅模糊需要它，其它情况不动窗口隐私标志。
      */
-    private fun installSecureFlagStrip(module: XposedModule, cl: ClassLoader) {
+    private fun installSecureFlagStrip(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_SHADE_WINDOW_CTRL) }.getOrNull() ?: run {
             HookLog.w(module, TAG,
                 "event=lockscreen_install result=skip reason=class_not_found " +
@@ -1793,7 +1793,7 @@ object LockScreenHooks {
      * 维护 [qsExpansion]，供「双击时钟息屏」判定 QS 面板是否展开。
      * 类/方法缺失只 skip，不影响其他功能。
      */
-    private fun installQsExpansionTracker(module: XposedModule, cl: ClassLoader) {
+    private fun installQsExpansionTracker(module: YukiModule, cl: ClassLoader) {
         if (qsTrackerInstalled) return
         qsTrackerInstalled = true
         val cls = runCatching { cl.loadClass(CLS_PANEL_VIEW_CTRL) }.getOrNull() ?: return
@@ -1831,7 +1831,7 @@ object LockScreenHooks {
      *   首页只到状态栏高度，下拉通知后远超阈值，据此可靠区分。
      * 类/方法缺失只 skip，不影响其他功能。
      */
-    private fun installPanelExpansionTracker(module: XposedModule, cl: ClassLoader) {
+    private fun installPanelExpansionTracker(module: YukiModule, cl: ClassLoader) {
         if (panelExpTrackerInstalled) return
         panelExpTrackerInstalled = true
         val cls = runCatching { cl.loadClass(CLS_PANEL_VIEW_BASE) }.getOrNull()
@@ -1867,7 +1867,7 @@ object LockScreenHooks {
      * 与 `installUnlockBackground` 内的展开度钩子解耦——即使「解锁界面背景不透明度」总开关
      * 关闭，只要锁屏壁纸遮罩优化开启，本钩子也保证展开度被追踪，壁纸遮罩才能跟随上滑淡出。
      */
-    private fun installBouncerExpansionTracker(module: XposedModule, cl: ClassLoader) {
+    private fun installBouncerExpansionTracker(module: YukiModule, cl: ClassLoader) {
         if (bouncerExpInstalled) return
         bouncerExpInstalled = true
         val cls = runCatching { cl.loadClass(CLS_BOUNCER) }.getOrNull() ?: return

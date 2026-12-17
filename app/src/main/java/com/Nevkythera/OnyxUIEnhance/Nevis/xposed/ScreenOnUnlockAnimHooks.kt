@@ -14,7 +14,7 @@ import android.view.animation.TranslateAnimation
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
 
 /**
@@ -87,7 +87,7 @@ object ScreenOnUnlockAnimHooks {
     private var fNextAppTransitionType: Field? = null
     private var fNextAppTransitionFlags: Field? = null
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
         runCatching {
             val cls = cl.loadClass("com.android.server.wm.AppTransition")
@@ -122,27 +122,27 @@ object ScreenOnUnlockAnimHooks {
     // ------------------------------------------------------------ 配置读取（hot reload）
 
     /** 每次转场实时读配置：缓存优先（含广播推送），远程偏好兜底。 */
-    private fun readBool(module: XposedModule, key: String, def: Boolean): Boolean {
+    private fun readBool(module: YukiModule, key: String, def: Boolean): Boolean {
         if (HookConfigCache.contains(key)) return HookConfigCache.getBoolean(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getBoolean(key, def)
         }.getOrDefault(def)
     }
 
-    private fun readInt(module: XposedModule, key: String, def: Int): Int {
+    private fun readInt(module: YukiModule, key: String, def: Int): Int {
         if (HookConfigCache.contains(key)) return HookConfigCache.getInt(key, def)
         return runCatching {
             module.getRemotePreferences(NevisConfig.PREFS_NAME).getInt(key, def)
         }.getOrDefault(def)
     }
 
-    private fun switchOn(module: XposedModule): Boolean =
+    private fun switchOn(module: YukiModule): Boolean =
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_CUSTOM_SCREEN_ON_UNLOCK_ANIM, false)
 
     // ------------------------------------------------------------ 拦截主体
 
-    private fun handle(module: XposedModule, chain: XposedInterface.Chain): Any? {
+    private fun handle(module: YukiModule, chain: XposedInterface.Chain): Any? {
         // 恒先 proceed 执行原方法（框架内部已有异常保护），后续任何判断失败都返回原生，fail-safe。
         val original = chain.proceed()
         return try {
@@ -273,7 +273,7 @@ object ScreenOnUnlockAnimHooks {
      *        false=旋转落下档(preset=1)，缺省回落到中性基准。su_ 值始终优先覆盖。
      */
     private fun buildAnimation(
-        module: XposedModule,
+        module: YukiModule,
         rtl: Boolean,
         screenW: Int,
         screenH: Int,

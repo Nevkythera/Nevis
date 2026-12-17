@@ -5,7 +5,7 @@ import android.os.SystemClock
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
 import java.lang.reflect.Field
 import java.lang.reflect.Method
@@ -140,7 +140,7 @@ object StatusBarDarkIconHooks {
     @Volatile private var dispatcherRef: WeakReference<Any>? = null
     @Volatile private var applyIconTint: Method? = null
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         // 三条链路各自独立降级：任何一条装不上都不影响其它链路，也不影响 SystemUI 启动。
         installSingleTone(module, cl)
         installDualTone(module, cl)
@@ -149,7 +149,7 @@ object StatusBarDarkIconHooks {
 
     // ------------------------------------------------------------ 单色链路
 
-    private fun installSingleTone(module: XposedModule, cl: ClassLoader) {
+    private fun installSingleTone(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_DISPATCHER) }.getOrNull() ?: run {
             HookLog.w(
                 module, TAG,
@@ -207,7 +207,7 @@ object StatusBarDarkIconHooks {
     }
 
     /** 244：撤销把 `applyDarkIntensity(F)` 内联进动画调用者的编译结果。 */
-    private fun deoptimizeIntensityCallers(module: XposedModule, cl: ClassLoader) {
+    private fun deoptimizeIntensityCallers(module: YukiModule, cl: ClassLoader) {
         runCatching {
             val c = cl.loadClass(CLS_LIGHT_BAR)
             runCatching {
@@ -224,7 +224,7 @@ object StatusBarDarkIconHooks {
     }
 
     /** 每次明暗回调都重新判定：开关可热切换，不需要重启 SystemUI 即可开/关。 */
-    private fun syncTint(module: XposedModule, self: Any, field: Field) {
+    private fun syncTint(module: YukiModule, self: Any, field: Field) {
         syncConfig(module)
         val cur = runCatching { field.getInt(self) }.getOrNull() ?: return
         if (cachedMaster && cachedEnabled) {
@@ -241,7 +241,7 @@ object StatusBarDarkIconHooks {
 
     // ------------------------------------------------------------ 双色链路（getter / 信号 / 运营商）
 
-    private fun installDualTone(module: XposedModule, cl: ClassLoader) {
+    private fun installDualTone(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_DUAL_TONE) }.getOrNull() ?: run {
             HookLog.w(
                 module, TAG,
@@ -298,7 +298,7 @@ object StatusBarDarkIconHooks {
     }
 
     /** 撤销 ART 把 DualToneHandler getter 内联进各 onDarkChanged 的编译结果。 */
-    private fun deoptimizeCallers(module: XposedModule, cl: ClassLoader) {
+    private fun deoptimizeCallers(module: YukiModule, cl: ClassLoader) {
         for (name in CALLER_CLASSES) {
             runCatching {
                 val c = cl.loadClass(name)
@@ -315,7 +315,7 @@ object StatusBarDarkIconHooks {
 
     // ------------------------------------------------------------ 电池链路
 
-    private fun installBatteryChain(module: XposedModule, cl: ClassLoader) {
+    private fun installBatteryChain(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_BATTERY) }.getOrNull() ?: run {
             HookLog.w(
                 module, TAG,
@@ -498,12 +498,12 @@ object StatusBarDarkIconHooks {
     // ------------------------------------------------------------ 配置
 
     /** 统一判定：总开关 + 本功能开关，带 50ms TTL 缓存避免同一帧重复读 remote prefs。 */
-    private fun shouldBlack(module: XposedModule): Boolean {
+    private fun shouldBlack(module: YukiModule): Boolean {
         syncConfig(module)
         return cachedMaster && cachedEnabled
     }
 
-    private fun syncConfig(module: XposedModule) {
+    private fun syncConfig(module: YukiModule) {
         val now = SystemClock.uptimeMillis()
         if (lastSync != 0L && now - lastSync < CONFIG_TTL_MS) return
         lastSync = now
@@ -532,7 +532,7 @@ object StatusBarDarkIconHooks {
     }
 
     /** 反射调用 DarkIconDispatcherImpl.applyIconTint()，立即重新分发 tint。 */
-    private fun requestRedistribute(module: XposedModule) {
+    private fun requestRedistribute(module: YukiModule) {
         val self = dispatcherRef?.get() ?: return
         val m = applyIconTint ?: return
         runCatching { m.invoke(self) }.onFailure {

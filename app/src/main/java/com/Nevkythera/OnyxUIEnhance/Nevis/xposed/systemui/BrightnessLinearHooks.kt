@@ -3,7 +3,7 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import kotlin.math.roundToInt
 
 /**
@@ -46,7 +46,7 @@ object BrightnessLinearHooks {
     private const val PREFS = NevisConfig.PREFS_NAME
     private const val GAMMA_SPACE_MAX = 65535f
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_BRIGHTNESS_UTILS) }.getOrNull() ?: run {
             HookLog.w(
                 module, TAG,
@@ -115,7 +115,7 @@ object BrightnessLinearHooks {
     }
 
     /** 总开关 + 功能开关，实时读取；读不到偏好按关闭处理（不改变 ROM 行为）。 */
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull() ?: return false
         if (!prefs.getBoolean(NevisConfig.KEY_MASTER_SWITCH, true)) return false
         return prefs.getBoolean(NevisConfig.KEY_BRIGHTNESS_LINEAR, false)

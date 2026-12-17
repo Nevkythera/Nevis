@@ -7,7 +7,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.ArrayCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.Checks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.DispatchHookerB
 import io.github.libxposed.api.XposedInterface
-import io.github.libxposed.api.XposedModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Method
 import java.util.Collections
 import java.util.WeakHashMap
@@ -36,7 +36,7 @@ class KeyguardEmergencyHooks private constructor() {
         }
     }
 
-    private fun enforceHide(module: XposedModule, view: View) {
+    private fun enforceHide(module: YukiModule, view: View) {
         var parent: Any? = view.parent
         var eca: View? = null
         var inTarget = false
@@ -75,7 +75,7 @@ class KeyguardEmergencyHooks private constructor() {
         }
     }
 
-    private fun switchOn(module: XposedModule): Boolean {
+    private fun switchOn(module: YukiModule): Boolean {
         val cache = HookConfigCache
         val master = if (cache.contains(KEY_MASTER)) {
             cache.getBoolean(KEY_MASTER, true)
@@ -92,7 +92,7 @@ class KeyguardEmergencyHooks private constructor() {
         }
     }
 
-    fun install(module: XposedModule, cl: ClassLoader) {
+    fun install(module: YukiModule, cl: ClassLoader) {
         Checks.f(module, "module")
         Checks.f(cl, "cl")
         val cls = runCatching { cl.loadClass(CLS_BUTTON) }.getOrNull()
@@ -157,7 +157,7 @@ class KeyguardEmergencyHooks private constructor() {
         @Throws(Throwable::class)
         fun `install$lambda$3$0`(
             self: KeyguardEmergencyHooks,
-            module: XposedModule,
+            module: YukiModule,
             chain: XposedInterface.Chain,
         ): Any? {
             Checks.f(chain, "chain")
