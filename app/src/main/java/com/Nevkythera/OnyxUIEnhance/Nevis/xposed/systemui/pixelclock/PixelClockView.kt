@@ -12,12 +12,13 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.text.format.DateFormat
 import android.view.View
 import android.view.animation.Interpolator
 import android.view.animation.PathInterpolator
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.MonetColors
-import com.Nevkythera.OnyxUIEnhance.Nevis.util.RomMonetBridge
 import java.util.Calendar
 
 /**
@@ -177,6 +178,12 @@ class PixelClockView private constructor(
          * 冒号自身仍取窄 advance（cW≈0.35×dW）。
          */
         private const val CHAR_GAP_RATIO = 0.08f
+        /**
+         * ★ 通知态（单行 HH:MM）字符边距★：用户要求「通知态间隔收紧约一半」，
+         * 但展开态田字格边距要保持不变，故不复用 [CHAR_GAP_RATIO]，单独取约一半值。
+         * 展开态仍用 CHAR_GAP_RATIO，两者独立，互不干扰。
+         */
+        private const val COMPACT_CHAR_GAP_RATIO = 0.04f
 
         /**
          * ★ AOD 过渡「物理位移+缩放」★（对齐 COE applyTarget 的 translation+scale 动画）。
@@ -185,6 +192,15 @@ class PixelClockView private constructor(
          * 全部相对量，零绝对 dp/px。
          */
         private const val AOD_LARGE_Y_OFFSET_RATIO = 0.025f
+        /**
+         * ★ COE AOD 四角炸开（NumOverlapClockView.prepareFrame dozing 分支）★
+         * COE: f8 = fMax3 × 0.25（垂直）、f9 = fMax2 × 0.10（水平）；
+         * 时十(0)上移 f8、时个(1)右移 f9、分十(3)左移 f9、分个(4)下移 f8（冒号不动）。
+         * 逐数字方向各异，无法用外层统一 geo 表达，故在坐标层按 dozeGeom 逐帧插值——
+         * 与外层缩放/位移同源、同步、首帧尾帧零跳变。仅 LARGE(stacked) 态生效。
+         */
+        private const val AOD_BURST_VERTICAL_RATIO = 0.25f
+        private const val AOD_BURST_HORIZONTAL_RATIO = 0.10f
         /** 缩放锚点（时钟区域视觉中心）的纵向比例：LARGE 田字格中心 / COMPACT 单行中心。 */
         private const val DOZE_PIVOT_Y_LARGE = 0.30f
         private const val DOZE_PIVOT_Y_COMPACT = 0.15f
@@ -342,8 +358,20 @@ class PixelClockView private constructor(
     private var clockSecondColor = Color.WHITE
     /** COE strokeColor = clockColor(seed, tone90)：AOD 描边层专用色。 */
     private var clockStrokeColor = Color.WHITE
-    /** COE wallpaper seed：从壁纸主色取色相，按 tone 派生深浅两档（真正的莫奈色）。 */
+    /** 莫奈种子（跟随系统主题色，QS 同款）：派生深浅两档字色。变量名沿用历史，非壁纸色。 */
     private var wallpaperSeed = MonetColors.DEFAULT_SEED
+    /** 上次派生字色时的明暗档（对齐 QS paletteDark，变更才重算）。 */
+    private var lastDarkText = false
+
+    // ★ 取色链路对齐 QS「莫奈取色优化」(MonetQSHooks.resolveSeed) ★
+    // 只读系统已生效的 android:color/system_accent1_600（系统主题色，ROM Monet 跑过一轮的结果），
+    // 与 ROM 当前显示同步；绝不读壁纸（动态壁纸取不到主色会失败）。id 永久缓存 + 色值 2s TTL。
+    private var seedSource: Int = 0 /* NevisConfig.SEED_SOURCE_ROM */
+    private var customSeed: Int = MonetColors.DEFAULT_SEED
+    @Volatile private var accentColorId = 0
+    @Volatile private var lastAccentColor = 0
+    @Volatile private var lastAccentResolveMs = 0L
+
     private var wallpaperListener: WallpaperManager.OnColorsChangedListener? = null
     /**
      * ★ AOD 防烧屏位移★：像素偏移由实测字号按描边宽度推导（纯相对、零绝对 dp），
@@ -648,13 +676,26 @@ class PixelClockView private constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
+        // ★ 对齐 QS「莫奈取色优化」的惰性重读机制（对应 MonetQSHooks.paletteForGate）★
+        // QS 每次下拉面板（refreshAll）都会 resolveSeed（2s TTL 去重），种子变了才重建色板；
+        // 时钟的对应高频事件就是 onDraw：每次绘制惰性重读一次、变更才重算字色。
+        // 这样开机早期兜底默认蓝后，只要时钟还在绘制，系统色一生效就会在 TTL 到期后自动追上。
+        syncSeedLikeQs()
         val text = timeDigits()
 
         // ★ AOD↔亮屏 GPU 过渡★：动画运行期若两张稳态纹理就绪，只做两次 GPU drawBitmap
         // 交叉淡化，主线程零 drawText/shaping/DST_OUT —— 过渡卡顿根治（前几轮只砍字体轴
         // shaping 无效，因逐字形 drawText 每帧仍在跑）。纹理缺失/OOM 时自动回退下方逐帧路径。
         val anim = dozeAnimator
-        if (anim != null && anim.isRunning && dozeLitTex != null && dozeAodTex != null) {
+        // ★ AOD 四角炸开与纹理 crossfade 互斥★：
+        //   crossfade 要求 lit/aod 两纹理「几何相同、只颜色不同」，炸开却让 aod 态四角位移
+        //   （逐数字方向各异），两纹理几何不同 → crossfade 会重影。COE 原生就是逐帧
+        //   Frame.interpolate 实现炸开过渡的，故 OVERLAP 风格过渡改走下方逐帧轻量路径
+        //   （过渡期保留 DST_OUT 挖空，AOD 细线条不退回实心色块），炸开随 dozeGeom 平滑无跳变。
+        //   SIMPLE 风格无逐数字炸开，两纹理几何相同，继续用 crossfade 的零 drawText 优化。
+        if (style == Style.SIMPLE && anim != null && anim.isRunning &&
+            dozeLitTex != null && dozeAodTex != null
+        ) {
             val fade = dozeFade.coerceIn(0f, 1f)
             val g = dozeGeom.coerceIn(0f, 1f)
             // ★ 连贯物理位移+缩放（对齐 COE applyTarget 的 translation+scale）★
@@ -1056,13 +1097,26 @@ class PixelClockView private constructor(
         val rowGap = base * LARGE_ROW_GAP_RATIO * largeScale
         val row1X0 = cx - row1Total / 2f
         val row2X0 = cx - row2Total / 2f
-        fun oneTrim(ch: Char, isTens: Boolean): Float =
-            if (ch == '1') (if (isTens) 0.045f else 0.01f) * largeTs else 0f
+        // ★ 数字墨迹中心对齐格子中心★（用户诉求：第一行两个 1 分别对齐自己的中心点）
+        // drawText 以 advance 左端为锚点（textAlign=LEFT）。数字字形（尤其 '1'）的墨迹
+        // 在 advance 框内并不居中：硬编码 oneTrim(十位0.045/个位0.01)让两个相同的 '1'
+        // 偏移不同 → 各自中心不对齐、同一行看起来歪。改为实测当前字号/字体轴下的墨迹框，
+        // 令墨迹中心 = 格子中心：trim = advanceW/2 - inkLeft - inkWidth/2。
+        // 仅对 '1' 施加（其余数字 advance≈ink 宽、本就接近居中，避免无谓抖动）。
+        // 全部相对实测尺寸推导，零绝对 dp/px。
+        val inkRect = android.graphics.Rect()
+        fun centeredTrim(ch: Char, advanceW: Float): Float {
+            if (ch != '1') return 0f
+            paint.getTextBounds(ch.toString(), 0, 1, inkRect)
+            val inkLeft = inkRect.left.toFloat()
+            val inkW = inkRect.width().toFloat()
+            return advanceW / 2f - inkLeft - inkW / 2f
+        }
         val largeTargets = arrayOf(
-            GlyphTarget(row1X0 + oneTrim(chars[0], true), largeTop, largeScale, 1f),
-            GlyphTarget(row1X0 + w0 + largeCharGap + oneTrim(chars[1], false), largeTop, largeScale, 1f),
-            GlyphTarget(row2X0 + oneTrim(chars[2], true), largeTop + rowGap, largeScale, 1f),
-            GlyphTarget(row2X0 + w2 + largeCharGap + oneTrim(chars[3], false), largeTop + rowGap, largeScale, 1f)
+            GlyphTarget(row1X0 + centeredTrim(chars[0], w0), largeTop, largeScale, 1f),
+            GlyphTarget(row1X0 + w0 + largeCharGap + centeredTrim(chars[1], w1), largeTop, largeScale, 1f),
+            GlyphTarget(row2X0 + centeredTrim(chars[2], w2), largeTop + rowGap, largeScale, 1f),
+            GlyphTarget(row2X0 + w2 + largeCharGap + centeredTrim(chars[3], w3), largeTop + rowGap, largeScale, 1f)
         )
         val largeColon = GlyphTarget(cx, largeTop + rowGap * 0.5f, largeScale, 0f)
 
@@ -1076,10 +1130,10 @@ class PixelClockView private constructor(
             width * lerp(COMPACT_TOP_OFFSET_RATIO, COMPACT_AOD_TOP_OFFSET_RATIO, dz) + by
         val dW = paint.measureText("0")
         val cW = dW * 0.35f
-        // ★ 标准边距同等处理★：4 数字 + 冒号共用同一段正边距（相对实测单字宽），
-        // 消除此前冒号两侧单独放大间距造成的冒号左侧大空白；每字符一视同仁，
-        // 对齐 OVERLAP 堆叠每字符 ink + 2×density 的等边距口径。冒号仍用窄 advance。
-        val charGap = dW * CHAR_GAP_RATIO
+        // ★ 通知态间隔收紧★：每行 4 数字 + 冒号共用一段正边距，用独立的
+        // [COMPACT_CHAR_GAP_RATIO]（约为展开态 CHAR_GAP_RATIO 的一半），使单行 HH:MM
+        // 更紧凑；展开态仍用 CHAR_GAP_RATIO，互不影响。冒号仍用窄 advance。
+        val charGap = dW * COMPACT_CHAR_GAP_RATIO
         val xs = FloatArray(5)
         var curX = compactLeft
         for (i in 0..4) {
@@ -1252,19 +1306,30 @@ class PixelClockView private constructor(
         val anchorX = largeCx - rowW / 2f
         // 右列（时个位 idx1、分个位 idx4）额外下沉 skewY → 左列偏上、右列偏下的错落。
         val skewY = STACK_SKEW_Y_RATIO * fMax3
+        // ★★ COE AOD 四角炸开（prepareFrame dozing 分支）★★
+        // COE: dozing 时 f8 = fMax3×0.25、f9 = fMax2×0.10，四角向外错位：
+        //   时十(0) y-=f8（上）、时个(1) x+=f9（右）、分十(3) x-=f9（左）、分个(4) y+=f8（下）。
+        // burst = dozeGeom（ClockMotion 插值的 0→1），与外层 geo 缩放/位移同一插值量，
+        // 故炸开与缩放/淡化严格同步、首帧尾帧零跳变。只加到 LARGE 目标 sx/sy，
+        // 经 sceneProgress 的 lerp 到 COMPACT 目标（lx/ly，不炸开）时自动衰减——对齐 COE
+        // 「仅 stacked 态炸开」语义。
+        // 位移全部相对 fMax2/fMax3（纯相对、零绝对 dp），跨 dpi 一致。
+        val burst = dozeGeom.coerceIn(0f, 1f)
+        val burstY = fMax3 * AOD_BURST_VERTICAL_RATIO * burst
+        val burstX = fMax2 * AOD_BURST_HORIZONTAL_RATIO * burst
         val sx = floatArrayOf(
-            anchorX + fMax2 / 2f,
-            anchorX + shiftX + fMax2 / 2f,
-            largeCx,
-            anchorX + fMax2 / 2f,
-            anchorX + shiftX + fMax2 / 2f
+            anchorX + fMax2 / 2f,                       // 0 时十：x 不动
+            anchorX + shiftX + fMax2 / 2f + burstX,    // 1 时个：右移 f9
+            largeCx,                                     // 2 冒号：不动
+            anchorX + fMax2 / 2f - burstX,              // 3 分十：左移 f9
+            anchorX + shiftX + fMax2 / 2f               // 4 分个：x 不动
         )
         val sy = floatArrayOf(
-            stackTop + fMax3 / 2f,
-            stackTop + fMax3 / 2f + skewY,
-            stackTop + rowH / 2f,
-            stackTop + fMax3 / 2f + shiftY,
-            stackTop + fMax3 / 2f + shiftY + skewY
+            stackTop + fMax3 / 2f - burstY,             // 0 时十：上移 f8
+            stackTop + fMax3 / 2f + skewY,              // 1 时个：y 不动
+            stackTop + rowH / 2f,                        // 2 冒号：不动
+            stackTop + fMax3 / 2f + shiftY,             // 3 分十：y 不动
+            stackTop + fMax3 / 2f + shiftY + skewY + burstY // 4 分个：下移 f8
         )
         val sa = floatArrayOf(1f, 1f, 0f, 1f, 1f)  // 大钟隐藏冒号
 
@@ -1399,11 +1464,8 @@ class PixelClockView private constructor(
                 paint.alpha = (255f * a * fade).toInt().coerceIn(0, 255)
                 canvas.drawText(digits, i, 1, textX[i], baselineArr[i], paint)
 
-                // ★ 过渡卡顿根治★：字形间的 DST_OUT 编织挖空笔会强制 GPU 为每次挖空
-                // 做离屏合成（本时钟每帧 ~6 次挖空 drawText）。此前多轮只减字体轴 shaping
-                // 无效，因为 shaping 只是 CPU 侧小头，真正的大头是 DST_OUT 离屏合成。
-                // 过渡动画的 750ms 内（simple=true）跳过挖空笔，只保留字形/颜色/位移交叉
-                // 淡化，稳态（doze=0/1）仍走完整 COE 编织路径 → 稳态视觉完全不变。
+                // simple=true 为历史轻量过渡开关（会跳过 DST_OUT 挖空令 AOD 细线条
+                // 退回实心色块），现已不再启用；AOD→亮屏过渡同样走完整 COE 编织路径。
                 if (simple) continue
                 paint.blendMode = BlendMode.DST_OUT
                 paint.style = Paint.Style.FILL_AND_STROKE
@@ -1420,47 +1482,27 @@ class PixelClockView private constructor(
 
         // COE drawDigits 的 doze 淡化用第二路 f2（前 300ms 线性），几何仍用第一路 dozeGeom。
         val doze = dozeFade
-        // ★ 过渡卡顿根治★：doze 动画运行期走「轻量过渡绘制」——
-        //   1) 跳过字形间 DST_OUT 挖空笔（见 drawDigits 的 simple 分支）；
-        //   2) 跳过 AOD 描边层之上的嵌套 saveLayer(aodMaskPaint) 挖空层（本例最贵的一层）。
-        // 稳态（doze=0 亮屏 / doze=1 AOD）动画不运行，逐字走完整 COE 编织 + 空心描边，视觉零变化。
-        // 用户连续多轮反馈「过渡严重卡顿」却对字体轴优化无感，正说明瓶颈在 GPU 离屏合成而非 shaping。
-        // 栅格化稳态纹理时必须走完整 COE 编织路径（即便动画正在运行），
-        // 否则纹理会退化成轻量过渡画面，动画期看到的将是没有编织的假稳态。
-        val transitioning = !rasterizingTexture && dozeAnimator?.isRunning == true
-        // ★ 卡顿修复★：层贡献 epsilon 阈值。稳态只画一层，过渡交叉期才画两层。
-        // 此前用 doze>0 / doze<1，只要处于 ValueAnimator 中间态（即使 doze=0.001 或
-        // 0.999）都同时画 3 个 saveLayer（AOD 描边 + AOD 挖空 + 亮屏）→ 每帧 3 次
-        // 离屏合成。改为：贡献 <1% 的层直接跳过，稳态单层、仅真正交叉期双层。
+        // ★ AOD→亮屏过渡保留挖空★：此前 transitioning 分支用 simple=true 跳过所有
+        // DST_OUT 挖空笔与 saveLayer(aodMaskPaint)，结果 AOD 下被裁切成的细线条在
+        // 过渡瞬间被取消裁剪、恢复成整块实心色块。现过渡期与稳态统一走完整 COE
+        // 编织路径：AOD 层始终是「描边实心 + DST_OUT 内部挖空」的空心线条，
+        // 再与亮屏实心层交叉淡化，线条→实心的变化连续且不冒出色块。
+        // 层贡献 epsilon 阈值：贡献 <1% 的层直接跳过，稳态单层、仅真正交叉期双层。
         val LAYER_EPS = 0.01f
-        if (transitioning) {
-            // ★ 轻量过渡路径★：动画运行期完全不建 saveLayer 离屏缓冲。
-            // DST_OUT 挖空笔已在 simple 分支全部跳过，层间隔离失去意义；两层直接在
-            // 主 canvas 上按 alpha 交叉淡化即可（裁剪由 layer 外的字形 ink 自然约束，
-            // 绘制内容本就落在该区域，无层外溢出风险）。这样过渡期每帧 0 次
-            // saveLayer / 0 次 DST_OUT 合成，只剩 ~10 次普通 drawText，彻底消除掉帧。
-            // AOD 空心描边效果在动画结束后（稳态 doze=1）由下方完整路径恢复。
-            if (doze > LAYER_EPS) drawDigits(z = true, z2 = false, doze = doze, simple = true)
-            if (doze < 1f - LAYER_EPS) drawDigits(z = false, z2 = false, doze = doze, simple = true)
-        } else {
-            // 稳态：完整 COE 编织路径（DST_OUT 挖空 + AOD 空心描边），视觉零变化。
-            // AOD 层（doze>EPS）：第一遍描边实心 + 第二遍 DST_OUT 挖空 → 空心描边数字。
-            if (doze > LAYER_EPS) {
-                val sc1 = canvas.saveLayer(layer, null)
-                drawDigits(z = true, z2 = false, doze = doze, simple = false)
-                if (doze > 0.25f) {
-                    val sc2 = canvas.saveLayer(layer, aodMaskPaint)
-                    drawDigits(z = true, z2 = true, doze = doze, simple = false)
-                    canvas.restoreToCount(sc2)
-                }
-                canvas.restoreToCount(sc1)
-            }
-            // 亮屏层（doze<1-EPS）：彩色实心。
-            if (doze < 1f - LAYER_EPS) {
-                val sc3 = canvas.saveLayer(layer, null)
-                drawDigits(z = false, z2 = false, doze = doze, simple = false)
-                canvas.restoreToCount(sc3)
-            }
+        // AOD 层（doze>EPS）：第一遍描边实心 + 第二遍 DST_OUT 挖空 → 空心描边数字。
+        if (doze > LAYER_EPS) {
+            val sc1 = canvas.saveLayer(layer, null)
+            drawDigits(z = true, z2 = false, doze = doze, simple = false)
+            val sc2 = canvas.saveLayer(layer, aodMaskPaint)
+            drawDigits(z = true, z2 = true, doze = doze, simple = false)
+            canvas.restoreToCount(sc2)
+            canvas.restoreToCount(sc1)
+        }
+        // 亮屏层（doze<1-EPS）：彩色实心。
+        if (doze < 1f - LAYER_EPS) {
+            val sc3 = canvas.saveLayer(layer, null)
+            drawDigits(z = false, z2 = false, doze = doze, simple = false)
+            canvas.restoreToCount(sc3)
         }
 
         paint.blendMode = null
@@ -1518,32 +1560,82 @@ class PixelClockView private constructor(
     }
 
     /**
-     * 读取壁纸主色作为莫奈种子（COE readWallpaper 口径：
-     * WallpaperManager.getWallpaperColors(FLAG_LOCK) → getPrimaryColor）。
-     * 失败时回退到 RomMonetBridge 的 ROM 口径取色，最终 DEFAULT_SEED 兜底。
+     * 解析莫奈种子 —— 与 QS「莫奈取色优化」(MonetQSHooks.resolveSeed) **完全同款**链路。
+     *
+     * ★ 关键（用户要求）：跟随系统主题色，**绝不读壁纸**。
+     *   旧实现在 ROM 源读 accent 失败时会 fallthrough 到 WallpaperManager 壁纸主色，
+     *   WALLPAPER 源更是直接读壁纸 —— 动态壁纸时 `getWallpaperColors` 取不到主色 → 取色失败。
+     *   现与 QS 对齐：只有 CUSTOM 源用自定义种子；其余一律读系统已生效的
+     *   `android:color/system_accent1_600`（系统 Monet 跑过一轮的结果，跟随系统主题色），
+     *   读不到就用 [NevisConfig.DEFAULT_SEED] 兜底。accent 色值带 2s TTL、资源 id 永久缓存。
      */
-    private fun readWallpaperSeed(): Int {
-        val wm = runCatching { WallpaperManager.getInstance(context) }.getOrNull()
-        if (wm != null) {
-            val colors: WallpaperColors? = runCatching {
-                wm.getWallpaperColors(WallpaperManager.FLAG_LOCK)
-                    ?: wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM)
-            }.getOrNull()
-            val primary = colors?.primaryColor
-            if (primary != null) return primary.toArgb()
-        }
-        return runCatching { RomMonetBridge.resolveSeed(context, 0, 0).seed }
-            .getOrDefault(MonetColors.DEFAULT_SEED)
+    private fun resolveSeed(): Int {
+        if (seedSource == NevisConfig.SEED_SOURCE_CUSTOM && customSeed != 0) return customSeed
+        // ROM / WALLPAPER 源：一律跟随系统主题色（QS 同款），不再读壁纸。
+        return readSystemAccentSeed() ?: NevisConfig.DEFAULT_SEED
     }
 
-    /** 用当前壁纸种子 + 明暗模式刷新错落染色。 */
+    /** QS 同款：读系统已生效的 accent1_600（id 永久缓存 + 色值 2s TTL）。 */
+    private fun readSystemAccentSeed(): Int? = runCatching {
+        var id = accentColorId
+        if (id == 0) {
+            id = context.resources.getIdentifier("system_accent1_600", "color", "android")
+            accentColorId = id
+        }
+        if (id == 0) return null
+        val now = SystemClock.uptimeMillis()
+        var c = lastAccentColor
+        if (c == 0 || now - lastAccentResolveMs >= 2000L) {
+            c = context.getColor(id)
+            lastAccentColor = c
+            lastAccentResolveMs = now
+        }
+        c
+    }.getOrNull()
+
+    /** 由 Hook 层注入种子源配置（与 QS 共用 KEY_SEED_SOURCE / KEY_CUSTOM_SEED）。 */
+    fun setSeedSource(source: Int, custom: Int) {
+        val changed = seedSource != source || customSeed != custom
+        seedSource = source
+        customSeed = custom
+        if (changed) applyMonetColors()
+    }
+
+    /** 用当前种子 + 明暗模式刷新错落染色（配置注入 / 壁纸事件时显式重算）。 */
     private fun applyMonetColors() {
-        wallpaperSeed = readWallpaperSeed()
+        wallpaperSeed = resolveSeed()
+        lastDarkText = supportsDarkText
         deriveClockColors(wallpaperSeed, supportsDarkText)
         invalidate()
     }
 
-    /** 安装壁纸颜色变化监听（COE wallpaperListener），随 View 生命周期注册/注销。 */
+    /**
+     * ★★★ 与 QS「莫奈取色优化」完全同构的惰性重读（对齐 MonetQSHooks.paletteForGate）★★★
+     *
+     * QS 的机制是「事件驱动 + 惰性重读 + 变更检测」，没有定时器：
+     *   1. 每次下拉面板（refreshAll）都会调 resolveSeed（2s TTL 去重，高频下每 2s 才真读一次）；
+     *   2. paletteForGate 比对 paletteSeed/paletteDark，变了才重建色板；
+     *   3. 因此开机早期兜底默认蓝后，用户下一次下拉就能追上生效后的系统主题色。
+     *
+     * 时钟完全照搬这套机制，只是把触发事件从「下拉面板」换成「时钟绘制 onDraw」：
+     *   - resolveSeed() 与 QS 同款（读 system_accent1_600、id 永久缓存、色值 2s TTL、兜底蓝）；
+     *   - 比对 wallpaperSeed/lastDarkText，变了才 deriveClockColors 重算字色（≈QS 重建色板）。
+     * 这样只要时钟还在绘制，系统色一生效（TTL 到期后）就自动追上，无需任何定时器补读。
+     *
+     * 注意：读不到 accent 时 resolveSeed 返回 DEFAULT_SEED 且不写缓存，等 Monet 生效后
+     * 下一次重读即可拿到真值；自定义种子源固定，比对相等自然跳过，无需特判。
+     */
+    private fun syncSeedLikeQs() {
+        val fresh = resolveSeed()
+        val dark = supportsDarkText
+        if (fresh == wallpaperSeed && dark == lastDarkText) return
+        wallpaperSeed = fresh
+        lastDarkText = dark
+        deriveClockColors(fresh, dark)
+        // 纹理 key 含字色，下一帧自动重建；这里不 invalidate，避免 onDraw 内递归重绘。
+    }
+
+    /** 安装颜色变化监听：仅作重读系统主题色的触发信号（不读壁纸色），随 View 生命周期注册/注销。 */
     fun attachWallpaperListener() {
         if (wallpaperListener != null) return
         val wm = runCatching { WallpaperManager.getInstance(context) }.getOrNull() ?: return
@@ -1558,13 +1650,12 @@ class PixelClockView private constructor(
         runCatching { wm.addOnColorsChangedListener(listener, Handler(Looper.getMainLooper())) }
     }
 
-    /** 接收系统色板：supportsDarkText 决定深/浅字档；种子色仍以壁纸为准。 */
+    /** 接收系统色板：supportsDarkText 决定深/浅字档；种子色跟随系统主题色（resolveSeed）。 */
     fun setClockPalette(palette: IntArray, darkText: Boolean) {
         clockPalette = palette.copyOf()
-        val darkChanged = supportsDarkText != darkText
         supportsDarkText = darkText
-        // 系统色板可达时可作为壁纸读取失败之外的补充种子（取其中彩度最高色）。
-        if (darkChanged) deriveClockColors(wallpaperSeed, darkText)
+        // 字色重算统一交给 onDraw 的 syncSeedLikeQs（比对 lastDarkText 变更才重算），
+        // 与 QS「变更检测」同构，避免此处与惰性重读双重逻辑。
         invalidate()
     }
 
@@ -1601,7 +1692,10 @@ class PixelClockView private constructor(
             // 纹理由 rasterizeDozeTextures 内部临时改写 dozeGeom/dozeFade 为 0/1 后恢复，
             // 不影响 fromGeom/fromFade 的连续性。View 未测量好时该函数直接返回，
             // onDraw 自动回退逐帧路径，行为与改动前一致。
-            rasterizeDozeTextures(timeDigits())
+            // ★ OVERLAP 不栅格化★：AOD 四角炸开让 aod 态几何不同于 lit 态，crossfade 会重影；
+            //   且 onDraw 已限定只有 SIMPLE 走纹理路径。OVERLAP 走逐帧轻量路径（不卡），
+            //   栅格化纯属浪费，故跳过。
+            if (style == Style.SIMPLE) rasterizeDozeTextures(timeDigits())
             ValueAnimator.ofFloat(0f, 1f).apply {
                 duration = DOZE_MOVE_DURATION_MS
                 interpolator = android.view.animation.LinearInterpolator()
@@ -1664,10 +1758,9 @@ class PixelClockView private constructor(
     }
 
     fun setClockTextColor(@Suppress("UNUSED_PARAMETER") color: Int) {
-        // AOD 莫奈取色：ROM 在 AOD 态经 ClockPlugin.setTextColor() 传入的常是「AOD 强调色」
-        // （本机为绿色），此前直接拿它当种子派生，会覆盖壁纸莫奈种子 → AOD 空心描边变绿，
-        // 与亮屏的壁纸莫奈色脱节。用户要求 AOD 也跟随莫奈取色，故始终以壁纸种子派生，
-        // 忽略传入的 AOD 固定色。壁纸种子在 init/applyMonetColors 时已从 lock 壁纸读取。
+        // AOD 莫奈取色：ROM 经 ClockPlugin.setTextColor() 传入的常是「AOD 强调色」（本机为绿色），
+        // 直接拿它当种子会让 AOD 空心描边变绿、与亮屏脱节。用户要求 AOD 跟随系统主题色，
+        // 故始终用 resolveSeed 得到的系统主题色种子派生，忽略传入的 AOD 固定色。
         deriveClockColors(wallpaperSeed, supportsDarkText)
         invalidate()
     }
@@ -1693,6 +1786,8 @@ class PixelClockView private constructor(
      */
     fun timeTick() {
         updateBurnInOffset()
+        // 种子重读已与 QS 同构：挂在 onDraw 的 syncSeedLikeQs（事件驱动 + 2s TTL），
+        // 不再单独定时器补读；此处的 invalidate 会让 onDraw 走一次惰性重读。
         invalidate()
     }
 

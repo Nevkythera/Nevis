@@ -1,5 +1,10 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis
 
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIcon
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIconButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewText
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.animPreviewColors
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.previewBlockTextStyle
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -31,9 +36,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +57,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.Nevkythera.OnyxUIEnhance.Nevis.ChangeNav.EXTRA_HIGHLIGHT_KEY
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.DraftStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -86,58 +87,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/**
- * 「亮屏解锁进入应用界面动画」三级页（系统界面 → 自定义界面转场动画 → 本页；hook 在 system_server）。
- *
- * ## 场景
- * 亮屏状态下解锁（Keyguard going away，transit 20/21），下方应用窗口从自定义「起点」放大到
- * 原生落点。与跨 Activity 动画(transit 6/7)、整屏旋转、CSE 参考项目的进桌面逐图标动画物理隔离。
- *
- * ## 动画语义（单段：只调起点，落点固定原生）
- * 落点与销毁动画后的窗口位置一致（原生 0,0,100%,0°,100%），确保连贯性，
- * 只需修改动画起点。因此本页只有一组「起点」参数，落点不提供任何调节项：
- *  - 位移 / 旋转 / 缩放 / 不透明度：起点可调 → 落点固定原生；
- *  - 贝塞尔曲线 + 时长：控制这段「起点 → 原生」的运动节奏。
- * 参数与其他两个动画功能同构（KEY_SU_* / su_ 前缀），hook 侧 ScreenOnUnlockAnimHooks 实时读取。
- *
- * ## 配置结构
- * 数值子项与 ConfigStore 解耦：编辑只改页面草稿 [DraftStore]，预览实时跟随；
- * 底部「应用/撤销」FAB 才把草稿直写 committed，hook 实时读、立即生效。
- * 预设 0=MIUI 界面放大（默认，放大淡入），预设 1=系统默认（空白槽位，hook 放行原生）。
- */
-class ScreenOnUnlockAnimActivity : ComponentActivity() {
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        val highlightKey = intent.getStringExtra(EXTRA_HIGHLIGHT_KEY)
-
-        setContent {
-            NevisScaffold(config = config) {
-                ScreenOnUnlockAnimPage(
-                    config = config,
-                    highlightKey = highlightKey,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, ScreenOnUnlockAnimActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/** 亮屏解锁动画页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun ScreenOnUnlockAnimScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        ScreenOnUnlockAnimPage(config = config, highlightKey = highlightKey, onBack = onBack)
     }
 }
 
@@ -481,7 +436,8 @@ private fun UnlockEnterPreview(get: (String) -> Int) {
     val screenShape = RoundedCornerShape(10.dp)
     // 容器底色 + 轮次切换 scrim 共用同一莫奈色：浅/深色模式自动适配。scrim 取容器同色后，
     //   淡入到不透明时整块容器（含四周 padding）被完全盖满，四周不再有遗漏边框。
-    val previewContainerColor = MaterialTheme.colorScheme.surfaceContainer
+    val pc = animPreviewColors()
+    val previewContainerColor = pc.container
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -516,14 +472,14 @@ private fun UnlockEnterPreview(get: (String) -> Int) {
                     Modifier.fillMaxSize().offset(x = fgX.dp, y = fgY.dp).graphicsLayer {
                         transformOrigin = anchor
                         alpha = fgA * outOfScreenScrim; scaleX = fgS; scaleY = fgS; rotationZ = fgRot
-                    }.background(MaterialTheme.colorScheme.primary, screenShape),
+                    }.background(pc.primary, screenShape),
                 )
             }
             // 屏幕内容层（裁剪到虚线框）：落点底色 + 应用窗口，超出虚线框的部分被裁掉。
             // 按设计要求移除中心说明文案，仅保留色块与本次聚焦的锚点标记。
             Box(
                 Modifier.size(width = screenW, height = screenH).clip(screenShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    .background(pc.container),
                 contentAlignment = Alignment.Center,
             ) {
                 // 应用窗口：从起点放大/淡入到原生落点；transformOrigin=锚点，随后整体位移。
@@ -531,11 +487,11 @@ private fun UnlockEnterPreview(get: (String) -> Int) {
                     Modifier.fillMaxSize().offset(x = fgX.dp, y = fgY.dp).graphicsLayer {
                         transformOrigin = anchor
                         alpha = fgA; scaleX = fgS; scaleY = fgS; rotationZ = fgRot
-                    }.background(MaterialTheme.colorScheme.primary),
+                    }.background(pc.primary),
                 )
             }
             // 屏幕外框虚线（颜色在 drawBehind 之外读取，draw lambda 非 @Composable）
-            val outlineColor = MaterialTheme.colorScheme.outline
+            val outlineColor = pc.outline
             Box(Modifier.size(width = screenW, height = screenH).drawBehind {
                 drawRoundRect(
                     color = outlineColor,
@@ -551,8 +507,8 @@ private fun UnlockEnterPreview(get: (String) -> Int) {
                     x = fgX.dp + screenW * (pivotXf - 0.5f),
                     y = fgY.dp + screenH * (pivotYf - 0.5f),
                 ).size(13.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape)
+                    .background(pc.primary)
+                    .border(2.dp, pc.onPrimary, CircleShape)
             )
         }
         // 轮次切换遮罩：挂到无 padding 的 wrapper 层，matchParentSize 覆盖整块动画预览区（含四周 padding），
@@ -578,19 +534,19 @@ private fun UnlockEnterPreview(get: (String) -> Int) {
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                IconButton(onClick = { playing = !playing }) {
-                    Icon(
+                PreviewIconButton(onClick = { playing = !playing }) {
+                    PreviewIcon(
                         painter = painterResourceCompat(id = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
                         contentDescription = if (playing) pauseLabel else playLabel,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = pc.iconTint,
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = { landscape = !landscape }) {
-                    Icon(
+                PreviewIconButton(onClick = { landscape = !landscape }) {
+                    PreviewIcon(
                         painter = painterResourceCompat(id = R.drawable.ic_screen_rotation),
                         contentDescription = rotateLabel,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = pc.iconTint,
                         modifier = Modifier.size(20.dp),
                     )
                 }

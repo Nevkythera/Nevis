@@ -42,24 +42,62 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.PendingChange
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.PendingStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
+import io.github.suqi8.coui.kmp.basic.Badge
+import io.github.suqi8.coui.kmp.basic.BadgeDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 「具体改动」折叠卡片 —— 重启菜单与 `PendingScopesActivity` 共用。
  *
  * - **默认折叠**，只占一行；点按头部才展开，再点收起（[AnimatedVisibility] 做展开 / 收起）。
- * - 头部是一整块**带背景的按钮**（[Surface] + secondaryContainer 底色），不是纯文字按钮；
- *   右侧只留旋转箭头，不再显示「展开 / 收起」文字。
+ * - 头部是一整块**带背景的按钮**（M3E：Surface + secondaryContainer；COUI：官方 [Card]，
+ *   自带 ColorOS 17 按压反馈），不是纯文字按钮；右侧只留旋转箭头，不再显示「展开 / 收起」文字。
  * - 展开后逐条列出 pending 区里的改动：**配置名称 + 改动前→改动后**（如 关闭→开启、
  *   75px→150px），以便对比前后差异。
  * - 数据自给自足：内部读 [PendingStore.tick]，拨动开关后清单会立刻刷新，
  *   名称来自 [NevisConfig.CONFIG_LABELS]，漏登记的键兜底显示键名，不会整项消失。
+ *
+ * ## 双主题
+ * - M3E：Surface / Text / Icon / MaterialTheme 角色色（原实现）。
+ * - COUI：官方 [Card]（按压反馈）+ [CouiText]（`COUITheme.textStyles`）+ [CouiIcon]
+ *   + [HorizontalDivider] + [Badge] 数字胶囊 + `COUITheme.colorScheme` 语义色，
+ *   不使用任何 Material3 控件 / 角色色。
  */
 @Composable
 fun PendingChangesCard(
     modifier: Modifier = Modifier,
     /** 点击某条展开的具体改动时的回调（参数为配置键）；为空则整行不可点。 */
     onChangeClick: ((String) -> Unit)? = null,
+) {
+    // ★ 左右间距必须对齐同页的标准卡片组（SplicedColumnGroup）：
+    //   COUI 标准卡片左右 16dp（Card + CardListGroup / HighlightSwitchCard 同款），
+    //   M3E 标准卡片左右 8dp（SegmentedColumn contentPadding）。此前调用处固定 8dp，
+    //   COUI 下这张自定义卡片比标准卡片宽出一截（缩进更少）。把间距内置到组件，
+    //   按主题选值，调用处只管纵向间距即可，永远与标准卡片左右对齐。
+    val isCoui = LocalAppUiStyle.current == AppUiStyle.COUI
+    val alignedModifier = modifier.padding(
+        horizontal = if (isCoui) 16.dp else 8.dp,
+    )
+    if (isCoui) {
+        PendingChangesCardCoui(modifier = alignedModifier, onChangeClick = onChangeClick)
+    } else {
+        PendingChangesCardM3e(modifier = alignedModifier, onChangeClick = onChangeClick)
+    }
+}
+
+/** COUI 17 版「具体改动」折叠卡片：全部使用 COUI 官方控件与色板。 */
+@Composable
+private fun PendingChangesCardCoui(
+    modifier: Modifier,
+    onChangeClick: ((String) -> Unit)?,
 ) {
     val context = LocalContext.current
     val tick = PendingStore.tick.value
@@ -68,7 +106,136 @@ fun PendingChangesCard(
     }
     if (changes.isEmpty()) return
 
-    // 默认折叠：点击才展开 / 缩回。
+    var expanded by remember { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "pending_changes_arrow",
+    )
+    val cs = COUITheme.colorScheme
+    val ts = COUITheme.textStyles
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(
+            color = cs.containerThemeHalftone,
+            contentColor = cs.labelPrimary,
+        ),
+        onClick = { expanded = !expanded },
+        insideMargin = androidx.compose.foundation.layout.PaddingValues(
+            horizontal = 12.dp, vertical = 10.dp
+        ),
+    ) {
+        // 头部：数字徽标 + 标题 / 数量 + 旋转箭头。整行点按由 Card 的 onClick 承担（官方按压反馈）。
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Badge(
+                count = changes.size,
+                colors = BadgeDefaults.badgeColors(
+                    containerColor = cs.primary,
+                    contentColor = cs.onPrimary,
+                    strokeColor = androidx.compose.ui.graphics.Color.Transparent,
+                ),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                CouiText(
+                    text = stringResource(R.string.pending_changes_title),
+                    style = ts.headlineXS,
+                    color = cs.labelPrimary,
+                )
+                CouiText(
+                    text = stringResource(R.string.pending_changes_count, changes.size),
+                    style = ts.bodyS,
+                    color = cs.labelSecondary,
+                )
+            }
+            Spacer(Modifier.width(4.dp))
+            CouiIcon(
+                painter = painterResourceCompat(R.drawable.arrow_forward_ios),
+                contentDescription = null,
+                tint = cs.labelTertiary,
+                modifier = Modifier.size(18.dp).rotate(arrowRotation),
+            )
+        }
+
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Column(modifier = Modifier.padding(top = 6.dp)) {
+                changes.forEachIndexed { index, change ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                            color = cs.divider,
+                        )
+                    }
+                    val rowClickable = onChangeClick != null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (rowClickable) {
+                                    Modifier.clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onChangeClick.invoke(change.key) }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 4.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(6.dp).clip(CircleShape).background(cs.primary),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        CouiText(
+                            text = change.labelRes?.let { stringResource(it) } ?: change.key,
+                            style = ts.bodyM,
+                            color = cs.labelPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        CouiText(
+                            text = formatChangePair(change.key, change.oldValue, change.value),
+                            style = ts.bodyXL,
+                            color = cs.primary,
+                        )
+                        if (rowClickable) {
+                            Spacer(Modifier.width(8.dp))
+                            CouiIcon(
+                                painter = painterResourceCompat(R.drawable.arrow_forward_ios),
+                                contentDescription = null,
+                                tint = cs.labelTertiary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** M3E 版「具体改动」折叠卡片（原实现，保持不变）。 */
+@Composable
+private fun PendingChangesCardM3e(
+    modifier: Modifier,
+    onChangeClick: ((String) -> Unit)?,
+) {
+    val context = LocalContext.current
+    val tick = PendingStore.tick.value
+    val changes = remember(tick) {
+        PendingStore.changes(XposedRepo.getInstance(context))
+    }
+    if (changes.isEmpty()) return
+
     var expanded by remember { mutableStateOf(false) }
     val arrowRotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
@@ -82,7 +249,6 @@ fun PendingChangesCard(
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            // 头部按钮：整块带背景，点按切换展开 / 收起。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -186,7 +352,6 @@ fun PendingChangesCard(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
-                            // 可点跳转：右侧加一个轻量箭头提示「点了能过去」。
                             if (rowClickable) {
                                 Spacer(Modifier.width(8.dp))
                                 Icon(

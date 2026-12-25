@@ -34,7 +34,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.ValueIndicator
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Slider as CouiSlider
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.clipWithShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.pressRadiusPulseTrigger
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.rememberPressRadiusPulse
@@ -121,6 +128,43 @@ fun SliderWidget(
                 showInput = false
             },
         )
+    }
+
+    // ── COUI 17 分支（对齐 CSE）：裸 BasicComponent + COUI Slider ──
+    // 作为同一个 CardListGroup item 的两行直接铺在外层卡片内，圆角/分割线/按下反馈由外层统一提供；
+    // 数值指示器并入标题行右端，点击弹 Nevis 的 ValueInputDialog（保留 raw/display 映射）。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        Column {
+            BasicComponent(
+                modifier = modifier,
+                title = title,
+                summary = description,
+                enabled = enabled,
+                endActions = {
+                    CouiText(
+                        text = valueText,
+                        color = COUITheme.colorScheme.labelSecondary.copy(alpha = alpha),
+                        style = COUITheme.textStyles.bodyS,
+                    )
+                },
+                onClick = if (valueEditable) { { showInput = true } } else null,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+            ) {
+                CouiSlider(
+                    value = value,
+                    onValueChange = onValueChange,
+                    onValueChangeFinished = onValueChangeFinished,
+                    valueRange = valueRange,
+                    steps = 0,
+                    enabled = enabled,
+                )
+            }
+        }
+        return
     }
 
     Column(
@@ -213,48 +257,24 @@ private fun ValueInputDialog(
 ) {
     var text by remember { mutableStateOf(formatNumber(initial)) }
 
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text(stringResource(R.string.value_input_hint)) },
-                    keyboardOptions = KeyboardOptions(
-                        // 允许负值（如位移）时用文本键盘（数字键盘没有负号）；否则用小数数字键盘。
-                        keyboardType = if (range.start < 0f) KeyboardType.Text else KeyboardType.Decimal,
-                    ),
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.dialog_cancel))
-                    }
-                    TextButton(
-                        onClick = { text.trim().toFloatOrNull()?.let(onConfirm) },
-                    ) {
-                        Text(stringResource(R.string.dialog_confirm))
-                    }
-                }
-            }
-        }
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        negative = NevisDialogButton(stringResource(R.string.dialog_cancel), onDismiss),
+        positive = NevisDialogButton(
+            stringResource(R.string.dialog_confirm),
+            { text.trim().toFloatOrNull()?.let(onConfirm) },
+            recommended = true,
+        ),
+    ) {
+        NevisDialogTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            label = stringResource(R.string.value_input_hint),
+            // 允许负值（如位移）时用文本键盘（数字键盘没有负号）；否则用小数数字键盘。
+            keyboardType = if (range.start < 0f) KeyboardType.Text else KeyboardType.Decimal,
+        )
     }
 }
 

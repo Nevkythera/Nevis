@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
+import io.github.suqi8.coui.kmp.basic.FloatingActionButton as CouiFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,6 +31,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 编辑态操作集合：由页面把「应用 / 撤销更改」两个动作交给 [NevisPage]，
@@ -84,53 +89,110 @@ fun BoxScope.EditActionFabs(
     // ★ 二次确认：点击只记录待执行动作，确认后才真正 apply / revert。
     var pending by remember { mutableStateOf<PendingEdit?>(null) }
 
+    // ★ COUI：两个 FAB 走官方实现，与 NevisPage 的返回顶部 / 停止 FAB 完全同款。
+    //   - 官方 FAB 的 clickable 保点击有效、couiTouchMotion 保橡皮筋跟手，切勿再用
+    //     自定义 pointerInput 包装（CouiFabWithBoundsClick 从实现起就是坏的，已删除）。
+    //   - material=false + shadowElevation=0：Nevis 未提供 LocalMaterialBackdrop，且
+    //     Android 11 无 runtime shader，官方材质层 / Oplus 阴影会绘制异常导致 FAB 不可见；
+    //     关掉特效后退化为官方形状 + 官方色板的纯绘制，稳定可见。
+    val isCoui = LocalAppUiStyle.current == AppUiStyle.COUI
+
     // 撤销更改（应用左侧）：与 AppTopBar 重启菜单同款图标（refresh）。
     //   alpha/scale 直接绑定 appearProgress：p=0 完全透明且缩为 0（隐藏），p=1 正常。
-    FloatingActionButton(
-        modifier = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(end = 16.dp, bottom = 16.dp)
-            .graphicsLayer {
-                val p = appearProgress.value
-                alpha = p
-                scaleX = p
-                scaleY = p
-                transformOrigin = TransformOrigin.Center
-                translationX = revertOffsetX.value.toPx()
-            },
-        onClick = { pending = PendingEdit.REVERT },
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Icon(
-            painter = painterResource(id = R.drawable.refresh),
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-        )
+    val revertModifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = 16.dp, bottom = 16.dp)
+        .graphicsLayer {
+            val p = appearProgress.value
+            alpha = p
+            scaleX = p
+            scaleY = p
+            transformOrigin = TransformOrigin.Center
+            translationX = revertOffsetX.value.toPx()
+        }
+    if (isCoui) {
+        CouiFloatingActionButton(
+            modifier = revertModifier,
+            onClick = { pending = PendingEdit.REVERT },
+            // ★★★ 显隐/命中交给官方 visible：dirty=false 时 interactive=false 且动画结束后
+            //   真正退出组合、不参与命中；不再靠外部 alpha/scale 常驻组合（那会让隐藏态 FAB
+            //   盖住同槽位下层 FAB 抢点击/拖拽）。enabled 恒 true：取色稳定、pointerInput 不 dispose。
+            visible = actions.dirty,
+            enabled = true,
+            containerColor = COUITheme.colorScheme.primary,
+            contentColor = COUITheme.colorScheme.onPrimary,
+            material = false,
+            shadowElevation = 0.dp,
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.refresh),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                // ★ COUI FAB 提供的是 COUI 的 LocalContentColor，M3 的 Icon 读的是 M3 的
+                //   LocalContentColor，两者不互通 → 必须显式 tint 才能与 contentColor 统一。
+                tint = COUITheme.colorScheme.onPrimary,
+            )
+        }
+    } else {
+        FloatingActionButton(
+            modifier = revertModifier,
+            onClick = { pending = PendingEdit.REVERT },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.refresh),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 
     // 应用（✓）：主强调色。
-    FloatingActionButton(
-        modifier = Modifier
-            .align(Alignment.BottomEnd)
-            .padding(end = 16.dp, bottom = 16.dp)
-            .graphicsLayer {
-                val p = appearProgress.value
-                alpha = p
-                scaleX = p
-                scaleY = p
-                transformOrigin = TransformOrigin.Center
-                translationX = applyOffsetX.value.toPx()
-            },
-        onClick = { pending = PendingEdit.APPLY },
-        containerColor = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Icon(
-            painter = painterResource(id = R.drawable.check),
-            contentDescription = null,
-            modifier = Modifier.size(24.dp),
-        )
+    val applyModifier = Modifier
+        .align(Alignment.BottomEnd)
+        .padding(end = 16.dp, bottom = 16.dp)
+        .graphicsLayer {
+            val p = appearProgress.value
+            alpha = p
+            scaleX = p
+            scaleY = p
+            transformOrigin = TransformOrigin.Center
+            translationX = applyOffsetX.value.toPx()
+        }
+    if (isCoui) {
+        CouiFloatingActionButton(
+            modifier = applyModifier,
+            onClick = { pending = PendingEdit.APPLY },
+            // ★★★ 同撤销 FAB：visible 控制显隐/命中，enabled 恒 true 保取色与拖拽稳定。
+            visible = actions.dirty,
+            enabled = true,
+            containerColor = COUITheme.colorScheme.primary,
+            contentColor = COUITheme.colorScheme.onPrimary,
+            material = false,
+            shadowElevation = 0.dp,
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.check),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                // ★ 显式 tint 统一到 COUI contentColor（跨 LocalContentColor 体系）。
+                tint = COUITheme.colorScheme.onPrimary,
+            )
+        }
+    } else {
+        FloatingActionButton(
+            modifier = applyModifier,
+            onClick = { pending = PendingEdit.APPLY },
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ) {
+            Icon(
+                painter = painterResource(id = R.drawable.check),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+            )
+        }
     }
 
     // 二次确认对话框：确认后执行对应动作并关闭，取消仅关闭。
@@ -157,45 +219,15 @@ private fun EditConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = cs.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(
-                    text = stringResource(
-                        if (isApply) R.string.edit_fab_apply_title else R.string.edit_fab_revert_title
-                    ),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = cs.onSurface,
-                )
-                Text(
-                    text = stringResource(
-                        if (isApply) R.string.edit_fab_apply_msg else R.string.edit_fab_revert_msg
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.dialog_cancel))
-                    }
-                    TextButton(onClick = onConfirm) {
-                        Text(stringResource(R.string.dialog_confirm))
-                    }
-                }
-            }
-        }
-    }
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(
+            if (isApply) R.string.edit_fab_apply_title else R.string.edit_fab_revert_title
+        ),
+        summary = stringResource(
+            if (isApply) R.string.edit_fab_apply_msg else R.string.edit_fab_revert_msg
+        ),
+        negative = NevisDialogButton(stringResource(R.string.dialog_cancel), onDismiss),
+        positive = NevisDialogButton(stringResource(R.string.dialog_confirm), onConfirm, recommended = true),
+    )
 }

@@ -1,5 +1,13 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis
 
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIcon
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIconButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewSegmentedCompact
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewText
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.animPreviewColors
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.previewBlockTextStyle
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -39,10 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonGroup
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
@@ -66,7 +70,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.Nevkythera.OnyxUIEnhance.Nevis.ChangeNav.EXTRA_HIGHLIGHT_KEY
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.DraftStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -98,61 +101,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/**
- * 「自定义旋转动画」三级页（系统界面 → 动画 → 旋转动画；hook 在 system_server）。
- *
- * 完全独立的一套参数（KEY_RA_* / ra_ 前缀），与「自定义跨activity动画」(at_) 作用域物理分离：
- * 本功能只负责**屏幕方向变化**时的整屏旋转，门控 [NevisConfig.KEY_CUSTOM_ROTATION_ANIM]；
- * hook 挂在 AnimationUtils#loadAnimation (ScreenRotationHooks)，白名单命中 screen_rotate_* 才替换。
- * RotationTransitHooks 不参与注册：屏幕旋转与跨 Activity 转场的作用域彼此独立，
- * 旋转开关不会影响自定义跨activity动画。
- *
- * ## 配置结构（90/180 × enter/exit = 4 段）
- * 系统旋转由 DisplayContent.deltaRotation 判定方向（from→to 自动含 ±90/±180 符号），我们只做
- * 「相对目标角度的偏移」。拆成 4 段，每段一层、6 个数值滑块 + 1 条独立贝塞尔曲线：
- *  - 90°进入层(S90E)：新方向显示层，原生 ±90→0；起点可调（位移/缩放/旋转/淡变）→ 回正原生。
- *  - 90°退出层(S90X)：旧截图层，原生 0→∓90；回正原生 → 落点可调。
- *  - 180°进入层(S180E) / 180°退出层(S180X)：同上，作用于 180° 两条。
- * 旋转角已是绝对角度（度），不再叠加系统默认的 ±90/±180；hook 内乘系统方向符号
- * （正数跟随系统方向、负数反向），另一端固定回正 0°。
- * 位移单位=屏幕倍率（100=1.00x=满屏），X 按屏宽、Y 按屏高；锚点倍率范围 -3x~3x。颜色暂不处理。
- *
- * 数值子项与 ConfigStore 解耦：编辑只改页面草稿 [DraftStore]，预览实时跟随；
- * 底部「应用/撤销」FAB 才把草稿直写 committed，hook 实时读、立即生效。
- */
-class RotationAnimActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        val highlightKey = intent.getStringExtra(EXTRA_HIGHLIGHT_KEY)
-        setContent {
-            NevisScaffold(config = config) {
-                RotationAnimPage(
-                    config = config,
-                    highlightKey = highlightKey,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, RotationAnimActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
-    }
-}
 
 /** 一段（90/180 × enter/exit）的 11 个偏好键。 */
 private data class RaSegKeys(
@@ -161,6 +109,14 @@ private data class RaSegKeys(
     val bx1: String, val by1: String, val bx2: String, val by2: String, val dur: String,
     val pivotX: String, val pivotY: String,
 )
+
+/** 旋转动画页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun RotationAnimScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        RotationAnimPage(config = config, highlightKey = highlightKey, onBack = onBack)
+    }
+}
 
 @Composable
 private fun RotationAnimPage(
@@ -675,7 +631,8 @@ private fun RotationPreview(
     val screenShape = RoundedCornerShape(10.dp)
     // 容器底色 + 轮次切换 scrim 共用同一莫奈色：浅/深色模式自动适配。scrim 取容器同色后，
     //   淡入到不透明时整块容器（含四周 padding）被完全盖满，四周不再有遗漏边框。
-    val previewContainerColor = MaterialTheme.colorScheme.surfaceContainer
+    val pc = animPreviewColors()
+    val previewContainerColor = pc.container
     // ★ 裁切对齐 hook：外层容器用 clip(shape) 裁切其内所有子元素（锚点标记、残影、虚线框、
     //   色块），容器边框之外一律不显示 —— 与实际 hook 中「屏幕外不可见」一致（0.4.68 改回）。
     //   锚点定位严格按 hook 语义：pivot=0.5+offset/100，不动点相对中心偏移 offset/100×自身卡片
@@ -707,31 +664,31 @@ private fun RotationPreview(
                 Box(Modifier.fillMaxSize().offset(x = bgX.dp, y = bgY.dp).graphicsLayer {
                     transformOrigin = exitAnchor
                     alpha = bgA * outOfScreenScrim; scaleX = bgS; scaleY = bgS; rotationZ = bgRot
-                }.background(MaterialTheme.colorScheme.secondaryContainer))
+                }.background(pc.secondary))
                 Box(Modifier.fillMaxSize().offset(x = fgX.dp, y = fgY.dp).graphicsLayer {
                     transformOrigin = enterAnchor
                     alpha = fgA * outOfScreenScrim; scaleX = fgS; scaleY = fgS; rotationZ = fgRot
-                }.background(MaterialTheme.colorScheme.primary))
+                }.background(pc.primary))
             }
             // 屏幕内容
             Box(Modifier.size(width = screenW, height = screenH).clip(screenShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest), contentAlignment = Alignment.Center) {
+                .background(pc.screen), contentAlignment = Alignment.Center) {
                 Box(Modifier.fillMaxSize().offset(x = bgX.dp, y = bgY.dp).graphicsLayer {
                     transformOrigin = exitAnchor
                     alpha = bgA; scaleX = bgS; scaleY = bgS; rotationZ = bgRot
-                }.background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
-                    Text(bgBlock, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }.background(pc.secondary), contentAlignment = Alignment.Center) {
+                    PreviewText(bgBlock, textAlign = TextAlign.Center, style = previewBlockTextStyle(),
+                        color = pc.onSecondary)
                 }
                 Box(Modifier.fillMaxSize().offset(x = fgX.dp, y = fgY.dp).graphicsLayer {
                     transformOrigin = enterAnchor
                     alpha = fgA; scaleX = fgS; scaleY = fgS; rotationZ = fgRot
-                }.background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
-                    Text(fgBlock, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onPrimary)
+                }.background(pc.primary), contentAlignment = Alignment.Center) {
+                    PreviewText(fgBlock, textAlign = TextAlign.Center, style = previewBlockTextStyle(),
+                        color = pc.onPrimary)
                 }
             }
-            val outlineColor = MaterialTheme.colorScheme.outline
+            val outlineColor = pc.outline
             Box(Modifier.size(width = screenW, height = screenH).drawBehind {
                 drawRoundRect(color = outlineColor, cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
                     style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f), 0f)))
@@ -746,16 +703,16 @@ private fun RotationPreview(
                     x = bgX.dp + screenW * (exitPivotXf - 0.5f),
                     y = bgY.dp + screenH * (exitPivotYf - 0.5f),
                 ).size(13.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer)
-                    .border(2.dp, MaterialTheme.colorScheme.onSecondaryContainer, CircleShape)
+                    .background(pc.secondary)
+                    .border(2.dp, pc.onSecondary, CircleShape)
             )
             Box(
                 Modifier.offset(
                     x = fgX.dp + screenW * (enterPivotXf - 0.5f),
                     y = fgY.dp + screenH * (enterPivotYf - 0.5f),
                 ).size(13.dp).clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape)
+                    .background(pc.primary)
+                    .border(2.dp, pc.onPrimary, CircleShape)
             )
         }
         // 轮次切换遮罩：挂到无 padding 的 wrapper 层，matchParentSize 覆盖整块动画预览区（含四周 padding），
@@ -781,14 +738,14 @@ private fun RotationPreview(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                IconButton(onClick = { playing = !playing }) {
-                    Icon(painter = painterResourceCompat(id = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
+                PreviewIconButton(onClick = { playing = !playing }) {
+                    PreviewIcon(painter = painterResourceCompat(id = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow),
                         contentDescription = if (playing) pauseLabel else playLabel,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                        tint = pc.iconTint, modifier = Modifier.size(20.dp))
                 }
-                IconButton(onClick = { landscape = !landscape }) {
-                    Icon(painter = painterResourceCompat(id = R.drawable.ic_screen_rotation),
-                        contentDescription = rotateLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                PreviewIconButton(onClick = { landscape = !landscape }) {
+                    PreviewIcon(painter = painterResourceCompat(id = R.drawable.ic_screen_rotation),
+                        contentDescription = rotateLabel, tint = pc.iconTint,
                         modifier = Modifier.size(20.dp))
                 }
                 Spacer(Modifier.weight(1f))
@@ -815,6 +772,9 @@ private fun PhaseSegmentedCompact(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // COUI 17：官方 SegmentButton（等权胶囊 + 滑动指示），渲染后直接返回。
+    if (PreviewSegmentedCompact(labels, selected, onSelect, modifier)) return
+    // M3E：原 ButtonGroup + ToggleButton 紧凑分段保持不变。
     val cs = MaterialTheme.colorScheme
     val track = RoundedCornerShape(50)
     val leadingShape = ButtonGroupDefaults.connectedLeadingButtonShapes()

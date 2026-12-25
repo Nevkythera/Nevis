@@ -1,0 +1,54 @@
+[versions]
+agp = "9.3.1"
+kotlin = "2.4.10"
+compose = "1.11.1"
+coui = "2.3.0"
+activity = "1.13.0"
+lifecycle = "2.11.0"
+serialization = "1.11.0"
+ktor = "3.6.2"
+navigation3 = "1.1.4"
+navigationevent = "1.1.2"
+collection = "1.6.0"
+# Local COUI 2.3.0 modules (vendored sources) transitive dependencies
+composeBom = "2026.08.00"
+couiFoundation = "1.11.1"
+couiWindowSize = "1.9.0"
+couiMaterialKolor = "6.1.0"
+
+[libraries]
+coui-ui = { module = "io.github.suqi8.coui.kmp:coui-ui-android", version.ref = "coui" }
+coui-preference = { module = "io.github.suqi8.coui.kmp:coui-preference-android", version.ref = "coui" }
+coui-blur = { module = "io.github.suqi8.coui.kmp:coui-blur-android", version.ref = "coui" }
+coui-icons = { module = "io.github.suqi8.coui.kmp:coui-icons-android", version.ref = "coui" }
+coui-squircle = { module = "io.github.suqi8.coui.kmp:coui-squircle-android", version.ref = "coui" }
+coui-nav = { module = "io.github.suqi8.coui.kmp:coui-nav-android", version.ref = "coui" }
+
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
+androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigationevent = { module = "androidx.navigationevent:navigationevent", version.ref = "navigationevent" }
+androidx-navigationevent-compose = { module = "androidx.navigationevent:navigationevent-compose", version.ref = "navigationevent" }
+androidx-collection = { module = "androidx.collection:collection", version.ref = "collection" }
+
+ktor-bom = { module = "io.ktor:ktor-bom", version.ref = "ktor" }
+ktor-client-core = { module = "io.ktor:ktor-client-core" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp" }
+ktor-client-content-negotiation = { module = "io.ktor:ktor-client-content-negotiation" }
+ktor-serialization-kotlinx-json = { module = "io.ktor:ktor-serialization-kotlinx-json" }
+
+# --- Local COUI 2.3.0 module transitive dependencies ---
+androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
+coui-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "couiFoundation" }
+coui-navigation-event = { module = "androidx.navigationevent:navigationevent-compose", version.ref = "navigationevent" }
+coui-compose-window-size = { module = "org.jetbrains.compose.material3:material3-window-size-class", version.ref = "couiWindowSize" }
+coui-material-kolor = { module = "com.materialkolor:material-color-utilities-android", version.ref = "couiMaterialKolor" }
+
+[plugins]
+androidApplication = { id = "com.android.application", version.ref = "agp" }
+composeCompiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
+kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
+kotlin-multiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

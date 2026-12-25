@@ -26,10 +26,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIcon
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIconButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewText
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.animPreviewColors
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.previewBlockTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,7 +52,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.Nevkythera.OnyxUIEnhance.Nevis.ChangeNav.EXTRA_HIGHLIGHT_KEY
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.DraftStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -83,55 +83,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/**
- * 「Activity 转场动画」三级页（系统界面 → 动画 → Activity 转场；hook 在 system_server）。
- *
-	 * 完整自定义跨 Activity 动画：预设模板 + 顶部循环预览 + 进入(open)/退出(close)两组
-	 * （各含位移 x/y、缩放、旧页/下层页视差、淡变时长、淡变端点不透明度）+ 4 段各自独立的曲线。
-	 * 位移单位=屏幕倍率（百分整数，100=1.00x=满屏）：X 按屏宽、Y 按屏高换算，
-	 * 同一配置在任意设备/横竖屏占屏比例一致（与 hook 一致）。
- * 总开关为「动画预览」下方的高亮开关（Enable/Disable），仍走 system_server 门控。
- *
- * 语义：进入动画的「落点」与退出动画的「起点」固定系统原生(0,0,100%)，不可调；
- * 其余（进入起点、退出落点、视差）才是可调项。位移单位=屏幕倍率。
- *
- * ★ 数值子项已与 ConfigStore 解耦：编辑只改页面内草稿（[DraftStore]），顶部预览实时
- *   跟随草稿；底部「应用 / 撤销更改」FAB 才把草稿直写 committed（hook 实时读、立即生效）。
- *   生效与否由预览下方总门控决定。总开关的启停仍在上级页走 pending 门控。
- */
-class ActivityTransitionAnimActivity : ComponentActivity() {
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        val highlightKey = intent.getStringExtra(EXTRA_HIGHLIGHT_KEY)
-
-        setContent {
-            NevisScaffold(config = config) {
-                ActivityTransitionAnimPage(
-                    config = config,
-                    highlightKey = highlightKey,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, ActivityTransitionAnimActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/** 跨 Activity 动画页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun ActivityTransitionAnimScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        ActivityTransitionAnimPage(config = config, highlightKey = highlightKey, onBack = onBack)
     }
 }
 
@@ -1038,9 +995,9 @@ private fun TransitionPreview(get: (String) -> Int) {
     val outOfScreenScrim = 0.3f
 
     val screenShape = RoundedCornerShape(10.dp)
-    // ★ 容器底色同步莫奈取色：与旋转/亮屏/息屏三个预览容器一致改用 surfaceContainer（随深浅色模式切换）。
-    //   下方"屏幕内容区"仍用 surfaceContainerLowest 模拟黑色转场屏，不随之改动。
-    val previewContainerColor = MaterialTheme.colorScheme.surfaceContainer
+    // ★ 预览配色按主题解析：COUI 走 COUI 色板与官方控件，M3E 保持原色板（见 AnimPreviewTheme）。
+    val pc = animPreviewColors()
+    val previewContainerColor = pc.container
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1073,7 +1030,7 @@ private fun TransitionPreview(get: (String) -> Int) {
                         alpha = bgAlpha * outOfScreenScrim
                         scaleX = bgS; scaleY = bgS; rotationZ = bgRot
                     }
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(pc.secondary),
             )
             // 前景 / 主角窗口残影：旋转与缩放共用前景锚点。
             Box(
@@ -1085,7 +1042,7 @@ private fun TransitionPreview(get: (String) -> Int) {
                         alpha = fgAlpha * outOfScreenScrim
                         scaleX = fgS; scaleY = fgS; rotationZ = fgRot
                     }
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(pc.primary),
             )
         }
         // ② 屏幕内容区：裁剪到屏幕边缘，不透明底色盖住屏幕内残影；两个卡片 fillMaxSize 填满，尺寸完全一致。
@@ -1093,7 +1050,7 @@ private fun TransitionPreview(get: (String) -> Int) {
             modifier = Modifier
                 .size(width = screenW, height = screenH)
                 .clip(screenShape)
-                .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                .background(pc.screen),
             contentAlignment = Alignment.Center,
         ) {
             // 下层 / 视差窗口（背景色块）：alpha 随可见性，缩放/旋转共用下层锚点。
@@ -1105,14 +1062,14 @@ private fun TransitionPreview(get: (String) -> Int) {
                         transformOrigin = bgTransformOrigin
                         alpha = bgAlpha; scaleX = bgS; scaleY = bgS; rotationZ = bgRot
                     }
-                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                    .background(pc.secondary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                PreviewText(
                     bgBlock,
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = previewBlockTextStyle(),
+                    color = pc.onSecondary,
                 )
             }
             // 前景 / 主角窗口（主色块，绘制在上层）：alpha 随可见性，缩放/旋转共用前景锚点。
@@ -1124,19 +1081,19 @@ private fun TransitionPreview(get: (String) -> Int) {
                         transformOrigin = fgTransformOrigin
                         alpha = fgAlpha; scaleX = fgS; scaleY = fgS; rotationZ = fgRot
                     }
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(pc.primary),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
+                PreviewText(
                     fgBlock,
                     textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimary,
+                    style = previewBlockTextStyle(),
+                    color = pc.onPrimary,
                 )
             }
         }
         // 虚线屏幕边框（绘制在卡片之上，不被裁剪）
-        val outlineColor = MaterialTheme.colorScheme.outline
+        val outlineColor = pc.outline
         Box(
             modifier = Modifier
                 .size(width = screenW, height = screenH)
@@ -1164,36 +1121,36 @@ private fun TransitionPreview(get: (String) -> Int) {
                 x = bgX.dp + screenW * (bgPivotXf - 0.5f),
                 y = bgY.dp + screenH * (bgPivotYf - 0.5f),
             ).size(13.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.secondaryContainer)
-                .border(2.dp, MaterialTheme.colorScheme.onSecondaryContainer, CircleShape)
+                .background(pc.secondary)
+                .border(2.dp, pc.onSecondary, CircleShape)
         )
         Box(
             Modifier.offset(
                 x = fgX.dp + screenW * (fgPivotXf - 0.5f),
                 y = fgY.dp + screenH * (fgPivotYf - 0.5f),
             ).size(13.dp).clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
-                .border(2.dp, MaterialTheme.colorScheme.onPrimary, CircleShape)
+                .background(pc.primary)
+                .border(2.dp, pc.onPrimary, CircleShape)
         )
     } // end 屏幕框 Box
 
         // 预览控制栏（左下角）：暂停/播放 + 横竖屏切换，全部 MD 图标。
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { playing = !playing }) {
-                Icon(
+            PreviewIconButton(onClick = { playing = !playing }) {
+                PreviewIcon(
                     painter = painterResourceCompat(
                         id = if (playing) R.drawable.ic_pause else R.drawable.ic_play_arrow
                     ),
                     contentDescription = if (playing) pauseLabel else playLabel,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = pc.iconTint,
                     modifier = Modifier.size(20.dp),
                 )
             }
-            IconButton(onClick = { landscape = !landscape }) {
-                Icon(
+            PreviewIconButton(onClick = { landscape = !landscape }) {
+                PreviewIcon(
                     painter = painterResourceCompat(id = R.drawable.ic_screen_rotation),
                     contentDescription = rotateLabel,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = pc.iconTint,
                     modifier = Modifier.size(20.dp),
                 )
             }

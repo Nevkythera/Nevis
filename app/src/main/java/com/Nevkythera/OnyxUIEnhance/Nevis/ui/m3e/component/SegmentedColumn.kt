@@ -28,6 +28,7 @@ import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlinx.coroutines.launch
@@ -394,6 +396,16 @@ fun BaseWidget(
      * 传 [Color.Unspecified] 表示**不染色**，用于彩色图标（如作者头像、品牌 Logo）。
      */
     iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    /** 左侧图标裁剪形状（如作者头像的圆角矩形）；null 表示不裁剪。 */
+    iconShape: Shape? = null,
+    /**
+     * 大尺寸图标作为卡片根 Box 的**兄弟层**独立绘制，不参与 Row 的 leading 宽度测量；
+     * Row 内只保留 [iconOverlaySlotSize] 宽的占位，使文案起点与其他卡片严格对齐。
+     * 仅用于作者头像这类「比标准图标大、但不应挤压文案」的场景。
+     */
+    iconOverlayAligned: Boolean = false,
+    /** [iconOverlayAligned] 时 Row 内的 leading 占位宽度，取标准图标槽宽（24dp）。 */
+    iconOverlaySlotSize: Dp = 24.dp,
     /**
      * 无图标时是否**保留等宽的 leading 槽位**。
      *
@@ -470,7 +482,9 @@ fun BaseWidget(
     // pressShape 由共享 helper 提供：基准连接圆角 → 全圆角 16dp → 回落的按下脉冲。
     val pressShape = pressPulse.shape
     val trailing = trailingContent
-    Row(
+    // 根容器用 Box：常规图标仍走 Row 的 leading 槽；iconOverlayAligned 时头像作为
+    // Box 的兄弟层独立绘制，不参与 Row 宽度测量，避免挤压文案或被父槽 clamp。
+    Box(
         modifier = modifier
             .fillMaxWidth()
             // clipWithShape 走 Canvas 绘制阶段裁剪（非 Modifier.clip 的 RenderNode 裁剪），
@@ -482,21 +496,28 @@ fun BaseWidget(
             // 水波纹及 trailing 各类手势），与四类自定义卡片口径一致。
             .pressRadiusPulseTrigger(pressPulse)
             .then(clickableModifier)
-            .then(if (enabled) Modifier else Modifier.semantics { disabled() })
-            // 四周 16.dp（旧版卡片的 padding(16.dp)）；不再额外设最小高度，
-            // 卡片高度由内容决定 —— 与旧版一致（单行卡片自然就是 56dp）。
-            .padding(contentPadding),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .then(if (enabled) Modifier else Modifier.semantics { disabled() }),
     ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(contentPadding),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
         when {
+            iconOverlayAligned && icon != null -> {
+                // 与其他卡片标准图标槽等宽的占位，保证文案起点严格对齐
+                Spacer(Modifier.size(iconOverlaySlotSize))
+            }
             icon != null -> Box(
                 modifier = Modifier.size(iconSize),
                 contentAlignment = Alignment.Center,
             ) {
                 androidx.compose.material3.Icon(
                     icon, null,
-                    modifier = Modifier.alpha(alpha),
+                    modifier = Modifier.alpha(alpha)
+                        .then(iconShape?.let { Modifier.clipWithShape(it) } ?: Modifier),
                     tint = iconTint,
                 )
             }
@@ -553,6 +574,29 @@ fun BaseWidget(
                         )
                         .padding(start = if (trailingDivider) 16.dp else 0.dp),
                 ) { trailing(trailingContentInteractionSource) }
+            }
+        }
+        } // Row
+
+        // ★ 兄弟层头像：与 Row 同级，不参与 Row 的水平测量。
+        //   中心点对齐 Row 内标准图标槽中心（contentPadding.horizontal + slot/2），
+        //   因此 40dp 头像左缘落在 contentPadding.horizontal - (iconSize - slot)/2，
+        //   既不越出卡片边界，右缘也不碰文案，文案仍与其他卡片严格对齐。
+        if (iconOverlayAligned && icon != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = contentPadding.calculateLeftPadding(LayoutDirection.Ltr))
+                    .offset(x = -(iconSize - iconOverlaySlotSize) / 2)
+                    .size(iconSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.material3.Icon(
+                    icon, null,
+                    modifier = Modifier.alpha(alpha)
+                        .then(iconShape?.let { Modifier.clipWithShape(it) } ?: Modifier),
+                    tint = iconTint,
+                )
             }
         }
     }

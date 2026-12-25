@@ -122,6 +122,8 @@
     <!-- 搜索栏清除按钮的无障碍描述 -->
     <string name="feature_search_clear">清除搜索</string>
     <string name="feature_search_submit">搜索</string>
+    <!-- in-place 搜索胶囊激活后的「取消」按钮 -->
+    <string name="feature_search_cancel">取消</string>
 
     <!-- 应用配置 -->
     <string name="root_manager">Root 管理器</string>
@@ -446,8 +448,12 @@
     <string name="seed_source_custom">自定义种子色</string>
     <string name="setting_palette_style">调色风格</string>
     <string name="setting_color_spec">取色规范</string>
-    <string name="setting_amoled">纯黑背景（AMOLED）</string>
+    <string name="setting_amoled">纯黑背景</string>
     <string name="setting_amoled_desc">深色模式下把背景压到纯黑</string>
+
+    <!-- COUI 按压动效（仅 COUI 主题显示） -->
+    <string name="coui_md_ripple">MD Ripple 按压动效</string>
+    <string name="coui_md_ripple_desc">关闭时使用 COUI 原生按压反馈（状态层）；开启后改用 MD3/Android Ripple 涟漪。仅 COUI 主题生效</string>
 
     <!-- ===== Nevis 新增：取色诊断 ===== -->
     <string name="setting_seed_origin">当前取色来源</string>
@@ -1086,4 +1092,68 @@
     <string name="fine_curve_dim_scale">缩放</string>
     <string name="fine_curve_dim_rot">旋转</string>
     <string name="fine_curve_dim_alpha">不透明度</string>
+
+    <!-- HyperOS 样式布局 QS 面板（自绘控制中心） -->
+    <string name="group_nevisss">Nevisss!</string>
+    <string name="hyperos_qs_panel">HyperOS样式布局QS面板</string>
+    <string name="hyperos_qs_panel_desc">自绘控制中心：4 列网格自由排序、逐层浮现下沉动画，布局独立于系统</string>
+    <string name="hyperos_qs_enable">启用</string>
+    <string name="hyperos_qs_disable">禁用</string>
+    <string name="hyperos_qs_preview">动画预览</string>
+    <string name="hyperos_qs_edit">编辑磁贴</string>
+    <string name="hyperos_qs_done">完成</string>
+    <string name="hyperos_qs_reset">恢复默认布局</string>
+    <string name="hyperos_qs_hint">门控开关启用后由 SystemUI hook 接管；下方为 4 列网格预览，可长按拖动磁贴调整位置。</string>
+    <string name="hyperos_qs_add_tiles">添加磁贴</string>
+    <string name="hyperos_qs_remove">移除</string>
+    <string name="hyperos_qs_play">播放展开/收起</string>
+    <string name="hyperos_qs_progress">展开进度</string>
+    <string name="hyperos_qs_brightness">亮度</string>
+    <string name="hyperos_qs_volume">音量</string>
+    <string name="hyperos_qs_not_playing">未在播放</string>
+    <string name="hyperos_qs_edit_hint">长按拖动调整位置（遵循 4 列网格），点击 × 移除，点下方 + 添加；改动自动补位并独立保存。</string>
+    <string name="hyperos_qs_tile_style">磁贴样式</string>
+    <string name="hyperos_qs_tile_style_desc">选择自绘控制中心的磁贴外观</string>
+    <string name="hyperos_qs_tile_style_block">色块</string>
+    <string name="hyperos_qs_tile_style_outline">线框</string>
+    <string name="hyperos_qs_status_bar">状态栏</string>
+    <string name="hyperos_qs_status_bar_align">对齐方式</string>
+    <string name="hyperos_qs_status_bar_align_desc">选择自绘控制中心状态栏图标的对齐方式</string>
+    <string name="hyperos_qs_status_bar_align_right">居右</string>
+    <string name="hyperos_qs_status_bar_align_center">居中</string>
+    <string name="hyperos_qs_status_bar_align_left">居左</string>
+    <string name="hyperos_qs_status_bar_offset_right">居右间隔</string>
+    <string name="hyperos_qs_status_bar_offset_left">居左间隔</string>
+    <string name="hyperos_qs_status_bar_offset_desc">相对屏幕宽度的比例，0% 贴对应边，100% 到对侧边</string>
+    <string name="hyperos_qs_status_bar_scale">大小</string>
+    <string name="hyperos_qs_status_bar_scale_desc">调节状态栏图标与文字的显示大小</string>
+    <string name="qs_tile_wifi">Wi-Fi</string>
+    <string name="qs_tile_mobile">移动数据</string>
+    <string name="qs_tile_bluetooth">蓝牙</string>
+    <string name="qs_tile_flashlight">手电筒</string>
+    <string name="qs_tile_dnd">勿扰</string>
+    <string name="qs_tile_auto_brightness">自动亮度</string>
+    <string name="qs_tile_rotation">自动旋转</string>
+    <string name="qs_tile_airplane">飞行模式</string>
+    <string name="qs_tile_hotspot">个人热点</string>
+    <string name="qs_tile_battery_saver">省电</string>
+    <string name="qs_tile_screenshot">截屏</string>
+    <string name="qs_tile_silent">静音</string>
+    <string name="qs_tile_dark_mode">深色模式</string>
+    <string name="qs_tile_eye_comfort">护眼模式</string>
+    <string name="qs_tile_nfc">NFC</string>
+    <string name="qs_tile_sync">同步</string>
+
+    <!-- 下拉 / 收起动画（多种类型统一 dropdown 入口，骨架阶段） -->
+    <string name="entry_shade_anim">下拉收起动画</string>
+    <string name="entry_shade_anim_desc">多种下拉与收起动画统一在此选择</string>
+    <string name="shade_anim_type">动画类型</string>
+    <string name="shade_anim_type_desc">选择下拉 / 收起时使用的动画</string>
+    <string name="shade_anim_type_default">默认（原生）</string>
+    <string name="shade_anim_type_hyperos">HyperOS（右上角缩放逐层展开）</string>
+    <string name="shade_anim_type_spring">弹簧（待接入）</string>
+    <string name="shade_anim_type_ease_out">缓出（待接入）</string>
+    <string name="shade_anim_type_custom">自定义曲线（待接入）</string>
+    <string name="shade_anim_skeleton_hint">HyperOS 样式：以屏幕右上角为锚点从 1/2 尺寸放大，图标按行逐层渐显；下拉 p&gt;0.5 触发展开，收起 p&lt;1 原路返回。其余类型待接入。</string>
+
 </resources>

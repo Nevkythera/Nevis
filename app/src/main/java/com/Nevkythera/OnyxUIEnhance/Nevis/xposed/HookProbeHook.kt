@@ -93,7 +93,7 @@ object HookProbeHook {
                 if (!dir.exists()) dir.mkdirs()
                 java.io.File(dir, scopeKey).writeText(System.currentTimeMillis().toString())
             }.onFailure {
-                module.log(Log.WARN, TAG, "event=hb_write result=fail scope=$scopeKey err=$it")
+                module.log(Log.DEBUG, TAG, "event=hb_write result=fail scope=$scopeKey err=$it")
             }
         }
         // 首次立即写，建立"从这一刻起本作用域存活"的基线。

@@ -30,11 +30,22 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.ValueIndicator
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.clipWithShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.pressRadiusPulseTrigger
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.rememberPressRadiusPulse
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.SpringCurve
+import io.github.suqi8.coui.kmp.basic.Button as CouiButton
+import io.github.suqi8.coui.kmp.basic.ButtonColors
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.Slider as CouiSlider
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 弹簧「刚度 + 阻尼」双滑块卡（启动 / 退出动画 X/Y/缩放各一张）。
@@ -61,6 +72,14 @@ fun SpringTuneWidget(
     /** 卡片底部可选追加内容（如实验性子开关）；仅传入时在阻尼滑块下方渲染。 */
     footer: (@Composable () -> Unit)? = null,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        SpringTuneWidgetCoui(
+            title, description, stiffness, damping,
+            onStiffnessChange, onDampingChange,
+            stiffnessLabel, dampingLabel, followSystem, modifier, footer,
+        )
+        return
+    }
     val onSurface = MaterialTheme.colorScheme.onSurface
     val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val thumb = MaterialTheme.colorScheme.primary
@@ -185,39 +204,161 @@ private fun SpringNumberDialog(
     onConfirm: (Int) -> Unit,
 ) {
     var text by remember { mutableStateOf(if (initial < 0) "" else initial.toString()) }
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    label = { Text("$rangeHint · ${followSystem}") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.dialog_cancel), color = MaterialTheme.colorScheme.primary)
-                    }
-                    TextButton(onClick = {
-                        val parsed = text.trim().toIntOrNull()
-                        // 留空或非正数 → -1 跟随系统；否则钳制到 [1, valueMax]。
-                        val value = if (parsed == null || parsed <= 0) -1 else parsed.coerceAtMost(valueMax)
-                        onConfirm(value)
-                    }) {
-                        Text(stringResource(R.string.dialog_confirm), color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        negative = NevisDialogButton(stringResource(R.string.dialog_cancel), onDismiss),
+        positive = NevisDialogButton(stringResource(R.string.dialog_confirm), {
+            val parsed = text.trim().toIntOrNull()
+            // 留空或非正数 → -1 跟随系统；否则钳制到 [1, valueMax]。
+            val value = if (parsed == null || parsed <= 0) -1 else parsed.coerceAtMost(valueMax)
+            onConfirm(value)
+        }, recommended = true),
+    ) {
+        NevisDialogTextField(
+            value = text,
+            onValueChange = { text = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            label = "$rangeHint · $followSystem",
+            keyboardType = KeyboardType.Number,
+        )
+    }
+}
+
+// ============================================================================
+// COUI 17 分支 —— 与 CurveEditorWidgetCoui / SliderWidget COUI 完全同款官方控件，
+// 供「自定义桌面过渡动画」页（LauncherAnimActivity 退出组三张弹簧卡）复用。
+// ============================================================================
+
+/**
+ * COUI 版弹簧双滑块卡：官方 Card + CouiText + CouiSlider + 官方 Button 数值胶囊。
+ * 结构、配色、数值胶囊与曲线编辑页（[CurveEditorWidget] 的 COUI 分支）保持完全一致，
+ * 让桌面过渡动画页与自定义动画页在 COUI 主题下观感统一。
+ */
+@Composable
+private fun SpringTuneWidgetCoui(
+    title: String,
+    description: String?,
+    stiffness: Int,
+    damping: Int,
+    onStiffnessChange: (Int) -> Unit,
+    onDampingChange: (Int) -> Unit,
+    stiffnessLabel: String,
+    dampingLabel: String,
+    followSystem: String,
+    modifier: Modifier,
+    footer: (@Composable () -> Unit)?,
+) {
+    val cs = COUITheme.colorScheme
+    val stiffRange = stringResource(R.string.spring_stiffness_range)
+    val dampRange = stringResource(R.string.spring_damping_range)
+    val stiffText = if (stiffness < 0) followSystem else "${stiffness}f"
+    val dampText = if (damping < 0) followSystem else "$damping%"
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(color = cs.cardBackground, contentColor = cs.labelPrimary),
+        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        CouiText(title, style = COUITheme.textStyles.headlineXS, color = cs.labelPrimary)
+        if (description != null) {
+            CouiText(description, style = COUITheme.textStyles.bodyS, color = cs.labelSecondary)
+        }
+
+        Spacer(Modifier.height(10.dp))
+        SpringSliderRowCoui(
+            label = stiffnessLabel,
+            valueText = stiffText,
+            value = stiffness,
+            valueMax = SpringCurve.MAX_STIFFNESS,
+            rangeHint = stiffRange,
+            followSystem = followSystem,
+            onChange = onStiffnessChange,
+        )
+
+        Spacer(Modifier.height(12.dp))
+        SpringSliderRowCoui(
+            label = dampingLabel,
+            valueText = dampText,
+            value = damping,
+            valueMax = 250,
+            rangeHint = dampRange,
+            followSystem = followSystem,
+            onChange = onDampingChange,
+        )
+        if (footer != null) {
+            Spacer(Modifier.height(10.dp))
+            footer()
         }
     }
+}
+
+/**
+ * COUI 版弹簧滑块行：CouiText 标签 + 官方 Button 数值胶囊（点击弹精确输入） + CouiSlider。
+ * 数值胶囊实现与曲线页 [CouiValueIndicator]（官方 Button + 主题色淡底）一致。
+ */
+@Composable
+private fun SpringSliderRowCoui(
+    label: String,
+    valueText: String,
+    value: Int,
+    valueMax: Int,
+    rangeHint: String,
+    followSystem: String,
+    onChange: (Int) -> Unit,
+) {
+    var showInput by remember { mutableStateOf(false) }
+    if (showInput) {
+        SpringNumberDialog(
+            title = label,
+            initial = value,
+            valueMax = valueMax,
+            rangeHint = rangeHint,
+            followSystem = followSystem,
+            onDismiss = { showInput = false },
+            onConfirm = { v ->
+                onChange(v)
+                showInput = false
+            },
+        )
+    }
+    val cs = COUITheme.colorScheme
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        CouiText(
+            label,
+            style = COUITheme.textStyles.bodyM,
+            fontWeight = FontWeight.Medium,
+            color = cs.labelPrimary,
+            modifier = Modifier.weight(1f),
+        )
+        CouiButton(
+            onClick = { showInput = true },
+            minWidth = ButtonDefaults.MinWidthSmall,
+            minHeight = ButtonDefaults.MinHeightSmall,
+            insideMargin = ButtonDefaults.InsideMarginSmall,
+            colors = ButtonColors(
+                color = cs.containerThemeHalftone,
+                disabledColor = cs.containerThemeHalftone.copy(alpha = 0.38f),
+                contentColor = cs.labelTheme,
+                disabledContentColor = cs.labelTheme.copy(alpha = 0.38f),
+            ),
+        ) {
+            CouiText(
+                text = valueText,
+                style = ButtonDefaults.textStyleSmall(),
+                maxLines = 2,
+            )
+        }
+    }
+    // -1 = 跟随系统（滑轨最左），1..valueMax = 有效物理值。0 视作跟随，避免出现非法中间值。
+    CouiSlider(
+        value = value.coerceIn(-1, valueMax).toFloat(),
+        onValueChange = { raw ->
+            val iv = raw.toInt()
+            onChange(if (iv <= 0) -1 else iv.coerceAtMost(valueMax))
+        },
+        valueRange = -1f..valueMax.toFloat(),
+        steps = 0,
+    )
 }
 

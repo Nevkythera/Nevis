@@ -1,7 +1,13 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,27 +16,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.ListChoiceDialog
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.BaseWidget
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.GroupedDropdownMenuPopup
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemShape
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.cardIconTint
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
-import androidx.compose.foundation.layout.size
+import io.github.suqi8.coui.kmp.basic.DropdownEntry
+import io.github.suqi8.coui.kmp.basic.DropdownItem
+import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
+import io.github.suqi8.coui.kmp.preference.OverlayDropdownPreference
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
- * 多选一设置项 —— 点击整卡弹出**列表选择对话框**（手表友好版）。
+ * 多选一设置项 —— 点击整行弹出**真正的下拉菜单**（对齐 CSE 同名组件）。
  *
- * ## ★ 相对参考实现（CSE 的 `ChoiceWidget`）的改动：DropdownMenu → Dialog
+ * ## ★ 相对旧实现的改动：ListChoiceDialog → 真正的下拉菜单
  *
- * CSE 用的是锚定在卡片下方的 `DropdownMenu`。那套在手机上没问题，在 410×502 的
- * 表盘上不行：菜单位置由锚点 + 屏幕边界共同决定，屏幕太窄时会被挤到边缘甚至被裁掉，
- * 而且菜单项只有一行高（约 48dp），很难点准。这里换成
- * [ListChoiceDialog] —— 居中浮层 + 可滚动列表，不受锚点影响。
+ * 旧实现用居中的 [ListChoiceDialog]（对话框）代替下拉，理由是手表屏（410×502）太窄、
+ * 锚定菜单会被裁掉。现按用户要求对齐 CSE/NevaX 官方方案：
+ *  - COUI 分支：[OverlayDropdownPreference] —— COUI 官方下拉，锚定在行下方弹出，带 COUI
+ *    17 背板模糊 / 弹簧拖拽 / 精确点击锚点 / 选中态原生勾选动画。宿主由 AppTheme 的
+ *    COUI Scaffold popup host 提供（见 [com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisTheme]）。
+ *  - M3E 分支：[GroupedDropdownMenuPopup] + [DropdownMenuItem] —— Material 3 官方下拉。
  *
- * ## ★ 当前值放在**说明行**而不是右侧
+ * 当前值放在说明行（而非右侧），维持 Nevis 既有观感；COUI 分支关闭 preference 自带的
+ * 右侧 value，避免与说明行重复。公开签名保持不变，调用方（各 screen）无需改动。
  *
- * CSE 把当前值放 trailing（标题行右端 + 箭头）。手表屏横向只有 410px，标题 + 值 +
- * 箭头挤在一行时标题会被压得逐字换行（CSE 的注释里就记过这个坑，靠 150dp 硬上限兜）。
- * 这里直接把值放到标题下方的说明行，右侧只留一个 12dp 箭头 —— 标题与值各占满整行宽度。
+ * @param dialogSelectedIndex 下拉内高亮项，可与卡片说明解耦。预设卡在「已自定义」时传 -1，
+ *   使下拉不高亮任何旧预设；为 null 时沿用 [selectedIndex]。
  */
 @Composable
 fun ChoiceWidget(
@@ -48,13 +63,11 @@ fun ChoiceWidget(
     /** 无图标时是否保留 24dp 左侧空槽；预设卡传 false 以与同列顶左卡片对齐。 */
     reserveLeadingSlot: Boolean = true,
     /**
-     * 对话框内高亮项，可与卡片说明解耦。预设卡在「已自定义」时传 -1，
-     * 使 dialog 不高亮任何旧预设（卡片显示「自定义」后 dialog 仍高亮旧模板是 bug）。
-     * 为 null 时沿用 [selectedIndex]。
+     * 下拉内高亮项，可与卡片说明解耦。预设卡在「已自定义」时传 -1，
+     * 使下拉不高亮任何旧预设；为 null 时沿用 [selectedIndex]。
      */
     dialogSelectedIndex: Int? = null,
 ) {
-    var showDialog by remember { mutableStateOf(false) }
     val currentText = options.getOrElse(selectedIndex) { "" }
     // 单选项（如「总开关提示」）无需重复显示当前值；多选项时「说明 · 当前值」并列。
     // showCurrentValue=false 时 description 即完整文案（如预设卡显示当前预设名/自定义）。
@@ -64,36 +77,93 @@ fun ChoiceWidget(
         options.size <= 1 -> description
         else -> "$description · $currentText"
     }
+    // 下拉内真正的高亮下标：-1=不高亮；否则 clamp 到合法范围。
+    val highlightIndex = (dialogSelectedIndex ?: selectedIndex)
+        .let { if (it < 0) -1 else it.coerceIn(0, (options.size - 1).coerceAtLeast(0)) }
 
-    if (showDialog) {
-        ListChoiceDialog(
+    // ── COUI 17 分支（对齐 CSE）：官方 OverlayDropdownPreference ──
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        val entry = remember(options, highlightIndex, onSelect) {
+            DropdownEntry(
+                items = options.mapIndexed { index, text ->
+                    DropdownItem(
+                        text = text,
+                        selected = highlightIndex >= 0 && index == highlightIndex,
+                        onClick = { onSelect(index) },
+                    )
+                },
+            )
+        }
+        OverlayDropdownPreference(
+            entry = entry,
             title = title,
-            options = options,
-            // -1=不高亮任何项（自定义态）；否则沿用卡片选中项并 clamp 到合法范围。
-            selectedIndex = (dialogSelectedIndex ?: selectedIndex)
-                .let { if (it < 0) -1 else it.coerceIn(0, (options.size - 1).coerceAtLeast(0)) },
-            onSelect = onSelect,
-            onDismissRequest = { showDialog = false },
-            iconRes = iconRes,
+            summary = displayText,
+            modifier = modifier.fillMaxWidth(),
+            startAction = when {
+                iconRes != null -> {
+                    {
+                        CouiIcon(
+                            painter = painterResourceCompat(id = iconRes),
+                            contentDescription = null,
+                            tint = cardIconTint(COUITheme.colorScheme.labelSecondary),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                reserveLeadingSlot -> {
+                    { Spacer(Modifier.size(24.dp)) }
+                }
+                else -> null
+            },
+            enabled = enabled,
+            // 当前值已并入说明行，关闭右侧 value 避免重复；同时避免窄屏横向挤压标题。
+            showValue = false,
         )
+        return
     }
 
-    BaseWidget(
-        modifier = modifier,
-        title = title,
-        description = displayText,
-        shape = LocalSegmentedItemShape.current,
-        icon = iconRes?.let { painterResourceCompat(id = it) },
-        reserveLeadingSlot = reserveLeadingSlot,
-        onClick = { showDialog = true },
-        enabled = enabled,
-        trailingContent = { _ ->
-            Icon(
-                painter = painterResourceCompat(id = R.drawable.arrow_forward_ios),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(12.dp),
+    // ── M3E 分支（对齐 CSE）：官方 DropdownMenu ──
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        BaseWidget(
+            modifier = modifier,
+            title = title,
+            description = displayText,
+            shape = LocalSegmentedItemShape.current,
+            icon = iconRes?.let { painterResourceCompat(id = it) },
+            reserveLeadingSlot = reserveLeadingSlot,
+            onClick = { expanded = true },
+            enabled = enabled,
+            trailingContent = { _ ->
+                Icon(
+                    painter = painterResourceCompat(id = R.drawable.arrow_forward_ios),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp),
+                )
+            },
+        )
+        // 菜单锚点必须与整行同处一个布局作用域，才能以行为锚点弹出。
+        GroupedDropdownMenuPopup(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            groupSizes = listOf(options.size),
+        ) { _, itemIndex, _ ->
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = options[itemIndex],
+                        color = if (itemIndex == highlightIndex)
+                            MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onSelect(itemIndex)
+                },
+                enabled = enabled,
             )
-        },
-    )
+        }
+    }
 }

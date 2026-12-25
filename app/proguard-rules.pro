@@ -16,6 +16,11 @@
 # libxposed 注解不产生警告
 -dontwarn io.github.libxposed.annotation.**
 
+# FrameworkLogBridge 反射调用 YukiHookBridge.log(...) 写 LSPosed 模块日志，
+# 必须钉住 YukiHook runtime 的 public 成员，避免 R8 混淆/裁剪导致反射失效。
+-keep class com.highcapable.yukihookapi.runtime.** { public *; }
+-keep class io.github.libxposed.api.** { public *; }
+
 # 入口类被混淆后，自动重写 java_init.list 中的类名（LSPosed 靠这个文件找入口）
 -adaptresourcefilecontents META-INF/xposed/java_init.list
 
@@ -58,3 +63,49 @@
 -keep,allowshrinking class * extends androidx.compose.ui.node.ModifierNodeElement
 -keep class androidx.compose.runtime.Composer
 -keep class androidx.compose.runtime.ComposerKt { *; }
+# ★ QSStyleHooks 在 SystemUI 宿主内通过反射写入 ViewTree Owner：
+#   AndroidComposeView.onAttachedToWindow 强校验这两个 Owner 非空，若 R8 裁掉 set()
+#   会导致 SystemUI 主线程崩溃重启。
+-keep class androidx.lifecycle.ViewTreeLifecycleOwner { public *; }
+-keep class androidx.savedstate.ViewTreeSavedStateRegistryOwner { public *; }
+# QSStyleHooks 在 HostOwners 初始化时反射置位 SavedStateRegistryImpl.isRestored，
+# 避免 Recreator 在 ON_CREATE 时先于 performRestore 调用 consumeRestoredStateForKey。
+-keep class androidx.savedstate.internal.SavedStateRegistryImpl { *; }
+-keep class androidx.savedstate.SavedStateRegistry { public *; }
+
+# ------------------------------------------------------------------
+# ★ 序列化与 Kotlin 元数据保留（对齐 NevaX，修复启动闪退）
+#
+#   背景：AGP 9.3.1 内置 R8 报 "error when parsing kotlin metadata"
+#   （R8 版本解析不了 Kotlin 2.4.10 的新 metadata）。Navigation3 的
+#   `@Serializable sealed interface Route : NavKey` 依赖运行时可见的注解与
+#   生成的 $serializer；若注解/内部类/Signature 属性被剥离或 serializer 的
+#   工厂被优化掉，首帧创建 Route.Home / 恢复 backStack 时找不到 serializer，
+#   直接 NoClassDefFoundError 闪退。NevaX 同工具链能跑，正是靠下面这组规则。
+# ------------------------------------------------------------------
+# 保留运行时可见注解与泛型/内部类签名（kotlinx.serialization 靠它识别 sealed 子类型）
+-keepattributes *Annotation*, InnerClasses, Signature, Exceptions, RuntimeVisibleAnnotations, RuntimeInvisibleAnnotations
+
+# 保留所有 @Serializable 生成的 serializer（含 companion 里的 KSerializer 工厂）
+-keep,includedescriptorclasses class **$$serializer { *; }
+-keepclassmembers class kotlinx.serialization.Serializable {
+    *** INSTANCE;
+}
+-keepclassmembers class **$$serializer {
+    *** INSTANCE;
+    public <init>(...);
+}
+
+# Navigation3 的 Route 身份跨 backStack 保存/恢复必须稳定：保留名字与全部成员
+-keepnames class com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route**
+-keep,includedescriptorclasses class com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route** { *; }
+
+# kotlinx.serialization 框架自身
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-dontwarn kotlinx.serialization.**
+-dontwarn kotlinx.coroutines.**

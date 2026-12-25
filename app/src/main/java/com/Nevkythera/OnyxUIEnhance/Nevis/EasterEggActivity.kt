@@ -31,11 +31,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NevisPage
@@ -148,81 +150,33 @@ private data class EggCard(
     val content: String,
 )
 
-class EasterEggActivity : ComponentActivity() {
 
-    /**
-     * 实际使用的语言是否为「非中文」（在 [attachBaseContext] 强制中文之前记录）。
-     * 仅用于：非中文语言 + 主列表页时弹一次说明对话框（见规则 7）。
-     * 本界面的卡片标题/正文仍强制中文（规则 7），不受此标志影响。
-     */
-    private var userNeedsLanguageNotice = false
-
-    override fun attachBaseContext(newBase: Context) {
-        // ★ 规则 7：本界面强制中文，不随系统/应用语言切换。
-        val locale = Locale.forLanguageTag("zh-CN")
-        // ★ 在覆盖语言之前，先记录实际语言（用于判断是否弹提示）。
-        //   判定为「非中文」才弹：简体中文、繁体中文（zh-Hant/TW/HK/MO）都不弹；
-        //   且弹窗只在主列表页出现（见 [onCreate] 中 selectedCard 是否为空的判定）。
-        val baseConfig = newBase.resources.configuration
-        userNeedsLanguageNotice = resolveUserNeedsNotice(newBase, baseConfig)
-
-        Locale.setDefault(locale)
-        val config = Configuration(baseConfig)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            config.setLocales(LocaleList(locale))
-        } else {
-            @Suppress("DEPRECATION")
-            config.locale = locale
-        }
-        super.attachBaseContext(newBase.createConfigurationContext(config))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-
-        // ★ 规则 7：弹窗仅在「主列表页」显示；点击卡片进入的分支详情页
-        //   （selectedCard 非空）不弹，避免详情页重复弹出。且只有非中文语言才弹
-        //   （见 [resolveUserNeedsNotice] / [isChinese]）。
-        val selectedCard = intent.getStringExtra(EXTRA_CARD)
-        val showNotice = userNeedsLanguageNotice && selectedCard == null
-
-        setContent {
-            NevisScaffold(config = config) {
-                EasterEggScreen(
-                    context = this,
-                    // ★ 规则 6：用同一 Activity + `card` extra 复用。
-                    selectedCard = selectedCard,
-                    // ★ 规则 7：非中文语言 + 主列表页时，弹一次说明对话框。
-                    userNeedsLanguageNotice = showNotice,
-                    onCardClick = { key ->
-                        // 点击卡片 → 以同一 Activity 形式打开对话内容（仅切换 extra）。
-                        startActivity(
-                            Intent(this@EasterEggActivity, EasterEggActivity::class.java)
-                                .putExtra(EXTRA_CARD, key)
-                        )
-                    },
-                    onBack = { finish() }
-                )
-            }
-        }
-    }
-
-    companion object {
-        /** 选中卡片的 key（= assets/easteregg 下的文件名）。空 = 卡片列表。 */
-        const val EXTRA_CARD = "card"
-
-        /** 从「关于」页作者彩蛋触发时调用。 */
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, EasterEggActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/**
+ * 彩蛋页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。
+ *
+ * 用局部 [selectedCard] 状态在同一页面内切换「列表 ↔ 详情」，复刻原「同一 Activity + card extra」行为：
+ * 详情态返回先回到列表，列表态返回才触发外层 [onBack]。
+ */
+@Composable
+fun EasterEggRouteScreen(
+    config: ConfigStore,
+    initialCard: String? = null,
+    initialNeedsNotice: Boolean = false,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    var selectedCard by remember { mutableStateOf(initialCard) }
+    NevisScaffold(config = config) {
+        EasterEggScreen(
+            context = context,
+            selectedCard = selectedCard,
+            // 只在主列表页弹说明；从 extra 进入详情时不弹。
+            userNeedsLanguageNotice = initialNeedsNotice && selectedCard == null,
+            onCardClick = { key -> selectedCard = key },
+            onBack = {
+                if (selectedCard != null) selectedCard = null else onBack()
+            },
+        )
     }
 }
 
@@ -243,42 +197,15 @@ private fun EasterEggScreen(
     //   故按设计要求显示中文原句的英文翻译（硬编码、不进 strings，避免被 zh-CN 覆盖）。
     var showLanguageNotice by remember { mutableStateOf(userNeedsLanguageNotice) }
     if (showLanguageNotice) {
-        NevisDialog(onDismissRequest = { showLanguageNotice = false }) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp),
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                    Text(
-                        text = "Notice",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        // 中文原句（项目约定，规则 7）：
-                        // 「这是一个彩蛋，但我们很抱歉该界面无法使用其他语言。」
-                        // 按设计要求翻译后显示 —— 界面强制 zh-CN，提示需在非简体中文环境下可读。
-                        text = "This is an Easter egg, but we're sorry that this page " +
-                            "isn't available in other languages.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(onClick = { showLanguageNotice = false }) {
-                            Text("OK")
-                        }
-                    }
-                }
-            }
-        }
+        NevisDialog(
+            onDismissRequest = { showLanguageNotice = false },
+            title = "Notice",
+            // 中文原句（项目约定，规则 7）：「这是一个彩蛋，但我们很抱歉该界面无法使用其他语言。」
+            // 按设计要求翻译后显示 —— 界面强制 zh-CN，提示需在非简体中文环境下可读。
+            summary = "This is an Easter egg, but we're sorry that this page " +
+                "isn't available in other languages.",
+            positive = NevisDialogButton("OK", { showLanguageNotice = false }, recommended = true),
+        )
     }
 
     // ★ 规则 2/3/4/9：读取 assets/easteregg/ 下全部卡片，按文件名数字前缀升序排序。

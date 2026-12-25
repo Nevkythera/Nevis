@@ -16,12 +16,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.ChangeNav
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.BarMetrics
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NevisPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.RestartMenu
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SegmentedChoiceWidget
@@ -33,53 +33,12 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.rememberRebootRunner
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.LocaleManager
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 
-/**
- * 锁屏界面（Lock Screen）三级页：从「系统界面」二级页进入。
- *
- * 与其它作用域二级页同构：独立 Activity，自带大标题顶栏 + 重启作用域浮层，
- * 返回键 `finish()` 回到「系统界面」。配置改完需要重启 SystemUI 进程生效。
- *
- * 页面内容：
- *  - 双击时钟息屏：默认关，带注释。
- *  - 解锁界面背景不透明度：默认关；开启后下方出现「不透明度」拖拽条（默认 100%），
- *    并解锁「模糊壁纸」开关。
- *  - 模糊壁纸：受「解锁界面背景不透明度」门控；开启后下方出现「模糊半径」拖拽条，
- *    使用系统自带的跨窗口模糊渲染解锁界面后的壁纸（参考锁屏 QS 面板背景模糊层）。
- */
-class LockScreenActivity : ComponentActivity() {
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        // 来自重启确认页「具体改动」清单的跳转：需要高光定位到对应卡片的配置键。
-        val highlightKey = intent.getStringExtra(ChangeNav.EXTRA_HIGHLIGHT_KEY)
-
-        setContent {
-            NevisScaffold(config = config) {
-                LockScreenPage(
-                    config = config,
-                    highlightKey = highlightKey,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, LockScreenActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/** 锁屏页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun LockScreenScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        LockScreenPage(config = config, highlightKey = highlightKey, onBack = onBack)
     }
 }
 
@@ -89,7 +48,6 @@ private fun LockScreenPage(
     highlightKey: String? = null,
     onBack: () -> Unit,
 ) {
-    val bottomBarHeight = BarMetrics.bottomBarHeight
     var restartMenuVisible by remember { mutableStateOf(false) }
     val rebootRunner = rememberRebootRunner()
     val context = LocalContext.current
@@ -100,6 +58,9 @@ private fun LockScreenPage(
     val doubleTap by config.lockDoubleTapClockSleep
     val pixelClock by config.pixelClock
     val pixelClockStyle by config.pixelClockStyle
+    // 时钟淡出动画：开关 + 倍率（0~100 = 0x~1x，无「跟随系统」档）。
+    val pixelClockFadeOut by config.pixelClockFadeOut
+    val pixelClockFadeOutScale by config.pixelClockFadeOutScale
     // 0.2.47 新增：隐藏 PIN 密码盘下方的「紧急呼叫」按钮容器。
     val hideEmergencyCallButton by config.hideEmergencyCallButton
     val scrimOpacity by config.lockscreenScrimOpacity
@@ -111,7 +72,8 @@ private fun LockScreenPage(
 
     NevisPage(
         title = stringResource(R.string.feature_lockscreen),
-        bottomSpacer = bottomBarHeight,
+        // 二级菜单无悬浮底栏：不给额外底部留白，返回顶部 FAB 贴底显示（避免位置偏上）。
+        bottomSpacer = 0.dp,
         isBackAvailable = true,
         onBackClick = onBack,
         isRestartAvailable = true,
@@ -155,6 +117,26 @@ private fun LockScreenPage(
                     selectedIndex = pixelClockStyle,
                     onSelect = { config.setPixelClockStyle(it) },
                     modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            // ★ 时钟淡出动画：默认关闭，开启后展开倍率滑块（0x~1x，无「跟随系统」档）。
+            entry(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, visible = pixelClock) {
+                SwitchWidget(
+                    title = stringResource(R.string.pixel_clock_fade_out),
+                    description = stringResource(R.string.pixel_clock_fade_out_desc),
+                    checked = pixelClockFadeOut,
+                    onCheckedChange = { config.setPixelClockFadeOut(it) },
+                    reserveIconSpace = false,
+                )
+            }
+            entry(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, visible = pixelClock && pixelClockFadeOut) {
+                SliderWidget(
+                    title = stringResource(R.string.pixel_clock_fade_out_scale),
+                    description = stringResource(R.string.pixel_clock_fade_out_scale_desc),
+                    value = pixelClockFadeOutScale.toFloat(),
+                    valueRange = 0f..100f,
+                    valueText = String.format(java.util.Locale.US, "%.2fx", pixelClockFadeOutScale / 100f),
+                    onValueChange = { config.setPixelClockFadeOutScale(it.toInt()) },
                 )
             }
             // ★ 原 0.2.47 的「隐藏紧急呼叫按钮」不在本组，见下方 group_unlock 首项。
@@ -240,8 +222,8 @@ private fun LockScreenPage(
         visible = restartMenuVisible,
         onDismiss = { restartMenuVisible = false },
         pendingCount = pageConfig.reactivePendingCount(),
-        onHotReload = { PendingScopesActivity.start(context, hotReload = true) },
-        onRestartScopes = { PendingScopesActivity.start(context, hotReload = false) },
+        onHotReload = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = true) },
+        onRestartScopes = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = false) },
         onReboot = rebootRunner,
     )
 }

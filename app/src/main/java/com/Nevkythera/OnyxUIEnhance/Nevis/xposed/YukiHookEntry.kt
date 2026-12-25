@@ -4,6 +4,7 @@ import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.BuildConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSHooks
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.BrightnessLinearHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.FullscreenBarsHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.KeyguardEmergencyHooks
@@ -16,6 +17,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.ShadeAppSinkSystemUIHo
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.StatusBarCenterItemsHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.StatusBarDarkIconHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.SysUiConfigRefresh
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.SystemUiRestartGuard
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 import com.highcapable.yukihookapi.YukiHook
 import com.highcapable.yukihookapi.annotation.xposed.YukiHookLibXposedEntry
@@ -88,6 +90,8 @@ object YukiHookEntry : YukiHookXposedModule {
                 NevisLog.i(TAG, "event=package_ready package=com.android.systemui")
                 runCatching { mod.getRemotePreferences(com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo.REMOTE_PREFS_NAME) }
 
+                // 尽早安装：兜底吞掉重启 SystemUI 时 onOverlayChanged 的 SecurityException
+                SystemUiRestartGuard.install(mod, cl)
                 HookProbeHook.install(mod, "com.android.systemui")
                 ConfigSyncHook.install(mod)
                 QSHooks.install(mod, cl)
@@ -109,6 +113,8 @@ object YukiHookEntry : YukiHookXposedModule {
                     .onFailure { NevisLog.e(TAG, "event=sb_center_install result=fail", it) }
                 runCatching { QsChargingInfoHooks.install(mod, cl) }
                     .onFailure { NevisLog.e(TAG, "event=qs_charge_install result=fail", it) }
+                runCatching { QSStyleHooks.install(mod, cl) }
+                    .onFailure { NevisLog.e(TAG, "event=qs_style_install result=fail", it) }
             }
 
             // ===== com.android.launcher3 =====

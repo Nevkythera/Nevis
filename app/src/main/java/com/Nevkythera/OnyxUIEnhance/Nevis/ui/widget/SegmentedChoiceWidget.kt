@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +33,17 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.clipWithShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.pressRadiusPulseTrigger
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.rememberPressRadiusPulse
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
+import io.github.suqi8.coui.kmp.basic.BasicComponent
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonColors
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.MarqueeText
+import io.github.suqi8.coui.kmp.basic.SegmentButton
+import io.github.suqi8.coui.kmp.basic.TextButtonColors
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 分段选择卡片：一行 N 个互斥选项，供在两/三种取值方式间直接切换。
@@ -78,6 +89,31 @@ fun SegmentedChoiceWidget(
     val track = RoundedCornerShape(50)
     // 按下圆角脉冲：与首页 BaseWidget 同款，走 Canvas 裁剪 + 不消费事件的按下触发。
     val pressPulse = rememberPressRadiusPulse()
+
+    // ── COUI 17 分支（对齐 CSE 原生观感）：COUI SegmentButton ──
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            if (showText) {
+                BasicComponent(title = title, summary = description, enabled = enabled)
+            }
+            if (options.isNotEmpty()) {
+                SegmentButton(
+                    items = options,
+                    selectedIndex = selectedIndex.coerceIn(0, (options.size - 1).coerceAtLeast(0)),
+                    onSelectedIndexChange = { idx ->
+                        if (idx != selectedIndex) { tick(); onSelect(idx) }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = if (showText) 4.dp else 11.dp)
+                        .alpha(alpha),
+                    enabled = enabled,
+                )
+            }
+        }
+        return
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -178,8 +214,18 @@ fun SegmentedChoiceWidget(
  * （[barHorizontalPadding]），两条各 [weight(1f)]；调用方把它放进 NevisPage 的 overlay
  * 并用 `Alignment.BottomCenter` 固定，即与滚动内容分离、居中贴底。
  *
- * @param cancelLabel 取消按钮的无障碍标签（确认页传「取消」）。
- * @param confirmLabel 确认按钮的无障碍标签（确认页传「热重载 / 重启」语义）。
+ * @param cancelLabel 取消按钮文案 / 无障碍标签（确认页传「取消」）。
+ * @param confirmLabel 确认按钮文案 / 无障碍标签（确认页传「热重载 / 重启」语义）。
+ *
+ * ## COUI 17 分支
+ *
+ * 用户要求「拆成两个独立的按钮放在最底部，左一个右一个，自适应左右宽度」。
+ * 用官方 Button 拼一行：左取消（`textButtonColors()` 次级灰胶囊）、右确认
+ * （`textButtonColorsPrimary()` 主色实心胶囊），两个各 [weight] 等宽填满整行。
+ * 按钮形态、圆角、按压反馈全部由 COUI 官方 Button 负责，与 `DialogButtonBar` 同款。
+ * ★ 文字用官方 [MarqueeText]：英文下「Hot reload scopes / Restart scopes」等长文案
+ *   在窄屏会被 Ellipsis 截断，跑马灯让完整内容滚动可见；放得下时静止居中。
+ * M3E 分支保留原 [ButtonGroup] + [ToggleButton] 图标条不变。
  */
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -191,6 +237,62 @@ fun ConfirmIconBar(
     modifier: Modifier = Modifier,
     barHorizontalPadding: androidx.compose.ui.unit.Dp = 8.dp,
 ) {
+    // ── COUI：两个独立官方胶囊按钮，左取消 / 右确认，等宽自适应铺满 ──
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        val tick = Haptic.rememberTick()
+        // 官方按钮形态 + 官方跑马灯文字：保留官方配色/圆角/按压反馈，仅把被截断的文字
+        // 换成 MarqueeText。TextButton 内部写死 Text(overflow=Ellipsis)，无法塞跑马灯，
+        // 故用底层 Button(content slot) 手工映射同等配色，content 里放 MarqueeText。
+        val cancelColors = ButtonDefaults.textButtonColors()
+        val confirmColors = ButtonDefaults.textButtonColorsPrimary()
+        Row(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                onClick = {
+                    tick()
+                    onCancel()
+                },
+                modifier = Modifier.weight(1f),
+                minWidth = 0.dp,
+                colors = ButtonColors(
+                    color = cancelColors.color,
+                    disabledColor = cancelColors.disabledColor,
+                    contentColor = cancelColors.textColor,
+                    disabledContentColor = cancelColors.disabledTextColor,
+                ),
+            ) {
+                MarqueeText(
+                    text = cancelLabel,
+                    style = COUITheme.textStyles.buttonL,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+            Button(
+                onClick = {
+                    tick()
+                    onConfirm()
+                },
+                modifier = Modifier.weight(1f),
+                minWidth = 0.dp,
+                colors = ButtonColors(
+                    color = confirmColors.color,
+                    disabledColor = confirmColors.disabledColor,
+                    contentColor = confirmColors.textColor,
+                    disabledContentColor = confirmColors.disabledTextColor,
+                ),
+            ) {
+                MarqueeText(
+                    text = confirmLabel,
+                    style = COUITheme.textStyles.buttonL,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+        }
+        return
+    }
+
     val cs = MaterialTheme.colorScheme
     val tick = Haptic.rememberTick()
     val track = RoundedCornerShape(50)

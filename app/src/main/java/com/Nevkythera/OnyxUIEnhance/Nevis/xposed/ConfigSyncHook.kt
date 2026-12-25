@@ -12,6 +12,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockHooks
 
 /**
@@ -40,6 +41,14 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.pixelclock.PixelClockH
 object ConfigSyncHook {
 
     private const val TAG = "Nevis.Sync"
+
+    /**
+     * 热重载会重建模块 ClassLoader，Kotlin `object` 的静态字段随类一起丢弃；
+     * 用 Bootstrap ClassLoader 的 System.getProperties() 跨 ClassLoader 保存旧接收器，
+     * 保证每个作用域进程任意时刻只有一个活跃同步接收器。
+     */
+    private const val PROP_RECEIVER = "nevis.config_sync.receiver"
+    private const val PROP_APP = "nevis.config_sync.app"
 
     fun install(module: YukiModule) {
         try {
@@ -74,6 +83,15 @@ object ConfigSyncHook {
 
     private fun registerReceiver(module: YukiModule, app: Application, attempt: Int) {
         try {
+            // ★ 先反注册上一个 ClassLoader 遗留的接收器，避免热重载后多个接收器叠加
+            val props = System.getProperties()
+            val oldReceiver = props.remove(PROP_RECEIVER) as? BroadcastReceiver
+            val oldApp = props.remove(PROP_APP) as? Application
+            val hadOld = oldReceiver != null && oldApp != null
+            if (hadOld) {
+                runCatching { oldApp!!.unregisterReceiver(oldReceiver!!) }
+                    .onFailure { module.log(Log.WARN, TAG, "event=sync_hook result=unregister_old_fail err=$it") }
+            }
             val receiver = object : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 override fun onReceive(context: Context, intent: Intent) {
@@ -106,6 +124,20 @@ object ConfigSyncHook {
                                 kv.containsKey(NevisConfig.KEY_MASTER_SWITCH)
                             ) {
                                 PixelClockHooks.onSwitchChanged(module)
+                            }
+                            // ★ 自绘 QS 样式面板：开关或磁贴布局变更广播到达后即时挂载/撤出或重排，
+                            //   无需重启 SystemUI（热重载路径同样由本回调覆盖）。
+                            if (kv.containsKey(NevisConfig.KEY_HYPEROS_QS_PANEL) ||
+                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT) ||
+                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE) ||
+                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN) ||
+                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET) ||
+                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE) ||
+                                kv.containsKey(NevisConfig.KEY_MASTER_SWITCH)
+                            ) {
+                                // 把 kv 一并传下去：热重载后当前 ClassLoader 的 HookConfigCache 是空的，
+                                // 直接消费本批键值才能确保编辑磁贴即时生效。
+                                QSStyleHooks.onConfigChanged(module, kv)
                             }
                             // ★ 诊断：无论下面远程偏好是否只读，都先打印本次落地的键集合，
                             //   以及「划卡结束进程」白名单的条数。这样只读实现下也能一眼看出
@@ -169,19 +201,22 @@ object ConfigSyncHook {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 app.registerReceiver(receiver, IntentFilter(XposedRepo.ACTION_SYNC_CONFIG))
             }
-            HookLog.i(module, TAG, "event=sync_hook result=installed attempt=$attempt")
+            props[PROP_RECEIVER] = receiver
+            props[PROP_APP] = app
+            HookLog.i(module, TAG, "event=sync_hook result=installed attempt=$attempt replaced=$hadOld")
 
-            // ★ 进程刚启动（含「确认改动 → 重启桌面」后的新进程），进程内缓存是空的。
-            //   主动请 App 回一份 committed 全量配置重建缓存 —— 否则重启后读到的仍是
-            //   空串，划卡杀进程白名单又会失效。
-            runCatching {
-                app.sendBroadcast(
-                    Intent(XposedRepo.ACTION_SYNC_REQUEST)
-                        .setPackage(XposedRepo.APP_PACKAGE)
-                )
-                HookLog.i(module, TAG, "event=sync_request result=sent action=request_all")
-            }.onFailure {
-                module.log(Log.WARN, TAG, "event=sync_request result=fail err=$it")
+            // ★ 仅首次注册（进程刚启动）时请 App 回全量配置；热重载替换接收器时
+            //   进程内缓存仍有效，避免每次热重载都触发一轮全量广播风暴。
+            if (!hadOld) {
+                runCatching {
+                    app.sendBroadcast(
+                        Intent(XposedRepo.ACTION_SYNC_REQUEST)
+                            .setPackage(XposedRepo.APP_PACKAGE)
+                    )
+                    HookLog.i(module, TAG, "event=sync_request result=sent action=request_all")
+                }.onFailure {
+                    module.log(Log.WARN, TAG, "event=sync_request result=fail err=$it")
+                }
             }
         } catch (t: Throwable) {
             module.log(Log.WARN, TAG, "event=sync_hook result=fail err=$t")

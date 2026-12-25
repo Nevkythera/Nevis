@@ -1,6 +1,7 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.xposed
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import com.highcapable.yukihookapi.hook.core.api.priority.YukiHookPriority
 import com.highcapable.yukihookapi.hook.param.HookChain
@@ -8,6 +9,7 @@ import com.highcapable.yukihookapi.hook.param.PackageParam
 import com.highcapable.yukihookapi.hook.xposed.preference.YukiHookPreferences
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * libxposed → YukiHook 兼容适配层。
@@ -46,8 +48,17 @@ class YukiModule(val param: PackageParam) {
     /** 解除 ART 内联：在 PackageParam 作用域内调用 Member 扩展。 */
     fun deoptimize(executable: Executable): Boolean = with(param) { executable.deoptimize() }
 
-    /** 日志：走 logcat（LSPosed 模块日志同样捕获）。 */
-    fun log(priority: Int, tag: String, msg: String): Int = Log.println(priority, tag, msg)
+    /**
+     * 日志：经 [FrameworkLogBridge] → `XposedInterface.log()` 写入 LSPosed 模块日志文件
+     * （管理器「模块日志」页可见），同时保留一份 logcat，便于 logcat 直接抓取。
+     *
+     * 迁移到 YukiHook 1.5.2 / libxposed 底座时曾误写为单纯 `Log.println`，
+     * 导致 LSPosed 管理器看不到本模块任何日志；此处恢复模块日志通道。
+     */
+    fun log(priority: Int, tag: String, msg: String): Int {
+        FrameworkLogBridge.log(priority, tag, msg)
+        return Log.println(priority, tag, msg)
+    }
 
     /** 注册 Hook，返回 Builder 以兼容旧的链式 `.setId().setPriority().setExceptionMode().intercept{}`。 */
     fun hook(executable: Executable): YukiHookBuilder = YukiHookBuilder(param, executable)
@@ -109,6 +120,63 @@ class YukiChain(private val hc: HookChain) : XposedInterface.Chain {
     override fun proceed(args: Array<Any?>): Any? = hc.proceed(args)
     override fun proceedWith(obj: Any): Any? = hc.proceedWith(obj)
     override fun proceedWith(obj: Any, args: Array<Any?>): Any? = hc.proceedWith(obj, args)
+}
+
+/**
+ * LSPosed 模块日志桥：反射调用 YukiHook 1.5.2 的 `YukiHookBridge.log(int, String, String, Throwable)`。
+ *
+ * 该类在运行时库里是 Kotlin `internal object`，跨 AAR 模块不可直接引用；
+ * 其底层转发到 `io.github.libxposed.api.XposedInterface.log()`，
+ * 由 LSPosed 写入模块日志文件（管理器「模块日志」页可见）。
+ * 反射失败时静默降级，不影响 logcat 输出。
+ */
+internal object FrameworkLogBridge {
+    private val cls = runCatching {
+        Class.forName("com.highcapable.yukihookapi.runtime.YukiHookBridge")
+    }.getOrNull()
+    private val instance = runCatching { cls?.getField("INSTANCE")?.get(null) }.getOrNull()
+    private val logMethod = runCatching {
+        cls?.getMethod(
+            "log",
+            Int::class.javaPrimitiveType,
+            String::class.java,
+            String::class.java,
+            Throwable::class.java,
+        )
+    }.getOrNull()
+
+    private val EVENT = Regex("event=([A-Za-z0-9_]+)")
+    private val lastEmit = ConcurrentHashMap<String, Long>()
+
+    /**
+     * 模块日志限频：只裁剪 LSPosed 管理器里高频重复的 INFO/DEBUG 行，
+     * logcat 仍由 [YukiModule.log] / `NevisLog` 全量输出，不丢诊断。
+     *
+     * - WARN / ERROR 恒放行，保证异常可追溯；
+     * - 其余按 `(tag, priority, event)` 在 1s 窗口内只出首条；
+     *   `hb_write` 心跳类固定 60s 窗口，避免探针目录缺失时每 10s 刷屏。
+     */
+    private fun throttled(priority: Int, tag: String, msg: String): Boolean {
+        if (priority >= Log.WARN) return false
+        val event = EVENT.find(msg)?.groupValues?.get(1) ?: msg.take(120)
+        val key = "$tag|$priority|$event"
+        val window = if (event == "hb_write") 60_000L else 1_000L
+        val now = SystemClock.uptimeMillis()
+        val prev = lastEmit[key]
+        if (prev != null && now - prev < window) return true
+        if (lastEmit.size > 512) {
+            lastEmit.entries.removeIf { now - it.value > 60_000L }
+        }
+        lastEmit[key] = now
+        return false
+    }
+
+    fun log(priority: Int, tag: String, msg: String) {
+        if (throttled(priority, tag, msg)) return
+        val target = instance ?: return
+        val method = logMethod ?: return
+        runCatching { method.invoke(target, priority, tag, msg, null) }
+    }
 }
 
 /** 偏好读取失败时的空实现（只读、写入 no-op），保证 getRemotePreferences 非空。 */

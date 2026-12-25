@@ -18,15 +18,26 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.couiSwitchColors
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.Switch as CouiSwitch
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 高亮总开关卡片（移植自 CSE 的 `HighlightSwitchCard`）。
@@ -63,6 +74,76 @@ fun HighlightSwitchCard(
     val handleToggle: () -> Unit = {
         tick()
         onCheckedChange(!checked)
+    }
+
+    // ── COUI 17 分支（对齐 CSE）──
+    // 总开关关闭（或禁用）时回落到 COUI 普通卡片配色，只有真正启用才用强调色容器；
+    // 颜色 220ms 淡入淡出，避免硬切。卡片点击/长按走 COUI Card 原生按压反馈。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        val highlighted = checked && enabled
+        val colorSpec = tween<androidx.compose.ui.graphics.Color>(durationMillis = 220)
+        val cardFill by animateColorAsState(
+            targetValue = if (highlighted) COUITheme.colorScheme.containerTheme
+            else COUITheme.colorScheme.cardBackground,
+            animationSpec = colorSpec, label = "highlight_card_fill",
+        )
+        val cardPressed by animateColorAsState(
+            targetValue = if (highlighted) COUITheme.colorScheme.containerThemeHalftone
+            else COUITheme.colorScheme.cardPressed,
+            animationSpec = colorSpec, label = "highlight_card_pressed",
+        )
+        val titleColor by animateColorAsState(
+            targetValue = if (highlighted) COUITheme.colorScheme.onPrimary
+            else COUITheme.colorScheme.labelPrimary,
+            animationSpec = colorSpec, label = "highlight_card_title",
+        )
+        val subtitleColor by animateColorAsState(
+            targetValue = if (highlighted) COUITheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+            else COUITheme.colorScheme.labelSecondary,
+            animationSpec = colorSpec, label = "highlight_card_subtitle",
+        )
+        Card(
+            // ★ 左右边距由外层 SplicedColumnGroupCoui 统一提供（整组 padding(horizontal=16dp)），
+            //   此处不再自带水平 padding，否则双重缩进会比同组标准卡片（CurveEditorWidget /
+            //   SliderWidget 等 fillMaxWidth() 无额外 padding）窄一截（用户报「没对齐标准卡片」）。
+            modifier = modifier.fillMaxWidth(),
+            cornerRadius = 16.dp,
+            colors = CardDefaults.defaultColors(
+                color = cardFill,
+                contentColor = titleColor,
+                pressedColor = cardPressed,
+            ),
+            onClick = if (enabled) handleToggle else null,
+            onLongPress = if (enabled) onLongClick else null,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    CouiText(
+                        text = title, color = titleColor,
+                        style = COUITheme.textStyles.headlineXS,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    subtitle?.let {
+                        CouiText(
+                            text = it, color = subtitleColor,
+                            style = COUITheme.textStyles.bodyS,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                CouiSwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                    colors = couiSwitchColors(),
+                )
+            }
+        }
+        return
     }
     val clickModifier = if (onLongClick == null) {
         Modifier.clickable(enabled = enabled) { handleToggle() }

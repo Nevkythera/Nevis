@@ -1,6 +1,7 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.util
 
 import android.util.Log
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.FrameworkLogBridge
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 
 /**
@@ -16,8 +17,9 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
  * ## 双通道（198 起）
  *
  * 只写 android.util.Log 是不够的：logcat 是环形缓冲区，开机时段 system_server
- * 输出极其密集，模块在开机瞬间打的 install 日志几秒内就被 chatty 覆盖。因此 bind
- * 之后，同一行日志会同时写入 LSPosed 的模块日志文件。未 bind 时退化为只写 logcat。
+ * 输出极其密集，模块在开机瞬间打的 install 日志几秒内就被 chatty 覆盖。因此
+ * 同一行日志会同时写入 LSPosed 的模块日志文件：bind 之后经 [YukiModule.log]，
+ * 未 bind（如 onInit 阶段）经 [FrameworkLogBridge] 直达 XposedInterface.log()。
  *
  * ## 返回值
  *
@@ -38,8 +40,12 @@ object NevisLog {
     /** 同时写 logcat 与 LSPosed 文件日志。 */
     private fun dualLog(priority: Int, tag: String, msg: String, tr: Throwable?) {
         val line = msg + V
-        boundModule?.let { m ->
-            runCatching { m.log(priority, tag, if (tr == null) line else "$line | $tr") }
+        val full = if (tr == null) line else "$line | $tr"
+        val module = boundModule
+        if (module != null) {
+            runCatching { module.log(priority, tag, full) }
+        } else {
+            FrameworkLogBridge.log(priority, tag, full)
         }
     }
 

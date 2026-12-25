@@ -1,5 +1,6 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.data
 
+import android.graphics.Bitmap
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -63,6 +64,17 @@ class XposedRepo private constructor(context: Context) {
          * 进程内配置缓存是空的，主动请 App 把 committed 全量配置再广播一次重建缓存。
          */
         const val ACTION_SYNC_REQUEST = "com.nevkythera.nevis.action.SYNC_CONFIG_REQUEST"
+
+        /** SystemUI（Hook）→ App：同步 QSTileHost 当前真实磁贴列表（含图标与第三方 custom 入口）。 */
+        const val ACTION_QS_TILES_SYNC = "com.nevkythera.nevis.action.QS_TILES_SYNC"
+        /** App 编辑页进入时向 SystemUI 请求一次全量真实磁贴（含图标）同步。 */
+        const val ACTION_REQUEST_QS_TILES = "com.nevkythera.nevis.action.REQUEST_QS_TILES"
+        const val EXTRA_QS_SPECS = "qs_specs"
+        const val EXTRA_QS_LABELS = "qs_labels"
+        const val EXTRA_QS_ICONS = "qs_icons"
+        const val EXTRA_QS_ACTIVE = "qs_active"
+        const val EXTRA_QS_DISABLED = "qs_disabled"
+        const val EXTRA_QS_PACKAGES = "qs_packages"
 
         /** 同步广播 extra：远程偏好仓库名。 */
         const val EXTRA_GROUP = "group"
@@ -207,8 +219,35 @@ class XposedRepo private constructor(context: Context) {
         val message: String?
     )
 
+    /** SystemUI 同步过来的单个真实 QS 磁贴（含图标与第三方 TileService 入口）。 */
+    data class SynQsTile(
+        val spec: String,
+        val label: String,
+        val icon: Bitmap?,
+        val active: Boolean,
+        val disabled: Boolean,
+        /** custom(...) 磁贴所属第三方包名；系统磁贴为 null。 */
+        val pkg: String?,
+    )
+
     @Volatile
     private var info: FrameworkInfo? = null
+
+    /** SystemUI 当前真实磁贴列表（由 ACTION_QS_TILES_SYNC 推送）。 */
+    @Volatile
+    var syncedQsTiles: List<SynQsTile> = emptyList()
+        private set
+
+    private val qsTilesListeners = CopyOnWriteArrayList<(List<SynQsTile>) -> Unit>()
+
+    fun addQsTilesListener(l: (List<SynQsTile>) -> Unit) {
+        qsTilesListeners.add(l)
+        if (syncedQsTiles.isNotEmpty()) l(syncedQsTiles)
+    }
+
+    fun removeQsTilesListener(l: (List<SynQsTile>) -> Unit) {
+        qsTilesListeners.remove(l)
+    }
 
     fun frameworkInfo(): FrameworkInfo? = info
 
@@ -222,6 +261,7 @@ class XposedRepo private constructor(context: Context) {
         registerAckReceiver()
         registerSyncRequestReceiver()
         registerPongReceiver()
+        registerQsTilesReceiver()
         // ★ 激活检测：与 CSE 完全一致的实现（XposedServiceHelper 绑定框架服务）。
         XposedServiceHelper.registerListener(
             object : XposedServiceHelper.OnServiceListener {
@@ -303,6 +343,44 @@ class XposedRepo private constructor(context: Context) {
             )
         }.onFailure {
             Log.w(TAG, "event=probe_pong result=register_fail err=${it.message}")
+        }
+    }
+
+    /** 注册 SystemUI → App 的真实磁贴列表同步接收端（含图标与第三方 TileService 入口）。 */
+    private fun registerQsTilesReceiver() {
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        val specs = intent.getStringArrayListExtra(EXTRA_QS_SPECS) ?: return
+                        val labels = intent.getStringArrayListExtra(EXTRA_QS_LABELS).orEmpty()
+                        val icons = runCatching {
+                            intent.getParcelableArrayListExtra<Bitmap>(EXTRA_QS_ICONS)
+                        }.getOrNull().orEmpty()
+                        val active = intent.getIntegerArrayListExtra(EXTRA_QS_ACTIVE).orEmpty()
+                        val disabled = intent.getIntegerArrayListExtra(EXTRA_QS_DISABLED).orEmpty()
+                        val packages = intent.getStringArrayListExtra(EXTRA_QS_PACKAGES).orEmpty()
+                        val list = specs.mapIndexed { i, spec ->
+                            SynQsTile(
+                                spec = spec,
+                                label = labels.getOrNull(i) ?: spec,
+                                icon = icons.getOrNull(i),
+                                active = (active.getOrNull(i) ?: 0) == 1,
+                                disabled = (disabled.getOrNull(i) ?: 0) == 1,
+                                pkg = packages.getOrNull(i)?.takeIf { it.isNotEmpty() },
+                            )
+                        }
+                        syncedQsTiles = list
+                        qsTilesListeners.forEach { runCatching { it(list) } }
+                        Log.i(TAG, "event=qs_tiles_sync result=received count=${list.size}")
+                    }
+                },
+                IntentFilter(ACTION_QS_TILES_SYNC),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }.onFailure {
+            Log.w(TAG, "event=qs_tiles_sync result=register_fail err=${it.message}")
         }
     }
 

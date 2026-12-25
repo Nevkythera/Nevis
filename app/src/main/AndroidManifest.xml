@@ -3,6 +3,13 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
+        coui-blur 声明 minSdk 33（RuntimeShader 毛玻璃），但所有相关调用都被
+        isRuntimeShaderSupported()（SDK_INT >= 33）门控，Android 11 上安全降级为
+        无模糊，不会触碰 API 33 方法。与 NevaX 同源，用 overrideLibrary 强合 manifest。
+    -->
+    <uses-sdk tools:overrideLibrary="io.github.suqi8.coui.kmp.blur" />
+
+    <!--
         作用域页要列出设备上**全部**已安装应用。
         Android 11+ 的包可见性过滤会把 getInstalledApplications 截断成一小撮，
         必须声明 QUERY_ALL_PACKAGES 才能看到完整列表。
@@ -24,6 +31,7 @@
         tools:targetApi="31">
 
         <!--
+            唯一 Activity：所有页面由 Navigation3 在本 Activity 内承载（见 MainActivity）。
             应用入口，**不声明 LAUNCHER**：桌面图标由下面的 LauncherAlias 控制显隐，
             这样 App 可以在运行时用 setComponentEnabledSetting 切换图标开关。
 
@@ -39,15 +47,10 @@
                 <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
             </intent-filter>
         </activity>
-        <activity
-            android:name=".MonetQsActivity"
-            android:exported="false"
-            android:label="@string/monet_qs_optimize"
-            android:theme="@style/Theme.Nevis" />
 
         <!--
             桌面图标别名（应用名挂在这里）。关闭「显示桌面图标」后本组件被禁用，
-            图标立即从桌面消失。
+            图标立即从桌面消失。targetActivity 指向唯一 Activity。
         -->
         <activity-alias
             android:name=".LauncherAlias"
@@ -62,93 +65,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-
-        <!-- ===== 功能页四个作用域二级页（各自独立 Activity）=====
-             点「功能」页里的入口卡片分别跳进来；返回键 finish() 回主界面。
-             exported=false：仅供应用内部跳转，不对外暴露。 -->
-        <activity
-            android:name=".SystemUiActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <activity
-            android:name=".LauncherActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <!-- OnyxUI Home →「过渡动画调节」三级页：图标启动/退出动画的时长与回弹 -->
-        <activity
-            android:name=".LauncherAnimActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <activity
-            android:name=".SettingsActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <activity
-            android:name=".DeskClockActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <!-- 系统框架（system_server）二级页：承载该作用域下的功能，点击功能页入口打开。 -->
-        <activity
-            android:name=".FrameworkActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <!-- 系统界面下的三级页：控制中心 / 状态栏 -->
-        <activity
-            android:name=".QuickSettingsActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <activity
-            android:name=".StatusBarActivity"
-            android:exported="false" />
-        <activity
-            android:name=".LockScreenActivity"
-            android:exported="false" />
-        <!-- 「系统界面 → 动画」三级页（收纳系统级动画，首期：自定义跨 Activity 动画） -->
-        <activity
-            android:name=".AnimationActivity"
-            android:exported="false" />
-        <!-- 「动画 → 自定义跨 Activity 动画」四级页：预设/位移(屏幕倍率)/缩放/曲线/时长全维度调节 -->
-        <activity
-            android:name=".ActivityTransitionAnimActivity"
-            android:exported="false" />
-        <!-- 「动画 → 自定义跨 Task 动画」四级页：骨架，独立 tt_ 一套参数（transit 8/9/10/11/16） -->
-        <activity
-            android:name=".TaskTransitionAnimActivity"
-            android:exported="false" />
-        <!-- 「动画 → 自定义旋转动画」四级页：独立 ra_ 一套参数，位移/缩放/旋转/淡变 + 4 段曲线 -->
-        <activity
-            android:name=".RotationAnimActivity"
-            android:exported="false" />
-        <!-- 「动画 → 亮屏解锁进入应用界面动画」四级页：独立 su_ 一套参数，单段起点→原生落点 -->
-        <activity
-            android:name=".ScreenOnUnlockAnimActivity"
-            android:exported="false" />
-        <!-- 「动画 → 息屏解锁进入应用界面动画」四级页：独立 so_ 一套参数，hook loadKeyguardExitAnimation -->
-        <activity
-            android:name=".ScreenOffUnlockAnimActivity"
-            android:exported="false" />
-        <activity
-            android:name=".PendingScopesActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-        <!-- OnyxUI Home →「划卡结束进程」应用列表（三级页） -->
-        <activity
-            android:name=".LauncherAppListActivity"
-            android:label="@string/swipe_kill_app_list_title"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
-
-        <!-- 关于页作者彩蛋：连续点击【模块作者】卡片 5 次打开（见 MainScreen / EasterEggActivity）。 -->
-        <activity
-            android:name=".EasterEggActivity"
-            android:exported="false"
-            android:label="碎碎念"
-            android:theme="@style/Theme.Nevis" />
-        <!-- 关于页「应用配置」组：开发人员选项（特殊页，顶栏不带重启菜单）。 -->
-        <activity
-            android:name=".DeveloperOptionsActivity"
-            android:exported="false"
-            android:theme="@style/Theme.Nevis" />
 
         <!--
             LSPosed / libxposed 模块声明（xposedmodule / xposedminversion /

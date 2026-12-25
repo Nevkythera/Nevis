@@ -41,6 +41,7 @@ import android.widget.Switch
 import android.widget.TextView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
 import io.github.libxposed.api.XposedInterface
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.reflect.Field
@@ -242,7 +243,23 @@ internal object QsTileDetailCardHooks {
     @Volatile private var removing = false
 
     /** showCardNow 提前找到的真实磁贴（View + 屏幕矩形），供 OnPreDraw / ghost 复用。 */
-    @Volatile private var pendingAnchorTile: Pair<View, Rect>? = null
+    @Volatile private var pendingAnchorTile: Pair<View?, Rect>? = null
+    /** 自绘 QS 面板提供的磁贴屏幕矩形：原生磁贴被隐藏时改从我们自己的磁贴位置展开/收起。 */
+    @Volatile private var customAnchorRect: Rect? = null
+    @Volatile private var customAnchorAtMs = 0L
+
+    /** 由 QSStyleHooks 在长按自绘磁贴时设置；传 null 恢复 ROM 原生锚点查找。 */
+    fun provideCustomAnchor(rect: Rect?) {
+        customAnchorRect = rect
+        customAnchorAtMs = if (rect != null) SystemClock.elapsedRealtime() else 0L
+    }
+
+    /** 一次性消费锚点；超过 2s 视为陈旧残留，避免污染后续 ROM 原生详情。 */
+    private fun takeCustomAnchor(): Rect? {
+        val r = customAnchorRect ?: return null
+        customAnchorRect = null
+        return if (SystemClock.elapsedRealtime() - customAnchorAtMs <= 2000L) r else null
+    }
     /** 本浮层解析出的 ROM 磁贴圆角 px（resolveRadiusPx 算好一次，动画各阶段复用）。 */
     @Volatile private var radiusPx = -1f
 
@@ -530,7 +547,11 @@ internal object QsTileDetailCardHooks {
     private fun featureOn(module: YukiModule): Boolean =
         runCatching {
             val p = module.getRemotePreferences(PREFS)
-            p.getBoolean(KEY_MASTER, true) && p.getBoolean(KEY_FEATURE, false)
+            // 自绘 QS 样式面板接管时自动启用同一套详细菜单界面（长按磁贴走
+            // QSTileImpl#longClick() → QSDetail#handleShowingDetail，浮层挂在窗口根，
+            // 位于自绘 host 之上），不再与其互斥；独立开关仍可单独开启。
+            p.getBoolean(KEY_MASTER, true) &&
+                (p.getBoolean(KEY_FEATURE, false) || QSStyleHooks.isActive(module))
         }.getOrDefault(false)
 
     private fun darkNow(ctx: Context?): Boolean {
@@ -669,6 +690,10 @@ internal object QsTileDetailCardHooks {
     }
 
     private fun showCardNow(module: YukiModule, anchor: View, adapter: Any, ax: Int, ay: Int) {
+        // ★ 必须在 removeHostImmediate() 之前取出并消费自绘磁贴锚点：
+        //   removeHostImmediate() 会清空 customAnchorRect，若在其后才读，永远拿到 null，
+        //   于是退回 ROM 的 (x=width/2, y=0) 顶端起点，表现为「从屏幕上方飞入」。
+        val requestedAnchor = takeCustomAnchor()
         runCatching {
             val ctx = anchor.context ?: return@runCatching
             val vg = topHost(anchor) ?: run {
@@ -695,9 +720,15 @@ internal object QsTileDetailCardHooks {
 
             // 提前定位真实磁贴，用它的 mTileCornerRadius 精确解析圆角，
             // 并缓存几何起点矩形，首帧 OnPreDraw 不再重复反射，动画加载更稳。
-            val anchorTile = runCatching { findAnchorTile(anchor, adapter) }.getOrNull()
+            // 优先用自绘磁贴的真实屏幕矩形，恢复「从哪来回哪去」；无自绘锚点时再找 ROM 磁贴。
+            val anchorTile = if (requestedAnchor != null) {
+                null to requestedAnchor
+            } else {
+                runCatching { findAnchorTile(anchor, adapter) }.getOrNull()
+            }
             pendingAnchorTile = anchorTile
-            radiusPx = resolveRadiusPx(ctx, anchorTile?.first)
+            radiusPx = if (requestedAnchor != null) dp(ctx, 20).toFloat()
+            else resolveRadiusPx(ctx, anchorTile?.first)
             cardKind = cardKindOf(adapter)
             currentAdapter = adapter
             HookLog.d(module, TAG,
@@ -2044,6 +2075,8 @@ internal object QsTileDetailCardHooks {
             inner = null
             anchorRef = null
             lastGeom = null
+            // 不清 customAnchorRect：openDetails 可能先关闭旧卡片再开新卡片，
+            // 由 showCardNow 的 takeCustomAnchor() 一次性消费（带 2s 时效兜底）。
             // 清掉所有交互/动画状态，避免残留到下一次浮层。
             // pendingMoreSettings / pendingCollapseQs / pendingActionCtx 留给
             // drainPendingActions 消费（或由 showCardNow 开新浮层时清空）。

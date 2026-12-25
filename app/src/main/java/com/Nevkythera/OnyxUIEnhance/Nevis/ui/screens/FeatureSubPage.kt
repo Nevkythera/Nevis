@@ -14,7 +14,6 @@ import androidx.compose.ui.res.stringResource
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ScopeTarget
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.BarMetrics
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.EditActions
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NevisPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.OptionWidget
@@ -24,9 +23,6 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SwitchWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.entry
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.rememberRebootRunner
-
-/** 底栏高度（与 NevisPage 的 bottomSpacer 对齐，防止最后一条卡片被盖住）。 */
-@Composable private fun bottomBarHeight() = BarMetrics.bottomBarHeight
 
 /** 三级页入口（如「系统界面」下的控制中心 / 状态栏）。 */
 data class FeatureSubEntry(
@@ -165,7 +161,8 @@ fun FeatureSubPage(
 
     NevisPage(
         title = stringResource(titleRes),
-        bottomSpacer = bottomBarHeight(),
+        // 二级菜单无悬浮底栏：不给额外底部留白，返回顶部 FAB 贴底显示（避免位置偏上）。
+        bottomSpacer = 0.dp,
         isBackAvailable = true,
         onBackClick = onBack,
         isRestartAvailable = true,
@@ -314,10 +311,10 @@ fun FeatureSubPage(
         // 响应式读取：pending 变更（拨开关）立刻刷新菜单启用态。
         pendingCount = pageConfig.reactivePendingCount(),
         onHotReload = {
-            com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity.start(context, hotReload = true)
+            com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = true)
         },
         onRestartScopes = {
-            com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity.start(context, hotReload = false)
+            com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = false)
         },
         onReboot = rebootRunner,
     )

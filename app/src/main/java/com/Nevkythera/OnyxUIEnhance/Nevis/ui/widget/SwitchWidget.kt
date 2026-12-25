@@ -1,33 +1,33 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.SwitchWidget as M3eSwitchWidget
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.cardIconTint
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.couiSwitchColors
+import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
+import io.github.suqi8.coui.kmp.basic.Switch as CouiSwitch
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
- * 带开关的设置项 —— 复刻 Amalor 的 `SwitchWidget`（M3E 风格）。
+ * 带开关的设置项 —— 按当前 UI 风格分流。（委派方式对齐 CSE 同源实现）
  *
- * 内部委托 m3e 的 [M3eSwitchWidget]：`surfaceBright` 底色 + `ListItem` 排版 +
- * 由外层 `SegmentedColumn` 下发的连接圆角（`LocalSegmentedItemShape`），
- * 整行可点击切换，Switch 滑块内带勾/叉图标（MD3E 标志性细节），并带 ToggleOn/ToggleOff 触感。
+ * - **M3E**：委托 `M3eSwitchWidget`（surfaceBright + ListItem + 连接圆角 + 勾叉滑块）。
+ * - **COUI 17**：[CouiCenteredBasicRow]（COUI `BasicComponent` 的 content 重载，图标相对
+ *   整卡垂直居中）+ COUI `Switch`，由外层 CardListGroup 提供 ColorOS 17 分割线与按下反馈；
+ *   整行可点击切换，Switch 本体 `onCheckedChange = null` 不单独接收点击以避免双重触发。
  *
  * 公开签名保持不变，调用方（各 screen）无需改动。
  *
- * 规范要点（照 Amalor 迁移）：
- *  - 整行可点击，点标题区域也能切换（而不是只有 Switch 本体可点）；
- *  - 标题 `titleMedium`，说明 `bodyMedium`（说明色为内容色 70% 透明）；
- *  - Switch 滑块内勾/叉 `thumbContent`；
- *  - 无图标时按 [reserveIconSpace] 决定是否保留左侧占位。
- *
- * [reserveIconSpace] 说明：`ListItem` 的正文起点是 `startPadding + leading 宽度`，
- * 所以"有没有图标"会直接改变标题左边缘。本参数取 true 时，即使没传图标也保留一个
- * 等宽（24dp）的 leading 空槽，使标题与同列有图标的卡片**严格左对齐** —— 这正是
- * 迁移到 m3e 后一度丢失、导致"开关错位"的行为；取 false 时文字顶左，
- * 与 Amalor 的无图标卡片一致。
+ * [reserveIconSpace]：COUI 分支下无图标时保留 24dp 占位，保证与同组有图标行严格左对齐。
  */
 @Composable
 fun SwitchWidget(
@@ -37,19 +37,54 @@ fun SwitchWidget(
     modifier: Modifier = Modifier,
     iconRes: Int? = null,
     // v394：无图标时是否仍保留左侧图标占位（24dp Spacer）。
-    // 默认 true 保持既有对齐；需要文字顶左的开关传 false。
     reserveIconSpace: Boolean = true,
     description: String? = null,
     enabled: Boolean = true,
     /** 内容区内边距。嵌入其它卡片内部时传 PaddingValues(horizontal=0.dp) 避免双倍缩进。 */
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        CouiCenteredBasicRow(
+            modifier = modifier,
+            title = title,
+            summary = description,
+            enabled = enabled,
+            onClick = { onCheckedChange(!checked) },
+            startAction = when {
+                iconRes != null -> {
+                    {
+                        CouiIcon(
+                            painter = painterResource(id = iconRes),
+                            contentDescription = null,
+                            tint = cardIconTint(COUITheme.colorScheme.labelSecondary),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                reserveIconSpace -> {
+                    { Spacer(Modifier.size(24.dp)) }
+                }
+                else -> null
+            },
+            endActions = {
+                // 整行点击已负责切换；此处传 null 避免与 BasicComponent 的 clickable 双重触发。
+                CouiSwitch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                    colors = couiSwitchColors(),
+                )
+            },
+        )
+        return
+    }
+
     M3eSwitchWidget(
         modifier = modifier,
         title = title,
         description = description,
         shape = LocalSegmentedItemShape.current,
-        icon = iconRes?.let { painterResourceCompat(id = it) },
+        icon = iconRes?.let { painterResource(id = it) },
         enabled = enabled,
         checked = checked,
         onCheckedChange = onCheckedChange,

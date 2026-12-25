@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.view.View
+import android.view.ViewGroup
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
@@ -134,6 +135,15 @@ object PixelClockHooks {
     private const val AOD_ICON_EXIT_DOWN_RATIO = 0.9f
     private const val AOD_ICON_EXIT_DOWN_MS = 200L
 
+    // ★ 时钟淡出动画：hook StatusBarKeyguardViewManager 在解锁消亡前给全体锁屏控件叠加 alpha 淡出。
+    private const val CLS_SKVM =
+        "com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager"
+    private const val METHOD_REGISTER_STATUS_BAR = "registerStatusBar"
+    private const val METHOD_HIDE = "hide"
+    private const val METHOD_SHOW = "show"
+    /** ROM 退出动画基准时长兜底（ms）：实测 @android:anim/lock_screen_behind_enter=300ms。 */
+    private const val FADE_BASE_MS_FALLBACK = 300L
+
     /** 每个进程缓存一份代理（含形变 View），避免重复创建。 */
     @Volatile private var cachedProxy: Any? = null
     /**
@@ -185,6 +195,11 @@ object PixelClockHooks {
     /** KeyguardStatusView 实例（由 setDarkAmount hook 缓存），供 AOD 通知图标对齐兜底。 */
     @Volatile private var liveStatusView: Any? = null
     /**
+     * 锁屏根容器（StatusBarKeyguardViewManager.registerStatusBar 的 p2，全体锁屏控件之父）。
+     * 时钟淡出动画对它整体做 alpha 淡出，覆盖自绘时钟与原生控件；销毁时机仍交 ROM。
+     */
+    @Volatile private var keyguardRoot: java.lang.ref.WeakReference<View>? = null
+    /**
      * AOD 图标权威控制器实例（由 NotificationIconAreaController hook 缓存）。
      * mAodIcons 与 KeyguardStatusView.mNotificationIcons 是【同一个 View】（都由
      * findViewById(clock_notification_icon_container) 得到），故统一用一份缓存即可。
@@ -228,6 +243,13 @@ object PixelClockHooks {
     @Volatile private var aodIconExitStartY = 0f
     @Volatile private var aodIconExitAnimating = false
     /**
+     * ★ 退出 AOD 抽搐修复★：退出边沿后的短时间内，ROM 的 setDarkAmount 尾帧仍会在
+     * 0.5 阈值附近抖动。旧判定 `isHigh || romFullyHidden` 只看 amount，会把已退出的图标
+     * 反复在「AOD 位置可见」与「隐藏」间切换 → 抽搐。此窗口内以 ROM 权威信号
+     * [romFullyHidden] 为准忽略残留 isHigh；真正重新进 AOD 时 romFullyHidden=true 自动绕过。
+     */
+    @Volatile private var aodExitLockUntilMs = 0L
+    /**
      * ROM 状态区充电信息 title（KeyguardIndicationTextView）实例弱引用。
      * 由 switchIndication hook 缓存，AOD 防烧屏位移回调里对其施加与时钟同步的平移。
      */
@@ -249,6 +271,14 @@ object PixelClockHooks {
      * 长时间没人触发撤出、默认钟一直不恢复。
      */
     @Volatile private var pendingRestore = false
+    /**
+     * ★ 热重载状态补采★：ROM 日期 provider（getFormattedDateLocked 的宿主）实例。
+     * 静止锁屏不会再触发 getFormattedDateLocked/showSlice，热重载后 cachedDateText 被清空，
+     * 故须缓存 provider 以便注入新 View 后主动 pull 一次当前日期。
+     */
+    @Volatile private var liveSliceProvider: Any? = null
+    /** 全量状态补采节流：避免高频宿主 hook（no_fade/visibility）反复触发 View 树遍历。 */
+    @Volatile private var lastResyncAtMs = 0L
 
     fun install(module: YukiModule, cl: ClassLoader) {
         if (installed) return
@@ -421,7 +451,7 @@ object PixelClockHooks {
                     .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                     .intercept { chain ->
                         val has = (chain.args.getOrNull(0) as? Boolean) ?: false
-                        HookLog.d(module, TAG, "event=pixel_clock_notify result=apply has=$has")
+                        if (has) HookLog.d(module, TAG, "event=pixel_clock_notify result=apply has=true")
                         if (!selfHealing) ensureInjected(module, chain.thisObject, "notify_scene")
                         try {
                             onSceneChanged(module, has, chain.thisObject)
@@ -481,6 +511,8 @@ object PixelClockHooks {
         installIconAreaControllerHook(module, cl)
         installAodIconPositionHook(module, cl)
         installChargeTitleHook(module, cl)
+        // ★ 时钟淡出动画：解锁消亡时给全体锁屏控件叠加 alpha 淡出（默认关闭）。
+        installFadeOutHook(module, cl)
 
         // ★ 热重载最终兜底★：若热重载重建了本类，静态字段全清，且开关是在热重载【之前】
         // 关闭的（广播已发过、热重载后不会再有），则 onSwitchChanged 不会触发、高频 hook
@@ -495,6 +527,116 @@ object PixelClockHooks {
                 HookLog.d(module, TAG, "event=pixel_clock_install_align result=wait_no_host")
             }
         }, 800L)
+    }
+
+    /**
+     * ★ 时钟淡出动画★：指纹解锁消亡时，在 ROM 硬切销毁之前给全体锁屏控件叠加一段 alpha 淡出。
+     *
+     * 落点（均来自本机 ROM SystemUI 反编译实证）：
+     *  - registerStatusBar(StatusBar, ViewGroup keyguardRoot, ...)：缓存全体锁屏控件根容器；
+     *    若 hook 晚于它安装（或热重载清了静态字段），hide/show 会从宿主 mContainer 字段兜底回填；
+     *  - hide(J startUp, J duration)：解锁消亡开始，duration 即 ROM 退出动画时长（≈300ms），
+     *    在这里按倍率对 keyguardRoot 启动 alpha 淡出；0x 时立即置 0；
+     *  - show(Bundle)：重新上锁/亮屏时取消动画并恢复 alpha=1，避免下次残留透明。
+     *
+     * 只改 alpha，绝不 setVisibility/removeView —— 控件的销毁时机完全交 ROM 官方逻辑。
+     */
+    private fun installFadeOutHook(module: YukiModule, cl: ClassLoader) {
+        val skvm = runCatching { cl.loadClass(CLS_SKVM) }.getOrNull()
+        if (skvm == null) {
+            HookLog.w(module, TAG,
+                "event=fade_out_install result=skip reason=class_not_found cls=$CLS_SKVM")
+            return
+        }
+
+        // ① 缓存 keyguard 根容器（全体锁屏控件之父）。
+        runCatching {
+            skvm.declaredMethods.firstOrNull {
+                it.name == METHOD_REGISTER_STATUS_BAR && it.parameterTypes.size >= 2 &&
+                    ViewGroup::class.java.isAssignableFrom(it.parameterTypes[1])
+            }
+        }.getOrNull()?.let { m ->
+            m.isAccessible = true
+            module.hook(m)
+                .setId("pixel_fade_register")
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    (chain.args.getOrNull(1) as? View)?.let {
+                        keyguardRoot = java.lang.ref.WeakReference(it)
+                    }
+                    chain.proceed()
+                }
+        }
+
+        // ② hide(JJ)：解锁消亡时按倍率淡出。
+        runCatching {
+            skvm.declaredMethods.firstOrNull {
+                it.name == METHOD_HIDE && it.parameterTypes.size == 2 &&
+                    it.parameterTypes[0] == java.lang.Long.TYPE &&
+                    it.parameterTypes[1] == java.lang.Long.TYPE
+            }
+        }.getOrNull()?.let { m ->
+            m.isAccessible = true
+            module.hook(m)
+                .setId("pixel_fade_hide")
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    chain.proceed()
+                    try {
+                        if (!fadeOutOn(module)) return@intercept null
+                        val root = resolveKeyguardRoot(chain.thisObject) ?: return@intercept null
+                        val scale = fadeOutScale(module)
+                        // 基准时长取 ROM 传入的 fade duration（p2），<=0 回退兜底值。
+                        val romDuration = (chain.args.getOrNull(1) as? Number)?.toLong() ?: 0L
+                        val base = if (romDuration > 0L) romDuration else FADE_BASE_MS_FALLBACK
+                        root.animate().cancel()
+                        if (scale <= 0) {
+                            root.alpha = 0f
+                        } else {
+                            val ms = (base * scale / 100L).coerceAtLeast(1L)
+                            root.animate()
+                                .alpha(0f)
+                                .setDuration(ms)
+                                .setInterpolator(android.view.animation.LinearInterpolator())
+                                .start()
+                        }
+                        HookLog.d(module, TAG,
+                            "event=pixel_fade_out result=ok scale=$scale base=$base")
+                    } catch (t: Throwable) {
+                        HookLog.e(module, TAG,
+                            "event=pixel_fade_out result=fail err=${t.javaClass.simpleName}:${t.message}")
+                    }
+                    null
+                }
+        }
+
+        // ③ show(Bundle)：恢复 alpha，避免下次亮屏残留透明。
+        runCatching {
+            skvm.declaredMethods.firstOrNull {
+                it.name == METHOD_SHOW && it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0] == android.os.Bundle::class.java
+            }
+        }.getOrNull()?.let { m ->
+            m.isAccessible = true
+            module.hook(m)
+                .setId("pixel_fade_show")
+                .setPriority(XposedInterface.PRIORITY_DEFAULT)
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    chain.proceed()
+                    try {
+                        val root = resolveKeyguardRoot(chain.thisObject) ?: return@intercept null
+                        root.animate().cancel()
+                        if (root.alpha != 1f) root.alpha = 1f
+                    } catch (_: Throwable) {
+                    }
+                    null
+                }
+        }
+
+        HookLog.i(module, TAG, "event=fade_out_install result=ok cls=$CLS_SKVM")
     }
 
     /**
@@ -713,6 +855,8 @@ object PixelClockHooks {
             .intercept { chain ->
                 val result = chain.proceed()
                 try {
+                    // ★ 热重载补采★：缓存 provider 实例，供注入新 View 后主动 pull 日期。
+                    liveSliceProvider = chain.thisObject
                     if (!switchOn(module)) return@intercept result
                     val text = result as? CharSequence
                     if (!text.isNullOrEmpty()) publishDateText(text, module)
@@ -774,6 +918,11 @@ object PixelClockHooks {
                     //   不依赖时钟 View，故不再拿 liveClock 当门槛。
                     var exitCaptured = false
                     if (wasHidden && !newHidden && switchOn(module)) {
+                        // ★ 抽搐修复★：退出 AOD 时开启锁定窗口，覆盖 setDarkAmount 尾帧
+                        // 的抖动期；窗口内 setDarkAmount 只认 romFullyHidden，不再被残留
+                        // isHigh 触发反复定位/复位。时长取出场动画 200ms + 一段余量。
+                        aodExitLockUntilMs = android.os.SystemClock.uptimeMillis() +
+                            AOD_ICON_EXIT_DOWN_MS + 400L
                         val v = aodIcons
                         if (v != null && aodIconsBaselineCaptured) {
                             aodIconExitStartY = v.translationY
@@ -788,6 +937,8 @@ object PixelClockHooks {
                     if (!exitCaptured && !wasHidden && newHidden && aodIconExitAnimating) {
                         aodIcons?.animate()?.cancel()
                         aodIconExitAnimating = false
+                        // 重新进 AOD：立即解除退出锁定，恢复正常定位。
+                        aodExitLockUntilMs = 0L
                     }
                     romFullyHidden = newHidden
                     // 通知恢复可见（退出 AOD）时同步清掉 setDarkAmount 的旧高位，
@@ -912,10 +1063,16 @@ object PixelClockHooks {
                         return@intercept null
                     }
                     val isHigh = amount > 0.5f
-                    if (isHigh || romFullyHidden) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    // ★ 抽搐修复★：退出 AOD 锁定窗口内，只认 ROM 权威信号 romFullyHidden，
+                    // 忽略在 0.5 阈值附近抖动的 setDarkAmount 尾帧（否则会反复
+                    // applyAodIconPosition ↔ restoreAodIcons → 图标抽搐）。
+                    // 重新进 AOD 时 onFullyHiddenChanged(true) 走新分支会把窗口清零。
+                    val inExitLock = now < aodExitLockUntilMs && !romFullyHidden
+                    val wantAod = if (inExitLock) false else (isHigh || romFullyHidden)
+                    if (wantAod) {
                         // 进入 AOD 那一刻强制对齐；之后过渡期节流 ~80ms 一次。
                         // romFullyHidden 兜底：amount 尚在 0~0.5 过渡但 ROM 已判定完全隐藏时仍保持定位。
-                        val now = android.os.SystemClock.uptimeMillis()
                         val entered = !lastAodAmountHigh
                         if (entered || now - lastAodAlignAtMs >= 80L) {
                             lastAodAlignAtMs = now
@@ -924,7 +1081,7 @@ object PixelClockHooks {
                     } else {
                         restoreAodIcons()
                     }
-                    lastAodAmountHigh = isHigh
+                    lastAodAmountHigh = isHigh && !inExitLock
                 } catch (t: Throwable) {
                     HookLog.e(module, TAG,
                         "event=pixel_clock_aod_icons result=fail err=${t.javaClass.simpleName}:${t.message}")
@@ -1380,6 +1537,39 @@ object PixelClockHooks {
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_PIXEL_CLOCK, false)
 
+    /** 时钟淡出动画是否生效：总开关 + Pixel 时钟 + 淡出开关三者同时打开。 */
+    private fun fadeOutOn(module: YukiModule): Boolean =
+        switchOn(module) && readBool(module, NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, false)
+
+    /** 淡出倍率（0~100，100=1.00x）。0 表示立即消失。 */
+    private fun fadeOutScale(module: YukiModule): Int =
+        readInt(module, NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100)
+
+    /**
+     * 解析全体锁屏控件根容器（StatusBarKeyguardViewManager.mContainer，ViewGroup）。
+     *  ① 优先复用 registerStatusBar 缓存的弱引用；
+     *  ② 缓存为空（hook 安装晚于 registerStatusBar / 热重载清了静态字段）时，
+     *     直接从当前宿主实例反射 mContainer 并回填缓存，避免功能静默失效。
+     */
+    private fun resolveKeyguardRoot(host: Any?): View? {
+        keyguardRoot?.get()?.let { return it }
+        if (host == null) return null
+        var cls: Class<*>? = host.javaClass
+        while (cls != null) {
+            val field = runCatching { cls.getDeclaredField("mContainer") }.getOrNull()
+            if (field != null) {
+                field.isAccessible = true
+                val v = runCatching { field.get(host) as? View }.getOrNull()
+                if (v != null) {
+                    keyguardRoot = java.lang.ref.WeakReference(v)
+                    return v
+                }
+            }
+            cls = cls.superclass
+        }
+        return null
+    }
+
     private fun appContext(module: YukiModule): Context? = runCatching {
         Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentApplication").invoke(null) as? Application
@@ -1407,6 +1597,12 @@ object PixelClockHooks {
         val style = readInt(module, NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
         val pxStyle = PixelClockView.styleOf(style)
         val clock = PixelClockView.create(ctx, pxStyle)
+        // ★ 取色链路对齐 QS「莫奈取色优化」：注入种子源配置，让 View 按 QS 同款口径解析
+        //   （ROM 读系统已生效的 system_accent1_600，避免直接读壁纸导致取色慢一拍）。
+        clock.setSeedSource(
+            readInt(module, NevisConfig.KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM),
+            readInt(module, NevisConfig.KEY_CUSTOM_SEED, NevisConfig.DEFAULT_SEED),
+        )
         // ★ AOD 防烧屏同步★：时钟每分钟轮换位移时，把同一偏移施加到 ROM 状态区
         // 充电信息 title（KeyguardIndicationTextView）——COE 的 batteryView 正是与时钟
         // 共用 burnInX/Y。回调运行在主线程（timeTick/setDarkAmount 均在 UI 线程）。
@@ -1419,11 +1615,24 @@ object PixelClockHooks {
             // onAodIconsRomUpdated 内部判定 AOD 态：亮屏归零回调会走 restoreAodIcons，无害。
             aodIcons?.post { aodIcons?.post { onAodIconsRomUpdated(module) } }
         }
-        // COE：挂载壁纸颜色监听，壁纸一变时钟错落染色实时跟随（真正的莫奈取色）。
+        // 壁纸变化常伴随系统主题色重算：挂载监听仅作「触发重读系统 accent」的信号，
+        // 取色本身跟随系统主题色（resolveSeed 读 accent1_600），绝不读壁纸色。
         clock.attachWallpaperListener()
+        // ★ 色调同步链路与 QS 完全同构：不再用定时器补读。种子重读挂在时钟 onDraw 的
+        //   syncSeedLikeQs（事件驱动 + 2s TTL + 变更检测，对齐 QS 的 paletteForGate），
+        //   只要时钟在绘制，系统色一生效（动态壁纸 Monet 跑完）就自动追上。
         // 形变每帧请求系统重算通知位置：容器占位随 sceneProgress 收缩/恢复，
         // 下方通知容器平滑上移/复位（用户诉求：不 hook 通知横幅本身）。
-        clock.setSceneProgressListener { requestNotificationReposition() }
+        clock.setSceneProgressListener {
+            requestNotificationReposition()
+            // ★ AOD 形变帧同步重定位通知图标★
+            // AOD 稳态下通知到来会触发 LARGE→COMPACT 形变（550ms），形变期间日期锚点逐帧变化；
+            // 此前形变帧只重算通知 padding，AOD 图标停留在旧（展开态 LARGE）锚点，
+            // 视觉上被展开态大钟顶在下方且不对位——正是"来通知时图标没位移到正确位置"。
+            // 这里在 AOD 态逐帧重新对齐，让图标跟随形变平滑移到 COMPACT 小钟下方正确位置。
+            // 出场动画期间 applyAodIconPosition 内部有 aodIconExitAnimating 守卫，不会干扰退场。
+            if (romFullyHidden || lastAodAmountHigh) applyAodIconPosition(module)
+        }
         // 回填已缓存的 ROM 日期（showSlice/日期源 hook 早于 View 创建）：修复时序导致的空日期。
         if (cachedDateText.isNotEmpty()) clock.setDateText(cachedDateText)
         val handler = ClockPluginHandler(pluginInterface.classLoader ?: ctx.classLoader, clock, ctx)
@@ -1550,6 +1759,12 @@ object PixelClockHooks {
                 val s = statusBarState(clockSwitch)
                 setBigClockContainerVisible(clockSwitch, s == 1 || s == 2)
                 if (liveHasNotifications) onSceneChanged(module, true, clockSwitch)
+                // ★ 热重载状态补采★：新 View 注入后主动 pull 日期/形变/mTitle 三项状态，
+                // 修复"时钟显示了但日期、容器位移、mTitle 没更新"。延迟到下一帧消息，
+                // 给 system_server 完成 setClockPlugin 后的 View 树挂载留出时间。
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    resyncLiveState(module, clockSwitch)
+                }
             }
             HookLog.i(module, TAG,
                 "event=pixel_clock_selfheal result=inject reason=$reason state=${statusBarState(clockSwitch)}")
@@ -1583,7 +1798,232 @@ object PixelClockHooks {
             val stateNow = statusBarState(clockSwitch)
             setBigClockContainerVisible(clockSwitch, stateNow == 1 || stateNow == 2)
         }
-        HookLog.i(module, TAG, "event=pixel_clock_scene result=ok has=$hasNotifications")
+        if (hasNotifications) HookLog.i(module, TAG, "event=pixel_clock_scene result=ok has=true")
+    }
+
+    /**
+     * ★★ 热重载状态补采（本轮核心修复）★★
+     *
+     * YukiHook MANUAL 热重载只重建 Hook 类（清空本 object 全部 @Volatile 静态缓存），
+     * 不重启 SystemUI、不重建 View 树。原实现里有三项状态靠【低频系统回调喂入】，
+     * 热重载后这些回调在静止锁屏上不再发生，导致新注入的形变 View 缺状态：
+     *  ① 日期        ← getFormattedDateLocked / showSlice（跨天、语言变化才触发）
+     *  ② 形变场景    ← setHasVisibleNotifications（通知可见性变化才触发）
+     *  ③ ROM mTitle  ← showSlice（slice 刷新才触发，负责隐藏原生歌曲名/日期行）
+     * 时钟数字因 View 按 currentTimeMillis 自绘 + 每分钟 onTimeTick 才得以正常显示。
+     *
+     * 修复：注入新 View 后主动从【存活的 ROM 实例】pull 这些状态回填，不再干等回调。
+     * 全部反射读取 + try 包裹，任何 ROM 差异都不会影响已注入的时钟本体。
+     *
+     * ★ 本轮扩展★：新增通知位置链路（④）与日期源（①增强）的补采。热重载清空
+     * liveStackScroller / rawIntrinsicPadding / rawQsTopPadding / liveSliceProvider，
+     * 而 setIntrinsicPadding / updateTopPadding / getFormattedDateLocked 都是低频 hook，
+     * 静止锁屏不再触发 → 形变帧写不回 padding、日期源 pull 不到，表现为
+     * 「时钟样式恢复了，但通知横幅和日期与时钟不同步」。
+     */
+    private fun resyncLiveState(module: YukiModule, clockSwitch: Any?) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastResyncAtMs < 500L) return
+        lastResyncAtMs = now
+        val clock = liveClock ?: return
+        if (!switchOn(module)) return
+
+        val state = statusBarState(clockSwitch)
+        var dateOk = false
+        var sceneOk = false
+        var titleOk = false
+        var padOk = false
+
+        // ★④ 通知位置链路状态补采（本轮核心）★
+        // 热重载清空 liveStackScroller / rawIntrinsicPadding / rawQsTopPadding，
+        // 而这三个值只由低频 hook（setIntrinsicPadding / updateTopPadding）在通知布局
+        // 变化时写入，静止锁屏上根本不会再触发 → 形变帧 requestNotificationReposition
+        // 里 `liveStackScroller ?: return` 直接早退，通知横幅停在旧位置，与时钟形变不同步。
+        // 这里从存活 View 树重新定位通知栈实例，并主动请求系统重算一次 padding，
+        // 让 installIntrinsicPaddingHook / installUpdateTopPaddingHook 补采到正确的 raw 基准。
+        runCatching {
+            if (liveStackScroller == null) {
+                findViewByClassName("NotificationStackScrollLayout")?.let {
+                    liveStackScroller = it
+                }
+            }
+            val scroller = liveStackScroller
+            if (scroller != null) {
+                // 触发系统按当前形变进度重算一次：hook 拦截 setIntrinsicPadding /
+                // updateTopPadding 时会刷新 raw 基准并写入压缩值，通知横幅随之归位。
+                val recompute = runCatching {
+                    scroller.javaClass.getDeclaredMethod("requestScrollerTopPaddingUpdate")
+                }.getOrNull()
+                recompute?.isAccessible = true
+                recompute?.invoke(scroller)
+                // 兜底：只要 raw 基准仍无效（ROM 无上述方法、或重算链路没经过 padding hook）
+                // 就从当前 padding 反推原始基准。当前值可能已被热重载前的形变压缩过
+                // （COMPACT 态），必须除以当前 scale 还原，否则把压缩值当 raw 再乘 scale
+                // 会指数衰减到 0（通知抽搐并跑到屏幕顶端）。hook 已刷新为正值时跳过，避免覆盖。
+                if (rawIntrinsicPadding < 0 || rawQsTopPadding < 0f) {
+                    val scale = clock.notificationPaddingScale().coerceAtLeast(0.01f)
+                    val intrinsic = findFieldUpChain(scroller, "mIntrinsicPadding")?.get(scroller) as? Int
+                    if (intrinsic != null && intrinsic >= 0) rawIntrinsicPadding = (intrinsic / scale).toInt()
+                    val top = findFieldUpChain(scroller, "mTopPadding")?.get(scroller) as? Int
+                    if (top != null && top >= 0) rawQsTopPadding = top / scale
+                    // 反推完基准再主动写回一次，让通知横幅立即归位。
+                    requestNotificationReposition()
+                }
+                padOk = true
+            }
+        }.onFailure {
+            HookLog.d(module, TAG, "event=pixel_clock_resync padding result=fail err=${it.javaClass.simpleName}")
+        }
+
+        // ① 日期：优先从缓存的 provider 主动 pull；provider 丢失则从 View 树找 SliceView 的 mTitle。
+        //    注意 mTitle 有媒体时是歌曲名——仅当它看起来是日期（非空）时兜底，且用户已要求
+        //    隐藏歌曲行，故 mTitle 兜底只作最后手段；权威源始终是 getFormattedDateLocked。
+        runCatching {
+            // ★ 热重载补采★：liveSliceProvider 被清空，且 getFormattedDateLocked 是低频
+            // hook（跨天/语言变化才触发），静止锁屏不会再喂入。从存活的 KeyguardSliceView
+            // 反射定位 provider 实例并回填缓存，恢复权威日期 pull 通道。
+            if (liveSliceProvider == null) {
+                findViewByClassName("KeyguardSliceView")?.let { sv ->
+                    locateSliceProvider(sv)?.let { liveSliceProvider = it }
+                }
+            }
+            var txt: CharSequence? = null
+            val provider = liveSliceProvider
+            if (provider != null) {
+                val m = provider.javaClass.getDeclaredMethod(METHOD_FORMATTED_DATE)
+                m.isAccessible = true
+                txt = m.invoke(provider) as? CharSequence
+            }
+            if (txt.isNullOrEmpty()) {
+                findViewByClassName("KeyguardSliceView")?.let { sv ->
+                    val f = findFieldUpChain(sv, "mTitle")
+                    f?.isAccessible = true
+                    val tv = f?.get(sv) as? android.widget.TextView
+                    val t = tv?.text
+                    // 排除明显的歌曲名/媒体态：mTitle 兜底仅接受非空文本，交给 publishDateText 去重。
+                    if (!t.isNullOrEmpty()) txt = t
+                }
+            }
+            txt?.let { nonNullTxt ->
+                if (nonNullTxt.isNotEmpty()) {
+                    publishDateText(nonNullTxt, module)
+                    dateOk = true
+                }
+            }
+        }.onFailure {
+            HookLog.d(module, TAG, "event=pixel_clock_resync date result=fail err=${it.javaClass.simpleName}")
+        }
+
+        // ② 形变场景：从 clockSwitch 读 mHasVisibleNotifications 实时值，驱动 LARGE↔COMPACT 形变。
+        //    这同时连带动效帧回调 requestNotificationReposition → padding 重新压缩。
+        runCatching {
+            if (clockSwitch != null) {
+                val f = findFieldUpChain(clockSwitch, "mHasVisibleNotifications")
+                f?.isAccessible = true
+                val has = f?.get(clockSwitch) as? Boolean
+                if (has != null) {
+                    liveHasNotifications = has
+                    onSceneChanged(module, has, clockSwitch)
+                    sceneOk = true
+                }
+            }
+        }.onFailure {
+            HookLog.d(module, TAG, "event=pixel_clock_resync scene result=fail err=${it.javaClass.simpleName}")
+        }
+
+        // ③ ROM mTitle 行：仅在锁屏/下拉态重新隐藏（与 showSlice hook 判定一致），
+        //    解锁后的通知中心放行原生显示。
+        if (state == 1 || state == 2 || state == -1) {
+            runCatching {
+                findViewByClassName("KeyguardSliceView")?.let { sv ->
+                    val f = findFieldUpChain(sv, "mTitle")
+                    f?.isAccessible = true
+                    val tv = f?.get(sv) as? android.widget.TextView
+                    if (tv != null) {
+                        hideRomTitleRow(tv)
+                        titleOk = true
+                    }
+                }
+            }.onFailure {
+                HookLog.d(module, TAG, "event=pixel_clock_resync title result=fail err=${it.javaClass.simpleName}")
+            }
+        }
+
+        HookLog.i(module, TAG,
+            "event=pixel_clock_resync result=ok state=$state date=$dateOk scene=$sceneOk title=$titleOk pad=$padOk")
+    }
+
+    /**
+     * 从系统窗口根 View 树按类名查找存活 View（热重载后重新定位 ROM 实例用）。
+     */
+    private fun findViewByClassName(simpleOrFullName: String): View? {
+        val wmg = runCatching { Class.forName("android.view.WindowManagerGlobal") }.getOrNull() ?: return null
+        val inst = runCatching {
+            val m = wmg.getDeclaredMethod("getInstance"); m.isAccessible = true; m.invoke(null)
+        }.getOrNull() ?: return null
+        val rawViews = runCatching {
+            val f = wmg.getDeclaredField("mViews"); f.isAccessible = true; f.get(inst)
+        }.getOrNull() ?: return null
+        // 逐元素取，避免 unchecked cast 警告；mViews 元素类型即 View。
+        if (rawViews !is List<*>) return null
+        for (item in rawViews) {
+            val root = item as? View ?: continue
+            findViewInTree(root, simpleOrFullName)?.let { return it }
+        }
+        return null
+    }
+
+    private fun findViewInTree(v: View, name: String): View? {
+        if (v.javaClass.name.contains(name)) return v
+        if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) {
+                findViewInTree(v.getChildAt(i), name)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * ★ 热重载日期源补采★：从存活的 KeyguardSliceView 对象图里定位 ROM 日期 provider
+     * （getFormattedDateLocked 的宿主）。热重载清空 liveSliceProvider 后，该低频 hook
+     * 在静止锁屏不会再触发，只有先定位到 provider 实例才能主动 pull 当前日期。
+     *
+     * 用受控 BFS：深度 ≤3、IdentityHashMap 环检测，且只跟踪类名含 keyguard / slice /
+     * statusbar 的引用字段，避免顺着 mContext 扫进整个 app 对象图造成卡顿。找不到时
+     * 返回 null，调用方回退到 mTitle 兜底（原逻辑），不会让日期比补采前更差。
+     */
+    private fun locateSliceProvider(sliceView: Any): Any? {
+        data class Node(val obj: Any, val depth: Int)
+        val visited = java.util.IdentityHashMap<Any, Boolean>()
+        val queue = ArrayDeque<Node>()
+        queue.add(Node(sliceView, 0))
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.depth > 3) continue
+            val cn = node.obj.javaClass.name
+            if (cn.contains("SliceProvider") && node.depth > 0) return node.obj
+            var c: Class<*>? = node.obj.javaClass
+            while (c != null && c != Any::class.java) {
+                for (f in c.declaredFields) {
+                    if (f.type.isPrimitive) continue
+                    val v = runCatching {
+                        f.isAccessible = true
+                        f.get(node.obj)
+                    }.getOrNull() ?: continue
+                    if (v is CharSequence || v is Class<*> || v is Number || v is Boolean) continue
+                    if (visited.put(v, true) != null) continue
+                    val vcn = v.javaClass.name
+                    // 只跟踪与 keyguard/slice/statusbar 相关的引用，避开 Context/App 大图。
+                    if (cn.contains("keyguard") || cn.contains("slice") || cn.contains("statusbar") ||
+                        vcn.contains("keyguard") || vcn.contains("slice") || vcn.contains("statusbar")
+                    ) {
+                        queue.addLast(Node(v, node.depth + 1))
+                    }
+                }
+                c = c.superclass
+            }
+        }
+        return null
     }
 
     /**

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
@@ -28,11 +30,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -44,7 +47,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,12 +59,12 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemShape
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemTopRadius
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemBottomRadius
@@ -74,15 +76,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ChangeNav
-import com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.DevDiagRuntime
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -91,33 +96,34 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.LauncherIconController
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.HookRepairConfirmDialog
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.theme.PaletteStyle
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.theme.ThemeColorSpec
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.M3eToast
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisBars
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.BarMetrics
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.ChoiceWidget
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.LocalTopBarTouchCaptured
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.captureTopBarTouch
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.CouiFloatingNavBar
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.CouiNavTab
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.LocalNavBarScrollReporter
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.rememberNavBarAutoHideState
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NevisPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.OptionWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.RestartMenu
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SliderWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SwitchWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.entry
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.M3eWizardFigures
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.m3eMorphStatusDecoration
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.theme.m3eSeedTint
-import com.Nevkythera.OnyxUIEnhance.Nevis.DeveloperOptionsActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.DeskClockActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.EasterEggActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.FrameworkActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.LauncherActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.SettingsActivity
-import com.Nevkythera.OnyxUIEnhance.Nevis.SystemUiActivity
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisTheme
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.rememberRebootRunner
+import io.github.suqi8.coui.kmp.basic.Card as CouiCard
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.TopAppBarSearchBar
+import io.github.suqi8.coui.kmp.basic.rememberTopAppBarSearchState
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.rememberSeedResult
-import com.Nevkythera.OnyxUIEnhance.Nevis.util.LocaleManager
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.RomMonetBridge
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.RootManagerDetector
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.SystemUiRestarter
@@ -127,7 +133,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 // =====================================================================
 // 页签
@@ -264,45 +269,28 @@ fun MainScreen() {
     val config = ConfigStore.remember(context)
 
     // ★ 三页横向分页容器：pagerState 是唯一真源；page 仅供底栏高亮用，跟随 pager 同步。
-    //   v299 起三页常驻（beyondViewportPageCount=2，不再 key 销毁重建）以消除切页卡顿；
-    //   topbar 正确性改由 pageResetSignal 复位保证 —— 每页维护一个计数，settledPage 变化到
-    //   某页时递增该页计数，NevisPage 收到变化即把滚动位置 + 顶栏折叠态复位到展开顶端。
+    //   v300 起对齐 CSE 最新版（c299bb9）：三页常驻（beyondViewportPageCount=2，永不离屏
+    //   销毁），**切页时不做任何复位** —— 页面切走保留原状、切回保持原样，topbar 折叠态
+    //   与滚动位置、色块 alpha 天然同源，根治「切回旧页顶栏错位 + 色块脱钩」。
+    //   旧 v299 的 pageResetSignal 在切页时把 scrollTo(0) 与 heightOffset=0 分帧强行归零，
+    //   正是栏体/色块脱钩的根源，已整体移除（含三个页面函数的对应参数）。
     val pagerState = rememberPagerState(initialPage = PAGE_HOME, pageCount = { 3 })
     val pagerScope = rememberCoroutineScope()
+    // ★ COUI 顶栏按钮按下期间独占触摸：pager 临时关闭用户滚动，保住 COUI 按钮的拖拽形变
+    //   （对齐 CSE；不消费事件，仅 here 读信号）。M3E 按钮不写此位，恒为 false 不受影响。
+    val topBarTouchCaptured = remember { mutableStateOf(false) }
+    // ★ 悬浮底栏随容器滚动显隐的驱动（对齐 CSE）。滚动增量由各页 NevisPage 通过
+    //   LocalNavBarScrollReporter 上报；切页时强制恢复显示，避免残留上滑隐藏态。
+    //   COUI 原生 FloatingNavigationBar(visible) 内部自带 CSE 同款缩放淡入淡出弹簧
+    //   （alpha response 0.2 / scale 0.8↔1 response 0.35 bounce 0.35 / 30px blur），
+    //   这里只负责把 visible 按滚动方向翻转，动画交给原生控件，不重复实现。
+    val navBarAutoHide = rememberNavBarAutoHideState()
     var page by remember { mutableIntStateOf(PAGE_HOME) }
-    LaunchedEffect(pagerState.currentPage) { page = pagerState.currentPage }
-
-    // 每页的复位信号：递增即驱动 NevisPage 把该页滚动位置 + 顶栏折叠态复位到展开顶端。
-    // ★ 改为「点击按钮后先刷新、再切页」：
-    //   - 点击底栏按钮：在启动切页动画【之前】先递增目标页信号 → 目标页先行复位，
-    //     切过去即是干净的初始态，消除"切完才跳回顶部"的观感跳变。clickSwitchTarget
-    //     记录本次点击目标，settled 时跳过重复复位，避免打断切页后立即滚动。
-    //   - 左右滑动手势：不经过按钮，仍在动画停稳（settledPage 变化）后复位目标页。
-    var homeReset by remember { mutableIntStateOf(0) }
-    var featureReset by remember { mutableIntStateOf(0) }
-    var aboutReset by remember { mutableIntStateOf(0) }
-    var lastSettled by remember { mutableIntStateOf(pagerState.settledPage) }
-    /** 点击切页的目标页；= -1 表示无点击切页待收尾（滑动手势场景）。 */
-    var clickSwitchTarget by remember { mutableIntStateOf(-1) }
-
-    fun refreshPage(target: Int) {
-        when (target) {
-            PAGE_HOME -> homeReset++
-            PAGE_FEATURE -> featureReset++
-            else -> aboutReset++
-        }
+    LaunchedEffect(pagerState.currentPage) {
+        page = pagerState.currentPage
+        navBarAutoHide.show()
     }
 
-    LaunchedEffect(pagerState.settledPage) {
-        val settled = pagerState.settledPage
-        if (settled != lastSettled) {
-            lastSettled = settled
-            val wasClickTarget = settled == clickSwitchTarget
-            clickSwitchTarget = -1
-            // 点击切页已在点击瞬间刷新过；只有滑动手势切页才在这里补做复位。
-            if (!wasClickTarget) refreshPage(settled)
-        }
-    }
     var active by remember { mutableStateOf(repo.isActive) }
     var info by remember { mutableStateOf(repo.frameworkInfo()) }
     var missing by remember { mutableStateOf(repo.missingScope()) }
@@ -448,16 +436,26 @@ fun MainScreen() {
                 // ★ 三页横向分页容器：左右滑直接切页；每一页仍复用原有的 HomePage /
                 //   FeaturePage / AboutPage（含各自的 TopAppBar + nestedScroll + bottomSpacer），
                 //   只是改由 pager 承载。
+                CompositionLocalProvider(
+                    LocalTopBarTouchCaptured provides topBarTouchCaptured,
+                    // ★ 各页 NevisPage 把滚动增量上报给底栏显隐状态（对齐 CSE）。
+                    LocalNavBarScrollReporter provides { dy -> navBarAutoHide.onScroll(dy) },
+                ) {
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier
-                        .fillMaxSize(),
-                    // ★ v299 三页常驻：beyondViewportPageCount=2 让全部 3 页始终组合，
-                    //   切页不再销毁重建 → 根治 v298「key 整页重建」带来的切页卡顿。
-                    //   顶栏/滚动正确性改由 pageResetSignal 复位保证（见上方复位计数与
-                    //   NevisPage 内的复位 LaunchedEffect）—— 与 v295~v297 失败方案的区别：
-                    //   那几版只复位 scrollState、漏了 heightOffset；这里两者一起归零，
-                    //   且 material3 1.4.0-alpha16 的 state 是唯一真源（collapseBar 已实证）。
+                        .fillMaxSize()
+                        // ★ 横向拉到边缘超限时露出的底色改为 Activity 背景色（跟随主题色设置），
+                        //   而非页面底色的"中心色" surfaceContainer。此处在 NevisTheme 内，
+                        //   COUI 下 background 桥接为 c.background。
+                        .background(MaterialTheme.colorScheme.background),
+                    // ★ COUI 顶栏按钮按下期间暂停用户滚动（读 LocalTopBarTouchCaptured），保住
+                    //   COUI 按钮材质形变；抬起即恢复。M3E 下该位恒 false，行为不变。
+                    userScrollEnabled = !topBarTouchCaptured.value,
+                    // ★ 三页常驻（对齐 CSE c299bb9）：beyondViewportPageCount=2 让全部 3 页
+                    //   始终组合、永不离屏销毁。这样顶栏的折叠态/滚动位置/色块 alpha 在切页
+                    //   全程保持同源，切回来仍是离开时的原样 —— 不再用任何复位信号去强行
+                    //   归零（那正是栏体错位 + 色块脱钩的根因）。
                     beyondViewportPageCount = 2,
                 ) { pagerPage ->
                     when (pagerPage) {
@@ -470,36 +468,29 @@ fun MainScreen() {
                             determining = determining,
                             unresponsiveHooks = unresponsiveHooks,
                             unresponsiveDismissed = DevDiagRuntime.unresponsiveDismissed.value,
-                            pageResetSignal = homeReset,
                             onRepairHooks = { hookRepairVisible = true },
                         )
 
                         PAGE_FEATURE -> FeaturePage(
                             onOpenRestartMenu = { restartMenuVisible = true },
-                            pageResetSignal = featureReset,
                         )
 
-                        else -> AboutPage(
-                            config = config,
-                            context = context,
-                            pageResetSignal = aboutReset,
-                        )
+                        else -> AboutPage(context = context)
                     }
+                }
                 }
 
                 // 底栏：不透明大色块（莫奈取色）+ 导航条 inset
                 BottomBar(
                     current = page,
+                    // ★ COUI 悬浮底栏随滚动显隐（对齐 CSE 缩放淡入淡出）；M3E 底栏恒显不受影响。
+                    visible = navBarAutoHide.visible,
                     // 点底栏切页：仍是横向平移 + 保留滑动手势；v299 按要求反馈改回非线性
                     // 「由快到慢」缓出曲线 SlideInEasing（CubicBezierEasing(0.05,0.7,0.1,1)），
                     // 起步快、末段柔和收住；时长保持 420ms。LinearEasing 匀速平移已弃用。
                     onSelect = { target ->
                         if (target != pagerState.currentPage) {
-                            // ★ 先刷新再切页：点击瞬间就递增目标页复位信号，让目标页在切页
-                            //   动画开始前先把滚动位置 + 顶栏折叠态归位到展开顶端，切过去即是
-                            //   干净初始态，不再出现"切完才跳回顶部"的观感跳变。
-                            clickSwitchTarget = target
-                            refreshPage(target)
+                            // 对齐 CSE：三页常驻，切页只做横向平移，不做任何滚动/顶栏复位。
                             pagerScope.launch {
                                 pagerState.animateScrollToPage(
                                     page = target,
@@ -523,8 +514,8 @@ fun MainScreen() {
                     // 热重载门控：pending 区里待应用的改动条数（0 = 两项置灰）。
                     // 走响应式读取：pending 变更（拨开关）会立刻让菜单刷新启用态。
                     pendingCount = config.reactivePendingCount(),
-                    onHotReload = { PendingScopesActivity.start(context, hotReload = true) },
-                    onRestartScopes = { PendingScopesActivity.start(context, hotReload = false) },
+                    onHotReload = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = true) },
+                    onRestartScopes = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = false) },
                     onReboot = rememberRebootRunner(),
                 )
 
@@ -561,7 +552,6 @@ private fun HomePage(
     determining: Boolean,
     unresponsiveHooks: List<String>?,
     unresponsiveDismissed: Boolean,
-    pageResetSignal: Int,
     onRepairHooks: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -604,10 +594,11 @@ private fun HomePage(
         title = homeTitle,
         isHomePage = true,
         bottomSpacer = bottomBarHeight(),
-        pageResetSignal = pageResetSignal,
         // ★ 首页不放重启按钮：这页没有任何会改动 hook 目标进程的配置项，
         //   点了也没东西可重载（此前恒为置灰状态）。需要重载的在「功能」页。
         isRestartAvailable = false,
+        // ★ 界面风格切换入口已迁入「设定」页（Route.Preferences），主页顶栏不再显示。
+        showThemeSwitch = false,
     ) {
         // ── 状态卡：检测中 / 激活 / 作用域缺失 / Hook 未响应 / root 不可用 / 正常 ──
         StatusCard(
@@ -812,8 +803,12 @@ private fun StatusCard(
         color = container,
         modifier = Modifier
             .fillMaxWidth()
-            // 手表屏：外边距 8/6（常规屏 12/8）
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            // 左右外边距对齐同页其它卡片：COUI 下 SplicedColumnGroupCoui 用 16dp，
+            // M3E 下 SegmentedColumn 用 8dp；垂直边距两种主题保持 6dp。
+            .padding(
+                horizontal = if (LocalAppUiStyle.current == AppUiStyle.COUI) 16.dp else 8.dp,
+                vertical = 6.dp,
+            )
             // ★ ripple 圆角裁切：把点击时绘制的 ripple 限制在与卡片一致的 24dp 圆角内，
             //   避免水波纹以直角溢出卡片边角。须置于 clickable 之前才作用于其 ripple。
             .clip(RoundedCornerShape(24.dp))
@@ -944,10 +939,19 @@ private data class SearchSettingItem(
 
 /** 功能页搜索索引：所有子页面内的设置项（键 → 标题/描述 → 经 ChangeNav 跳转到对应子页）。 */
 private val SETTING_SEARCH_INDEX = listOf(
+    // ★ 界面风格已迁入「设定」页（Route.Preferences）。
+    SearchSettingItem(NevisConfig.KEY_UI_THEME, R.string.ui_theme, R.string.ui_theme_desc),
+    // ★ 主题色预设（搬自 NevaX），同在「设定」页。
+    SearchSettingItem(NevisConfig.KEY_THEME_COLOR_PRESET, R.string.theme_color, R.string.theme_color_desc),
+    // ★ 新卡片三处注册②：COUI 按压动效（仅 COUI 主题显示，设定页）。
+    SearchSettingItem(NevisConfig.KEY_COUI_MD_RIPPLE, R.string.coui_md_ripple, R.string.coui_md_ripple_desc),
     // 控制中心（QuickSettingsActivity）
     SearchSettingItem(NevisConfig.KEY_MONET_QS_OPTIMIZE, R.string.monet_qs_optimize, R.string.monet_qs_optimize_desc),
     // 安卓17 样式 QS 磁贴展开卡片：与「莫奈取色优化」同组，功能页可直接搜到。
     SearchSettingItem(NevisConfig.KEY_QS_TILE_DETAIL_CARD, R.string.qs_tile_detail_card, R.string.qs_tile_detail_card_desc),
+    // ★ 新卡片三处注册②：HyperOS 样式布局 QS 面板总门控。
+    SearchSettingItem(NevisConfig.KEY_HYPEROS_QS_PANEL, R.string.hyperos_qs_panel, R.string.hyperos_qs_panel_desc),
+    SearchSettingItem(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, R.string.hyperos_qs_tile_style, R.string.hyperos_qs_tile_style_desc),
     SearchSettingItem(NevisConfig.KEY_FIX_QS_SWIPE_EXIT, R.string.fix_qs_swipe_exit, R.string.fix_qs_swipe_exit_desc),
     SearchSettingItem(NevisConfig.KEY_DISABLE_QS_BOUNCE, R.string.disable_qs_bounce, R.string.disable_qs_bounce_desc),
     // 系统界面杂项（SystemUiActivity）
@@ -967,6 +971,8 @@ private val SETTING_SEARCH_INDEX = listOf(
     // ★ 新卡片三处注册②：Pixel 风格锁屏时钟总开关 + 视觉风格（LockScreenActivity；SystemUI）
     SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK, R.string.pixel_clock, R.string.pixel_clock_desc),
     SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_STYLE, R.string.pixel_clock_style, R.string.pixel_clock_style_desc),
+    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, R.string.pixel_clock_fade_out, R.string.pixel_clock_fade_out_desc),
+    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, R.string.pixel_clock_fade_out_scale, R.string.pixel_clock_fade_out_scale_desc),
     SearchSettingItem(NevisConfig.KEY_LOCKSCREEN_SCRIM_OPACITY, R.string.lockscreen_scrim_opacity, R.string.lockscreen_scrim_opacity_desc),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, R.string.unlock_bg_opacity_enabled, null),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY, R.string.unlock_bg_opacity, null),
@@ -987,6 +993,8 @@ private val SETTING_SEARCH_INDEX = listOf(
     //      仅两个总门控 + 独立功能开关保留索引。----
     // Launcher 图标动画总门控（LauncherAnimActivity；默认关闭）
     SearchSettingItem(NevisConfig.KEY_LAUNCHER_ICON_ANIM, R.string.launcher_icon_anim, R.string.launcher_icon_anim_desc),
+    // ★ 新卡片三处注册②：下拉 / 收起动画类型（QSStylePage 内 dropdown 卡片；SystemUI）
+    SearchSettingItem(NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE, R.string.entry_shade_anim, R.string.entry_shade_anim_desc),
     // 自定义跨 Activity 动画总门控（ActivityTransitionAnimActivity；system_server）
     SearchSettingItem(NevisConfig.KEY_CUSTOM_ACTIVITY_TRANSITION, R.string.custom_activity_transition, R.string.custom_activity_transition_desc),
     // ★ 新卡片三处注册②：跨 Task 过渡动画总门控（TaskTransitionAnimActivity；system_server，骨架）
@@ -1076,21 +1084,35 @@ private fun segmentedShape(index: Int, count: Int): androidx.compose.foundation.
     else -> androidx.compose.foundation.shape.RoundedCornerShape(5.dp)
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Suppress("DEPRECATION") // material3 版本已钉死：官方 SearchBar query 便捷重载即全屏形态，等价 inputField 重载
+@OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    ExperimentalMaterial3Api::class,
+)
 @Composable
 private fun FeaturePage(
     onOpenRestartMenu: () -> Unit,
-    pageResetSignal: Int,
 ) {
     val context = LocalContext.current
+    val isCoui = LocalAppUiStyle.current == AppUiStyle.COUI
+    val captured = LocalTopBarTouchCaptured.current
 
-    // ★ 提交式检索：
-    //   · [query] 只是输入框草稿：逐字符键入只重组输入框本身，**绝不触发结果列表重组**；
-    //   · [searchQuery] 是「已提交」的检索词，只有点搜索按钮 / 输入法回车 / 点清除才更新。
-    //   此前用「输入即过滤 + 120ms 防抖 + 外层 AnimatedContent」的组合，在英文界面键入
-    //   第二个字符时仍会卡死崩溃；现在键入期间结果列表一次都不重算，从根上规避。
-    var query by remember { mutableStateOf("") }
-    var searchQuery by remember { mutableStateOf("") }
+    // ★ 搜索：按主题分流。
+    //   - COUI：官方 in-place 搜索（TopAppBarSearchBar 挂 NevisPage.barArea，标题让位、
+    //     内容淡出、结果淡入，searchState 驱动整套过渡，对齐 NevaX 同款），即时过滤。
+    //   - M3E：恢复历史的提交式胶囊 FeatureSearchBar（git HEAD 旧实现）——query 只是
+    //     输入框草稿，逐字键入不触发结果重组；只有点搜索 / 回车才提交到 searchQuery。
+    //     用户要求「M3E 搜索栏恢复成以前的状态」，故不再用 MD3 全屏 SearchBar。
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val searchState = rememberTopAppBarSearchState(active = searching)
+
+    // 返回键：仅 COUI 的 in-place 搜索需要外层拦截（M3E 走提交式胶囊，无全屏 Dialog）。
+    BackHandler(enabled = searching && isCoui) {
+        searching = false
+        query = ""
+    }
 
     // ★ 作用域入口图标提前一次性取好（系统应用图标走 PackageManager，较重量级），
     //   存进 Map 直接下发，避免在列表重组热路径里反复取图标。
@@ -1109,15 +1131,17 @@ private fun FeaturePage(
     )
 
     // ★ 检索范围：① 四个作用域入口；② 所有子页面内的具体设置项。
-    //   只在 searchQuery（已提交）变化时重算，用 safeString 取本地化串，中/英环境都能匹配。
-    val q = searchQuery
+    //   COUI 即时过滤取 query；M3E 提交式取 searchQuery（只有点搜索/回车才更新）。
+    val q = (if (isCoui) query else searchQuery).trim()
     val scopeResults = remember(q) {
         if (q.isEmpty()) FEATURE_ENTRIES
         else FEATURE_ENTRIES.filter { safeString(context, it.labelRes).contains(q, ignoreCase = true) }
     }
-    val settingResults = remember(q) {
+    val settingResults = remember(q, isCoui) {
         if (q.isEmpty()) emptyList()
         else SETTING_SEARCH_INDEX.filter { item ->
+            // 「紧凑布局」仅负责 M3E：COUI 下不显示开关，搜索结果也一并排除
+            if (isCoui && item.key == NevisConfig.KEY_COMPACT_LAYOUT) return@filter false
             val label = safeString(context, item.labelRes)
             val desc = item.descRes?.let { safeString(context, it) } ?: ""
             label.contains(q, ignoreCase = true) || desc.contains(q, ignoreCase = true)
@@ -1138,136 +1162,161 @@ private fun FeaturePage(
         }
     }
 
-    NevisPage(
-        title = FEATURE_PAGE_TITLE,
-        bottomSpacer = bottomBarHeight(),
-        pageResetSignal = pageResetSignal,
-        isRestartAvailable = true,
-        restartEnabled = true,
-        onRestartClick = onOpenRestartMenu,
-        // ★ 走 LazyColumn 通道：只组合/渲染可见区域的卡片，屏幕外卡片不参与组合。
-        lazyContent = {
-            // 搜索栏作为列表首项（随列表滚动，不吸顶）。
-            item(key = "feature_search_bar") {
-                FeatureSearchBar(
+    // 常态内容行：四个作用域入口（不随 query 过滤）。搜索态下这层由 NevisPage 淡出，
+    // 过滤结果走独立的搜索结果层（COUI）/ SearchBar content（M3E），与 NevaX 同构。
+    val normalRows = remember { FEATURE_ENTRIES.map { FeatureRow.Scope(it) } }
+
+    // COUI 搜索胶囊升到状态栏正下方后，结果列表顶部要避开「状态栏 + 52dp 胶囊行」。
+    val density = LocalDensity.current
+    val statusBarDp = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
+
+    if (isCoui) {
+        // ── COUI：官方 in-place 搜索（保留原样）──
+        NevisPage(
+            title = FEATURE_PAGE_TITLE,
+            bottomSpacer = bottomBarHeight(),
+            isRestartAvailable = true,
+            restartEnabled = true,
+            onRestartClick = onOpenRestartMenu,
+            // 把搜索变形状态交给 NevisPage —— 标题淡出上移 / 常态内容淡出 / 结果淡入。
+            couiSearchState = searchState,
+            // 搜索栏放入顶栏下沿吸顶槽位（NevaX 的 topBarBottomContent 对应物）。
+            barArea = {
+                TopAppBarSearchBar(
                     query = query,
                     onQueryChange = { query = it },
-                    onSearch = { searchQuery = query.trim() },
-                    onClear = {
-                        query = ""
-                        searchQuery = ""
+                    expanded = searching,
+                    onExpandedChange = { active ->
+                        searching = active
+                        if (!active) query = ""
                     },
+                    cancelText = stringResource(R.string.feature_search_cancel),
+                    label = stringResource(R.string.feature_search_hint),
+                    modifier = Modifier.captureTopBarTouch(captured),
                 )
-            }
-
-            itemsIndexed(
-                items = rows,
-                key = { _, row -> row.key },
-            ) { index, row ->
-                Box(
-                    modifier = Modifier
-                        .padding(horizontal = 8.dp)
-                        // 连接式卡片：2dp 呼吸缝
-                        .padding(top = if (index == 0) 0.dp else 2.dp)
-                        // ★ 进出场淡入淡出改用 LazyColumn 原生的 animateItem：
-                        //   不再套「外层 AnimatedContent + 内层 AnimatedVisibility」的嵌套过渡
-                        //   （那正是此前概率性崩溃的根因），且仍保留切换时的淡入淡出。
-                        .animateItem(
-                            fadeInSpec = tween(220),
-                            fadeOutSpec = tween(220),
-                        )
+            },
+            // 搜索结果层：胶囊上浮后，结果从「状态栏 + 胶囊行」下方开始铺开。
+            searchResultContent = {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        top = statusBarDp + 60.dp,
+                        bottom = 16.dp + bottomBarHeight(),
+                    ),
                 ) {
-                    // ★ 连接处圆角必须与首页 SegmentedColumn 同口径下发 Top/Bottom 半径：
-                    //   BaseWidget 现按这两个 Local 裁剪，若只下发旧 shape（已不用于裁剪），
-                    //   它们取默认 16dp → 每张卡全 16dp、连接处该 5dp 处错乱。
-                    //   首项上16、末项下16、中间全5；单卡全16。
-                    val itemTopRadius = if (rows.size <= 1 || index == 0) 16.dp else 5.dp
-                    val itemBottomRadius =
-                        if (rows.size <= 1 || index == rows.size - 1) 16.dp else 5.dp
-                    CompositionLocalProvider(
-                        LocalSegmentedItemShape provides segmentedShape(index, rows.size),
-                        LocalSegmentedItemTopRadius provides itemTopRadius,
-                        LocalSegmentedItemBottomRadius provides itemBottomRadius,
-                    ) {
-                        when (row) {
-                            is FeatureRow.Scope -> FeatureEntryCardContent(
-                                entry = row.entry,
-                                context = context,
-                                icon = scopeIconMap[row.entry.scope],
-                            )
-                            is FeatureRow.Setting -> SettingResultCard(
-                                item = row.item,
-                                context = context,
-                            )
-                            FeatureRow.NoResult -> OptionWidget(
-                                title = stringResource(R.string.search_no_result),
-                                showArrow = false,
-                                enabled = false,
-                                onClick = { },
-                            )
+                    featureRows(rows, context, scopeIconMap, animate = false, isCoui = true)
+                }
+            },
+            // ★ 走 LazyColumn 通道：只组合/渲染可见区域的卡片，屏幕外卡片不参与组合。
+            lazyContent = {
+                featureRows(normalRows, context, scopeIconMap, animate = true, isCoui = true)
+            },
+            content = {},
+        )
+    } else {
+        // ── M3E：恢复历史的提交式胶囊搜索（git HEAD 旧实现）──
+        //   FeatureSearchBar 作为列表首项随内容滚动；query 是草稿，只有点搜索 / 回车
+        //   才提交到 searchQuery 驱动 rows 过滤。不再用 MD3 全屏 SearchBar（本轮曾改，
+        //   用户要求「恢复成以前的状态」）。
+        NevisPage(
+            title = FEATURE_PAGE_TITLE,
+            bottomSpacer = bottomBarHeight(),
+            isRestartAvailable = true,
+            restartEnabled = true,
+            onRestartClick = onOpenRestartMenu,
+            lazyContent = {
+                item(key = "m3e_search_bar") {
+                    FeatureSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        onSearch = { searchQuery = query.trim() },
+                        onClear = {
+                            query = ""
+                            searchQuery = ""
+                        },
+                    )
+                }
+                featureRows(rows, context, scopeIconMap, animate = true, isCoui = false)
+            },
+            content = {},
+        )
+    }
+}
+
+/**
+ * 搜索结果 / 常态入口共用的结果行集合（[LazyListScope] 扩展）。
+ *
+ * 连接式圆角与首页 SegmentedColumn 同口径：首项上16、末项下16、中间全5、单卡全16；
+ * 进出场用 LazyColumn 原生 [Modifier.animateItem] 淡入淡出（不再用嵌套 AnimatedContent，
+ * 那正是此前概率性崩溃的根因）。[animate]=false 用于搜索态结果层（过渡由 COUI
+ * searchState / M3E SearchBar 自己驱动，避免双重动画）。
+ */
+private fun LazyListScope.featureRows(
+    rows: List<FeatureRow>,
+    context: Context,
+    scopeIconMap: Map<ScopeTarget, Painter?>,
+    animate: Boolean,
+    isCoui: Boolean,
+) {
+    if (isCoui) {
+        // ★ COUI：四个入口是**一个卡片组**（对齐首页/关于页 SplicedColumnGroup 的 COUI 分支）：
+        //   一张 COUI Card（cardBackground 底色 + squircle 大圆角）包住全部行，行间由
+        //   CardListGroup 画官方分割线（COUIPreferenceItemDecoration），而不是四张独立卡片。
+        //   CardListGroup 按行序解析 Head/Middle/Tail，BasicComponent 行自动带分割线与按压反馈。
+        item(key = "feature_card_group") {
+            CouiCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
+                cornerRadius = CardDefaults.CornerRadius,
+            ) {
+                CardListGroup(showDividers = true) {
+                    rows.forEach { row ->
+                        item(key = row.key) {
+                            FeatureRowContent(row = row, context = context, scopeIconMap = scopeIconMap)
                         }
                     }
                 }
             }
-        },
-        content = {},
-    )
+        }
+        return
+    }
+
+    // M3E：沿用连接式分段卡片（首/末 16dp、中间 5dp、2dp 呼吸缝），逐行 animateItem。
+    itemsIndexed(items = rows, key = { _, row -> row.key }) { index, row ->
+        val baseModifier = Modifier
+            .padding(horizontal = 8.dp)
+            .padding(top = if (index == 0) 0.dp else 2.dp)
+        val rowModifier = if (animate) {
+            baseModifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(220))
+        } else {
+            baseModifier
+        }
+        Box(modifier = rowModifier) {
+            // 连接处圆角必须与首页 SegmentedColumn 同口径下发 Top/Bottom 半径：
+            // BaseWidget 现按这两个 Local 裁剪，若只下发旧 shape（已不用于裁剪），
+            // 它们取默认 16dp → 每张卡全 16dp、连接处该 5dp 处错乱。
+            val itemTopRadius = if (rows.size <= 1 || index == 0) 16.dp else 5.dp
+            val itemBottomRadius =
+                if (rows.size <= 1 || index == rows.size - 1) 16.dp else 5.dp
+            CompositionLocalProvider(
+                LocalSegmentedItemShape provides segmentedShape(index, rows.size),
+                LocalSegmentedItemTopRadius provides itemTopRadius,
+                LocalSegmentedItemBottomRadius provides itemBottomRadius,
+            ) {
+                FeatureRowContent(row = row, context = context, scopeIconMap = scopeIconMap)
+            }
+        }
+    }
 }
 
 /**
- * 功能卡片内容（复用 [OptionWidget] 控件工厂）：左侧取对应系统应用图标，右侧箭头，
- * 点按跳转对应作用域二级页。搜索结果与默认入口共用，避免重复绘制。
+ * 功能页搜索栏（M3E 恢复历史的提交式胶囊，对齐 git HEAD 旧实现）。
  *
- * 图标由调用方一次性取好并通过 [icon] 传入，列表重组热路径不再取系统图标。
- */
-@Composable
-private fun FeatureEntryCardContent(
-    entry: FeatureEntry,
-    context: Context,
-    icon: Painter?,
-) {
-    OptionWidget(
-        title = safeString(context, entry.labelRes),
-        // 高度用 minHeight 钉在原两行卡片的高度（11+24+20+11 = 66dp），标题垂直居中。
-        modifier = Modifier.heightIn(min = 66.dp),
-        iconPainter = icon,
-        iconRes = if (icon == null) entry.fallbackIconRes else null,
-        iconPainterTint = null,
-        showArrow = true,
-        onClick = { launchScopeActivity(context, entry.scope) },
-    )
-}
-
-/**
- * 搜索命中的「具体设置」卡片：标题 + 可选描述，点按经 [ChangeNav.navigate] 跳到该设置
- * 所属的子页面并携带高光定位键，由目标页滚动定位并闪烁命中卡片。
- */
-@Composable
-private fun SettingResultCard(
-    item: SearchSettingItem,
-    context: Context,
-) {
-    val desc = item.descRes?.let { safeString(context, it) }
-    OptionWidget(
-        title = safeString(context, item.labelRes),
-        description = desc,
-        showArrow = true,
-        onClick = { ChangeNav.navigate(context, item.key) },
-    )
-}
-
-/**
- * 功能页搜索栏：圆角胶囊输入框 + 右侧「清除」与「搜索」按钮。
- *
- * ★ 左侧不再放搜索图标：右侧已有可点的搜索按钮，左边再放一个图标既重复又把
- *   placeholder 挤到中间。删掉后文字统一左对齐（[textStyle] 用 TextAlign.Start），
- *   左边缘与下方结果卡片内的文字对齐，右侧按钮仍保持同一基线。
- *
- * ★ 提交式检索：输入只改草稿 [query]，**不会**触发检索；只有
- *   · 点击右侧搜索按钮，或
- *   · 软键盘的「搜索」动作 / 回车（[ImeAction.Search]）
- * 才回调 [onSearch] 提交。清除按钮回调 [onClear] 同时清空草稿与已提交的检索词。
- * 复用 M3 的 [OutlinedTextField]：去掉描边、用 surfaceBright 底色，与卡片风格统一。
+ * 圆角胶囊输入框 + 右侧「清除 / 搜索」按钮。提交式：[query] 只是输入框草稿，逐字键入
+ * 不触发结果列表重组；只有点搜索按钮 / 输入法回车（[ImeAction.Search]）才回调
+ * [onSearch] 提交；[onClear] 同时清空草稿与已提交检索词。这是本轮改成 MD3 全屏
+ * SearchBar 之前一直在用的实现，用户要求「恢复成以前的状态」故原样恢复。
  */
 @Composable
 private fun FeatureSearchBar(
@@ -1290,11 +1339,6 @@ private fun FeatureSearchBar(
                 textAlign = TextAlign.Start,
             )
         },
-        // ★ 无 leadingIcon：删掉左侧搜索图标后，输入文字 / placeholder 直接由默认
-        //   内边距起排，不再被图标挤到中间；显式把 textStyle 设为 TextAlign.Start，
-        //   保证文字整体左对齐、与下方结果卡片文字同一基线。
-        //   注：value/onValueChange 版 OutlinedTextField 没有 contentPadding 参数，
-        //   故用 textStyle 控制对齐，不引入该参数（否则编译不过）。
         textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.Start),
         trailingIcon = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1323,7 +1367,6 @@ private fun FeatureSearchBar(
         },
         singleLine = true,
         shape = RoundedCornerShape(50),
-        // ★ 软键盘动作设为「搜索」：点键盘搜索键 / 按回车即提交，并收起键盘。
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = {
             onSearch()
@@ -1338,23 +1381,87 @@ private fun FeatureSearchBar(
     )
 }
 
-/**
- * 按作用域跳转到对应的独立二级页 Activity。
- *
- * 四个入口各自是一个 Activity（见各 `*Activity` 文件），这里只做「作用域 → 组件」的
- * 映射。非 Activity 上下文（如 Service 回调）补 `FLAG_ACTIVITY_NEW_TASK`。
- */
-private fun launchScopeActivity(context: Context, scope: ScopeTarget) {
-    val intent = when (scope) {
-        ScopeTarget.SYSTEM_UI -> Intent(context, SystemUiActivity::class.java)
-        ScopeTarget.LAUNCHER -> Intent(context, LauncherActivity::class.java)
-        ScopeTarget.SETTINGS -> Intent(context, SettingsActivity::class.java)
-        ScopeTarget.DESKCLOCK -> Intent(context, DeskClockActivity::class.java)
-        // 系统框架（system_server）二级页：承载该作用域下的功能。
-        ScopeTarget.SYSTEM_SERVER -> Intent(context, FrameworkActivity::class.java)
+/** 功能页结果行的具体内容（入口 / 搜索命中设置 / 无结果占位），COUI 与 M3E 两种外壳共用。 */
+@Composable
+private fun FeatureRowContent(
+    row: FeatureRow,
+    context: Context,
+    scopeIconMap: Map<ScopeTarget, Painter?>,
+) {
+    when (row) {
+        is FeatureRow.Scope -> FeatureEntryCardContent(
+            entry = row.entry,
+            context = context,
+            icon = scopeIconMap[row.entry.scope],
+        )
+        is FeatureRow.Setting -> SettingResultCard(item = row.item, context = context)
+        FeatureRow.NoResult -> OptionWidget(
+            title = stringResource(R.string.search_no_result),
+            showArrow = false,
+            enabled = false,
+            onClick = { },
+        )
     }
-    if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    context.startActivity(intent)
+}
+
+/**
+ * 功能卡片内容（复用 [OptionWidget] 控件工厂）：左侧取对应系统应用图标，右侧箭头，
+ * 点按跳转对应作用域二级页。搜索结果与默认入口共用，避免重复绘制。
+ *
+ * 图标由调用方一次性取好并通过 [icon] 传入，列表重组热路径不再取系统图标。
+ */
+@Composable
+private fun FeatureEntryCardContent(
+    entry: FeatureEntry,
+    context: Context,
+    icon: Painter?,
+) {
+    OptionWidget(
+        title = safeString(context, entry.labelRes),
+        // 高度用 minHeight 钉在原两行卡片的高度（11+24+20+11 = 66dp），标题垂直居中。
+        modifier = Modifier.heightIn(min = 66.dp),
+        iconPainter = icon,
+        iconRes = if (icon == null) entry.fallbackIconRes else null,
+        iconPainterTint = null,
+        showArrow = true,
+        onClick = { launchScopeActivity(entry.scope) },
+    )
+}
+
+/**
+ * 搜索命中的「具体设置」卡片：标题 + 可选描述，点按经 [ChangeNav.navigate] 跳到该设置
+ * 所属的子页面并携带高光定位键，由目标页滚动定位并闪烁命中卡片。
+ */
+@Composable
+private fun SettingResultCard(
+    item: SearchSettingItem,
+    context: Context,
+) {
+    val desc = item.descRes?.let { safeString(context, it) }
+    OptionWidget(
+        title = safeString(context, item.labelRes),
+        description = desc,
+        showArrow = true,
+        onClick = { ChangeNav.navigate(context, item.key) },
+    )
+}
+
+/**
+ * 按作用域跳转到对应的二级页（单 Activity + Navigation3）。
+ *
+ * 纯单 Activity 架构：所有入口统一走 [NevisNav.to] 驱动 MainActivity 的 backStack，
+ * 不再有独立 Activity / startActivity 兜底。
+ */
+private fun launchScopeActivity(scope: ScopeTarget) {
+    com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(
+        when (scope) {
+            ScopeTarget.SYSTEM_UI -> com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.SystemUi
+            ScopeTarget.LAUNCHER -> com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.Launcher
+            ScopeTarget.SETTINGS -> com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.Settings
+            ScopeTarget.DESKCLOCK -> com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.DeskClock
+            ScopeTarget.SYSTEM_SERVER -> com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.Framework
+        }
+    )
 }
 
 // =====================================================================
@@ -1362,52 +1469,31 @@ private fun launchScopeActivity(context: Context, scope: ScopeTarget) {
 // =====================================================================
 
 /**
- * 关于页：应用展示 + **应用配置** + 莫奈取色 + 关于信息。
+ * 关于页：应用展示 + 作者 + 关于信息 + 底部「设定」入口。
  *
- * ★ 本次的改动：CSE 里散在首页的「应用配置」「语言」等，加上新的「显示大小」，
- * 统一收在这里 —— 这些都是**本应用自身的显示偏好**，改完立即生效，
- * 不需要重载任何作用域，与「功能」页那批需要重载的配置形成对照。
+ * ★ 应用自身配置（语言 / 主题 / 取色 / 显示大小 / 界面风格等）已整体迁入
+ *   独立的「设定」页（[com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.Preferences]）；
+ *   本页只保留一个入口卡片，点击跳转到该页。
  */
 @Composable
 private fun AboutPage(
-    config: ConfigStore,
     context: Context,
-    pageResetSignal: Int,
 ) {
-    var languageIndex by remember { mutableIntStateOf(LocaleManager.current(context)) }
-
-    // 拖动中的草稿值：只在松手（onValueChangeFinished）时才写进 ConfigStore。
-    var scaleDraft by remember { mutableFloatStateOf(config.displayScale.value) }
-
     // ★ 作者彩蛋触发：连续点击【模块作者】卡片 5 次打开 EasterEggActivity。
     //   连续 = 两次点击间隔 ≤ 1500ms，超时计数清零重数；达到 5 次即时打开并复位。
     var authorClicks by remember { mutableIntStateOf(0) }
     var lastAuthorClickMs by remember { mutableLongStateOf(0L) }
 
-    // ── 各选择项的选项文案（顺序必须与 ConfigStore 的常量下标一致）──
-    val languageOptions = listOf(
-        stringResource(R.string.option_follow_system),
-        "简体中文",
-        "English",
-    )
-    val themeOptions = listOf(
-        stringResource(R.string.theme_follow_system),
-        stringResource(R.string.theme_light),
-        stringResource(R.string.theme_dark),
-    )
-    // 调色风格 / 色规范的名字由枚举自带（PaletteStyle.displayName 等），
-    // 顺序与 ConfigStore 的 PALETTE_STYLE_* / COLOR_SPEC_* 常量一致。
-    val paletteStyleOptions = PaletteStyle.entries.map { it.displayName }
-    val colorSpecOptions = ThemeColorSpec.entries.map { it.displayName }
-
     NevisPage(
         title = stringResource(R.string.tab_about),
         bottomSpacer = bottomBarHeight(),
-        pageResetSignal = pageResetSignal,
         // ★ M3E 关于页双图形：作为背景装饰层（落在页面底色之上、卡片之下），
         //   随列表滚动带阻尼上移并淡出。取色直接读 secondaryContainer（导航栏图标背景色块）。
+        //   COUI 主题下不渲染这两个 md 图形（ColorOS 风格无此装饰）。
         backgroundContent = { scrollState ->
-            M3eWizardFigures(Modifier.fillMaxSize(), scrollState = scrollState)
+            if (LocalAppUiStyle.current != AppUiStyle.COUI) {
+                M3eWizardFigures(Modifier.fillMaxSize(), scrollState = scrollState)
+            }
         },
     ) {
         // ── 应用展示 ──
@@ -1417,12 +1503,15 @@ private fun AboutPage(
         SplicedColumnGroup(title = stringResource(R.string.group_author)) {
             entry("module_author") {
                 OptionWidget(
-                    iconRes = R.drawable.ic_avatar_tiger,
+                    iconRes = R.drawable.ic_avatar_author,
                     title = stringResource(R.string.module_author),
                     description = AUTHOR_NAME,
-                    // 头像是彩色矢量（自带 5 种 fillColor），染色会把它压成单色剪影
+                    // 头像是彩色位图，染色会把它压成单色剪影；圆角矩形裁形
                     tintIcon = false,
                     iconSize = 40.dp,
+                    iconCornerRadius = 12.dp,
+                    // 头像作为卡片根 Box 的兄弟层，与标准图标槽同中心，文案仍与其他卡片对齐
+                    iconOverlayAligned = true,
                     onClick = {
                         // ★ 连续 5 次点击触发作者彩蛋（EasterEggActivity）。
                         val now = System.currentTimeMillis()
@@ -1431,7 +1520,9 @@ private fun AboutPage(
                         authorClicks += 1
                         if (authorClicks >= 5) {
                             authorClicks = 0
-                            EasterEggActivity.start(context)
+                            com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(
+                                com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.EasterEgg
+                            )
                         }
                     }
                 )
@@ -1449,120 +1540,18 @@ private fun AboutPage(
             }
         }
 
-        // ── 应用配置 ──
-        // ★ 「显示桌面图标」入口已移除：其显隐依赖 PackageManager.setComponentEnabledSetting，
-        //   在目标 ROM（Android 11）上不可用，故不再暴露该开关。
-        SplicedColumnGroup(title = stringResource(R.string.group_app_config)) {
-            entry("verbose_log") {
-                SwitchWidget(
-                    title = stringResource(R.string.verbose_log),
-                    description = stringResource(R.string.verbose_log_desc),
-                    checked = config.verboseLog.value,
-                    onCheckedChange = config::setVerboseLog,
-                    iconRes = R.drawable.log
-                )
-            }
-            entry("language") {
-                // ★ 手表屏：点击 → 弹出列表选择对话框（DropdownMenu 在 410px 宽
-                //   的屏上会被挤到边缘甚至被裁掉）。
-                ChoiceWidget(
-                    title = stringResource(R.string.setting_language),
-                    selectedIndex = languageIndex,
-                    options = languageOptions,
-                    iconRes = R.drawable.language,
-                    onSelect = {
-                        languageIndex = it
-                        LocaleManager.apply(context, it)
-                    }
-                )
-            }
-            entry("theme_mode") {
-                ChoiceWidget(
-                    title = stringResource(R.string.setting_theme_mode),
-                    selectedIndex = config.themeMode.value,
-                    options = themeOptions,
-                    iconRes = R.drawable.difference,
-                    onSelect = { config.setThemeMode(it) }
-                )
-            }
-            entry("display_scale") {
-                // ★ 显示大小：70% ~ 130%。
-                //   · 滑轨是**无极**的（steps = 0，不画刻度定位点）；
-                //   · 每次移动仍量化到 1%（[quantizeScale]）；
-                //   · **松手才提交** —— 拖动过程中每帧提交会让整棵 Compose 树
-                //     按新 density 重新测量排版，手表上直接卡成幻灯片。
-                SliderWidget(
-                    title = stringResource(R.string.setting_display_scale),
-                    description = stringResource(R.string.setting_display_scale_desc),
-                    iconRes = R.drawable.search,
-                    value = scaleDraft,
-                    onValueChange = { scaleDraft = quantizeScale(it) },
-                    onValueChangeFinished = { config.setDisplayScale(scaleDraft) },
-                    valueRange = NevisConfig.DISPLAY_SCALE_MIN..NevisConfig.DISPLAY_SCALE_MAX,
-                    valueText = "${(scaleDraft * 100).roundToInt()}%"
-                )
-            }
-            // ★ 紧凑布局开关（默认开）：放在「显示大小」正下方。语义已反转——
-            //   开=紧凑小屏档，关=标准 Material3（CSE 对齐）档；不设 desc。
-            entry("compact_layout") {
-                SwitchWidget(
-                    title = stringResource(R.string.compact_layout),
-                    checked = config.compactLayout.value,
-                    onCheckedChange = config::setCompactLayout,
-                    iconRes = R.drawable.dock_to_bottom_filled
-                )
-            }
-            // ★ 显示「返回顶部」FAB（默认开）：放在「紧凑布局」正下方，纯界面设置立即生效。
-            entry("show_back_to_top_fab") {
-                SwitchWidget(
-                    title = stringResource(R.string.show_back_to_top_fab),
-                    checked = config.showBackToTopFab.value,
-                    onCheckedChange = config::setShowBackToTopFab,
-                    iconRes = R.drawable.arrow_forward_ios
-                )
-            }
-
-            // ── 以下三项原属独立的「莫奈取色」组，现合并在「应用配置」组下方 ──
-            //
-            // ★ 「动态取色」开关与「取色来源」已删除：
-            //   · 动态取色**必须开启**，没有关闭的余地（本模块的存在意义就是莫奈取色）；
-            //   · 取色来源固定为 `SEED_SOURCE_ROM`（跟随 ROM 移植的取色器），
-            //     不再开放选择 —— 这两个常量在数据层保留默认值，只是 UI 不再暴露。
-            entry("palette_style") {
-                // 9 种风格：对话框里的列表可滚动，比"点一下换一个"直观得多。
-                ChoiceWidget(
-                    title = stringResource(R.string.setting_palette_style),
-                    selectedIndex = config.paletteStyle.value,
-                    options = paletteStyleOptions,
-                    iconRes = R.drawable.blur_on,
-                    onSelect = { config.setPaletteStyle(it) }
-                )
-            }
-            entry("color_spec") {
-                ChoiceWidget(
-                    title = stringResource(R.string.setting_color_spec),
-                    selectedIndex = config.colorSpec.value,
-                    options = colorSpecOptions,
-                    iconRes = R.drawable.check_circle,
-                    onSelect = { config.setColorSpec(it) }
-                )
-            }
-            entry("amoled") {
-                SwitchWidget(
-                    title = stringResource(R.string.setting_amoled),
-                    description = stringResource(R.string.setting_amoled_desc),
-                    checked = config.forceAmoled.value,
-                    onCheckedChange = { config.setForceAmoled(it) },
-                    iconRes = R.drawable.aod_tablet
-                )
-            }
-            // ── 开发人员选项（特殊入口：独立 Activity，顶栏无重启菜单）──
-            entry("developer_options") {
+        // ── 设定入口：应用自身配置整体迁入「设定」页（Route.Preferences）──
+        SplicedColumnGroup(title = "") {
+            entry("preferences") {
                 OptionWidget(
-                    title = stringResource(R.string.entry_developer_options),
-                    description = stringResource(R.string.entry_developer_options_desc),
-                    iconRes = R.drawable.code,
-                    onClick = { DeveloperOptionsActivity.start(context) }
+                    title = stringResource(R.string.entry_preferences),
+                    description = stringResource(R.string.entry_preferences_desc),
+                    iconRes = R.drawable.settings_outline,
+                    onClick = {
+                        com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(
+                            com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.Preferences
+                        )
+                    }
                 )
             }
         }
@@ -1591,43 +1580,18 @@ private fun OnyxVersionDialog(
     onDontShowAgain: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp),
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    if (showDontShowAgain && onDontShowAgain != null) {
-                        TextButton(onClick = { onDontShowAgain(); onDismiss() }) {
-                            Text(stringResource(R.string.dont_show_again))
-                        }
-                    }
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.ok))
-                    }
-                }
-            }
-        }
-    }
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        summary = message,
+        negative = if (showDontShowAgain && onDontShowAgain != null) {
+            NevisDialogButton(
+                stringResource(R.string.dont_show_again),
+                { onDontShowAgain(); onDismiss() },
+            )
+        } else null,
+        positive = NevisDialogButton(stringResource(R.string.ok), onDismiss, recommended = true),
+    )
 }
 
 /**
@@ -1670,13 +1634,6 @@ private fun openCoolapk(context: Context, url: String) {
         )
     }
 }
-
-/** 显示大小滑条：把任意拖动值量化到 **1%** 粒度（滑轨本身无刻度点）。 */
-private fun quantizeScale(v: Float): Float =
-    ((v * 100f).roundToInt() / 100f).coerceIn(
-        NevisConfig.DISPLAY_SCALE_MIN,
-        NevisConfig.DISPLAY_SCALE_MAX
-    )
 
 /** 关于页顶部的应用展示：图标 + 应用名 + 版本胶囊。 */
 @Composable
@@ -1752,8 +1709,26 @@ private fun AboutHero() {
 private fun BottomBar(
     current: Int,
     onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** COUI 悬浮底栏显隐（对齐 CSE 缩放淡入淡出）；M3E 分支忽略，恒显。 */
+    visible: Boolean = true,
 ) {
+    // ── COUI 17 分支（对齐 CSE）：COUI 原生悬浮胶囊底栏 ──
+    // 原生控件自带 melt-ball 滑动/reorder/材质模糊 + 贴底 inset；provider 缺失时回退实色，不崩。
+    // visible 交给原生 FloatingNavigationBar 驱动 CSE 17 显隐弹簧（alpha + scale + blur），
+    // 由 NavBarAutoHideState 按容器滚动方向翻转（见 MainScreen 的 LocalNavBarScrollReporter）。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        val couiTabs = Tab.entries.map { CouiNavTab(it.labelRes, it.icon, it.focusIcon) }
+        CouiFloatingNavBar(
+            tabs = couiTabs,
+            selectedPage = current,
+            onSelect = onSelect,
+            modifier = modifier,
+            visible = visible,
+        )
+        return
+    }
+
     val barColor = NevisBars.bottomBarColor()
     // ★ 导航栏沉浸（关键）：edge-to-edge 下，手势小白条落在 navigationBars 的 bottom
     //   inset 区。旧写法把 windowInsetsPadding 直接挂在 NavigationBar 上 —— 该 inset

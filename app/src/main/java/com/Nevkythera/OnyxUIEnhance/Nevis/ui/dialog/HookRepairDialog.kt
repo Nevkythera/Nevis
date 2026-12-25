@@ -3,6 +3,7 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,87 +44,53 @@ fun HookRepairConfirmDialog(
     // ★ 逐行列包名：普通作用域用 processName（即 com.android.xxx 包名），
     //   系统框架的 processName 是 system_server，正好作为它那一行的显示名。
     val hasSystemServer = scopes.any { it == ScopeTarget.SYSTEM_SERVER }
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = colorScheme.surfaceContainerHigh,
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.hook_repair_title),
+        summary = stringResource(R.string.hook_repair_desc),
+        negative = NevisDialogButton(stringResource(R.string.dialog_cancel), onDismiss),
+        positive = NevisDialogButton(
+            stringResource(R.string.hook_repair_confirm),
+            onConfirm,
+            recommended = true,
+        ),
+    ) {
+        // 图标 + 包名清单 + 警告作为自定义内容：跟随面板限高滚动，按钮栏由外壳固定。
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Column(
+            Icon(
+                painter = painterResourceCompat(id = R.drawable.warning_filled),
+                contentDescription = null,
+                tint = colorScheme.tertiary,
+                modifier = Modifier
+                    .size(36.dp)
+                    .padding(bottom = 8.dp),
+            )
+            // ★ 包名逐行列出（一个包名一行），文本左对齐便于逐行阅读。
+            Text(
+                text = scopes.joinToString("\n") { it.processName },
+                style = MaterialTheme.typography.bodyMedium,
+                color = colorScheme.onSurface,
+                textAlign = TextAlign.Start,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // ★ 只有「标题 / 说明 / 包名清单 / 警告」这类正文进入滚动容器：
-                //   小屏（如 410×502 手表）包名清单较长时正文可滚动，避免被父级高度上限裁掉。
-                //   ★ 底部「取消/确定」按钮 Row 放在滚动容器之外，始终固定在底部不随正文滚动。
-                Column(
+                    .padding(top = 8.dp),
+            )
+            // ★ 含系统框架时末尾换行补一行红色强调小字提示（重启设备警告）。
+            if (hasSystemServer) {
+                Text(
+                    text = stringResource(R.string.hook_repair_system_server_warn),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.error,
+                    textAlign = TextAlign.Start,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(
-                        painter = painterResourceCompat(id = R.drawable.warning_filled),
-                        contentDescription = null,
-                        tint = colorScheme.tertiary,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .padding(bottom = 8.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.hook_repair_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                    )
-                    Text(
-                        text = stringResource(R.string.hook_repair_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                    // ★ 包名逐行列出（一个包名一行），文本左对齐便于逐行阅读。
-                    Text(
-                        text = scopes.joinToString("\n") { it.processName },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colorScheme.onSurface,
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp),
-                    )
-                    // ★ 含系统框架时末尾换行补一行红色强调小字提示（重启设备警告）。
-                    if (hasSystemServer) {
-                        Text(
-                            text = stringResource(R.string.hook_repair_system_server_warn),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colorScheme.error,
-                            textAlign = TextAlign.Start,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 12.dp),
-                        )
-                    }
-                }
-                // ★ 底部按钮：滚动容器之外，固定在底部，不随正文滚动。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.dialog_cancel))
-                    }
-                    FilledTonalButton(onClick = onConfirm) {
-                        Text(stringResource(R.string.hook_repair_confirm))
-                    }
-                }
+                        .padding(top = 12.dp),
+                )
             }
         }
     }

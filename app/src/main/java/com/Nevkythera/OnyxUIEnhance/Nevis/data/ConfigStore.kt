@@ -38,6 +38,61 @@ object BarLayoutRuntime {
 }
 
 /**
+ * 主题色预设的**进程级镜像**（与 [BarLayoutRuntime] 同理）。
+ *
+ * 双主题单 Activity 架构下，主页 / 设定页 / 各二级页各自 `new ConfigStore(...)`，
+ * 若把主题色状态放成实例字段，设定页改了只更新它自己那个实例，主页等仍是旧快照，
+ * 必须整机重建（Activity recreate）才同步。这里把状态提升为进程级单例，所有
+ * ConfigStore 实例共享同一个 [MutableState]：任一处 `setThemeColorPreset` 写入后，
+ * 所有页面的 [com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisTheme] 立即重组同步。
+ */
+object ThemeColorRuntime {
+    val preset = mutableStateOf(NevisConfig.THEME_COLOR_PRESET_FOLLOW_SYSTEM)
+}
+
+/**
+ * 主题计算输入的**进程级镜像**（与 [ThemeColorRuntime] 同理）。
+ *
+ * 单 Activity + Navigation3 下，主页 / 设定页 / 各二级页各自 `new ConfigStore(...)`。
+ * [com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisTheme] 依赖这些输入重算色板：
+ * 深浅模式、动态色总开关、调色风格、色规范、AMOLED、取色来源、自定义种子。
+ * 若放成实例字段，设定页改了只更新它自己那个 ConfigStore，其余页面的 ConfigStore
+ * 仍是旧快照 → 必须整机重建（Activity recreate / 重启应用）才同步。
+ *
+ * 这里把状态提升为进程级单例，所有 ConfigStore 实例共用同一 [MutableState]：
+ * 任一页 setter 写入后，所有存活页面的 NevisTheme 立即重组同步，无需重启。
+ *
+ * 注意：这些键都不在 [NevisConfig.SCOPE_TAGS] 中，setter 走 committed 直接落盘，
+ * 不走 pending 门控，因此写镜像即可即时生效。
+ */
+object ThemeConfigRuntime {
+    val dynamicColor = mutableStateOf(true)
+    val seedSource = mutableStateOf(NevisConfig.SEED_SOURCE_ROM)
+    val paletteStyle = mutableStateOf(NevisConfig.PALETTE_STYLE_TONAL_SPOT)
+    val colorSpec = mutableStateOf(NevisConfig.COLOR_SPEC_2026)
+    val customSeed = mutableStateOf(NevisConfig.DEFAULT_SEED)
+    val forceAmoled = mutableStateOf(false)
+    val themeMode = mutableStateOf(NevisConfig.THEME_FOLLOW_SYSTEM)
+    /** 应用内显示大小倍率。NevisScaffold / MainScreen 据此缩放 density，同样需跨页即时同步。 */
+    val displayScale = mutableStateOf(NevisConfig.DISPLAY_SCALE_DEFAULT)
+}
+
+/**
+ * COUI 按压动效的**进程级镜像**（与 [ThemeColorRuntime] 同理）。
+ *
+ * 开关「MD Ripple 按压动效」：
+ *  - false（默认）= 使用 COUI 原生按压反馈（COUIIndication 状态层，对齐 ColorOS 17）；
+ *  - true = 使用 MD3/Android ripple（当前实现）。
+ * 仅 COUI 主题下生效；M3E 主题恒用 ripple，不受本开关影响。
+ *
+ * 提升为进程级单例，确保设定页拨动后，所有存活页面的 [NevisTheme] 立即重组同步，
+ * 无需整机重建（单 Activity + retainCoveredLayers 下被覆盖页不会重新组合）。
+ */
+object CouiRippleRuntime {
+    val useMdRipple = mutableStateOf(false)
+}
+
+/**
  * Nevis 配置模型（第一阶段：只放「界面 / 取色 / 应用自身」相关项）。
  *
  * 与 CSE 的 `CseConfig`（60+ 项、852 行）不同，这里从一开始就按**新模块的形态**重排：
@@ -58,6 +113,8 @@ object BarLayoutRuntime {
  * @param paletteStyle 调色风格（material-kolor 的 PaletteStyle 序号）。
  * @param colorSpec 色规范（SPEC_2021 / SPEC_2025 / **SPEC_2026**）。
  * @param customSeed 自定义种子色（ARGB）。
+ * @param themeColorPreset 主题色预设（搬自 NevaX，见 ThemeColorPreset）：COUI蓝 / 各莫奈色 / 跟随系统。
+ *   与调色风格/色规范正交；默认跟随系统保持既有观感。
  * @param forceAmoled 深色模式下把背景压到纯黑（AMOLED）。
  * @param themeMode 应用内深浅色模式：跟随系统 / 浅色 / 深色。
  * @param showLauncherIcon 是否显示桌面图标。
@@ -73,8 +130,17 @@ class NevisConfig {
     var paletteStyle: Int = PALETTE_STYLE_TONAL_SPOT
     var colorSpec: Int = COLOR_SPEC_2026
     var customSeed: Int = DEFAULT_SEED
+    /** 主题色预设（ordinal，见 ui.m3e.theme.ThemeColorPreset）。 */
+    var themeColorPreset: Int = THEME_COLOR_PRESET_FOLLOW_SYSTEM
     var forceAmoled: Boolean = false
     var themeMode: Int = THEME_FOLLOW_SYSTEM
+    /** 双主题 UI 风格：0=M3E（默认），1=COUI 17（对齐 NevaX）。 */
+    var uiTheme: Int = UI_THEME_M3E
+    /**
+     * COUI 主题按压动效：false（默认）= COUI 原生按压反馈（COUIIndication 状态层）；
+     * true = MD3/Android ripple。仅 COUI 下生效，M3E 恒用 ripple。纯 UI 即时生效。
+     */
+    var couiMdRipple: Boolean = false
     var showLauncherIcon: Boolean = true
     var displayScale: Float = DISPLAY_SCALE_DEFAULT
     var compactLayout: Boolean = true
@@ -143,6 +209,16 @@ class NevisConfig {
     var pixelClock: Boolean = false
     /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
     var pixelClockStyle: Int = 0
+    /**
+     * 时钟淡出动画：解锁消亡时给全体锁屏控件叠加一段 alpha 淡出，替代 ROM 的硬切销毁。
+     * 默认关闭；仅当 [pixelClock] 开启时生效。作用于 SystemUI。
+     */
+    var pixelClockFadeOut: Boolean = false
+    /**
+     * 时钟淡出动画倍率（0~100 百分整数，0=0.00x 立即消失，100=1.00x 原速）。
+     * 以原 ROM 动画时长（约 300ms）为基准：时长 = 基准 × 倍率。无「跟随系统」档。
+     */
+    var pixelClockFadeOutScale: Int = 100
     /**
      * 解锁界面（密码 / PIN / 图案）背景不透明度调节总开关：开启后接管解锁界面背景，
      * 并显示「不透明度」拖拽条。作用于 SystemUI。
@@ -636,6 +712,27 @@ class NevisConfig {
     // ★ 241：「自定义状态栏高度」「自定义控件大小」两个配置项已按设计要求删除，
     //   相关 Hook / UI 滑块 / 文案 / SCOPE_TAGS / CONFIG_LABELS 一并清理。
 
+    /**
+     * 下拉 / 收起动画类型标记 —— App 下拉菜单与 SystemUI Hook 分发共用同一套稳定字符串。
+     * 新增动画时：在此追加 type + [ORDER]，在 UI 下拉列表加文案，在 Hook 侧补分发实现。
+     */
+    object ShadeAnimTypes {
+        /** 默认：沿用 ROM 原生 flingToHeight。 */
+        const val DEFAULT = "default"
+        /** HyperOS 样式：右上角锚点 0.5× 缩放 + 逐层图标渐显，p>0.5 展开、p<1 原路返回。 */
+        const val HYPEROS = "hyperos"
+        /** 预留：弹簧下拉 / 收起。 */
+        const val SPRING = "spring"
+        /** 预留：缓出下拉 / 收起。 */
+        const val EASE_OUT = "ease_out"
+        /** 预留：自定义曲线下拉 / 收起。 */
+        const val CUSTOM = "custom"
+        /** 下拉菜单稳定顺序（与 Hook 分发表一一对应）。 */
+        val ORDER: List<String> = listOf(DEFAULT, HYPEROS, SPRING, EASE_OUT, CUSTOM)
+        /** 未识别 / 尚未实现的 type 一律回退默认，避免面板停在中间态。 */
+        fun normalize(v: String?): String = v?.takeIf { it in ORDER } ?: DEFAULT
+    }
+
     companion object {
         /** 本地 / 远程偏好仓库名（Hook 侧用同名调用 getRemotePreferences）。 */
         const val PREFS_NAME = "nevis_prefs"
@@ -673,10 +770,28 @@ class NevisConfig {
         /** 默认：2026 规范（本模块保留 CSE 的 SPEC_2026 口径，不降级）。 */
         const val COLOR_SPEC_2026 = 2
 
+        // ---- 主题色预设（搬自 NevaX，下标对应 ui/m3e/theme/ThemeColorPreset 的条目顺序）----
+        //   顺序：CouiBlue / MonetBlue / Green / Purple / Red / Orange / Yellow / Cyan / FollowSystem
+        const val THEME_COLOR_PRESET_COUI_BLUE = 0
+        const val THEME_COLOR_PRESET_MONET_BLUE = 1
+        const val THEME_COLOR_PRESET_GREEN = 2
+        const val THEME_COLOR_PRESET_PURPLE = 3
+        const val THEME_COLOR_PRESET_RED = 4
+        const val THEME_COLOR_PRESET_ORANGE = 5
+        const val THEME_COLOR_PRESET_YELLOW = 6
+        const val THEME_COLOR_PRESET_CYAN = 7
+        const val THEME_COLOR_PRESET_FOLLOW_SYSTEM = 8
+        /** 主题色预设上限（含），用于 coerce。 */
+        const val THEME_COLOR_PRESET_MAX = 8
+
         // ---- 应用内深浅色 ----
         const val THEME_FOLLOW_SYSTEM = 0
         const val THEME_LIGHT = 1
         const val THEME_DARK = 2
+
+        // ---- 双主题 UI 风格（M3E / COUI）----
+        const val UI_THEME_M3E = 0
+        const val UI_THEME_COUI = 1
 
         /** 取色兜底种子色（Material Color Utilities 的同款蓝）。 */
         const val DEFAULT_SEED: Int = 0xFF4285F4.toInt()
@@ -699,8 +814,14 @@ class NevisConfig {
         const val KEY_PALETTE_STYLE = "palette_style"
         const val KEY_COLOR_SPEC = "color_spec"
         const val KEY_CUSTOM_SEED = "custom_seed"
+        /** 主题色预设（0=CouiBlue…8=FollowSystem）。纯 UI 即时生效，不登记 SCOPE_TAGS。 */
+        const val KEY_THEME_COLOR_PRESET = "theme_color_preset"
         const val KEY_FORCE_AMOLED = "force_amoled"
         const val KEY_THEME_MODE = "theme_mode"
+        /** 双主题 UI 风格（0=M3E，1=COUI）。纯 UI 即时生效，不登记 SCOPE_TAGS。 */
+        const val KEY_UI_THEME = "ui_theme"
+        /** COUI 按压动效：false=COUI 原生反馈，true=MD3 ripple。仅 COUI 生效，纯 UI 即时生效。 */
+        const val KEY_COUI_MD_RIPPLE = "coui_md_ripple"
         const val KEY_SHOW_LAUNCHER_ICON = "show_launcher_icon"
         const val KEY_DISPLAY_SCALE = "display_scale"
         const val KEY_COMPACT_LAYOUT = "compact_layout"
@@ -725,12 +846,38 @@ class NevisConfig {
         const val KEY_MONET_M3E_BRIGHTNESS = "monet_m3e_brightness"
         /** 安卓17样式 QS 磁贴展开卡片（独立浮层 + 连贯物理位移动画，作用于 SystemUI）。 */
         const val KEY_QS_TILE_DETAIL_CARD = "qs_tile_detail_card"
+        /** ★ 新卡片三处注册①：HyperOS 样式布局 QS 面板总门控（作用于 SystemUI，重启生效）。 */
+        const val KEY_HYPEROS_QS_PANEL = "hyperos_qs_panel"
+        /** 自绘控制中心 4 列磁贴顺序（逗号分隔 ID，独立配置，不联动系统 QS）。 */
+        const val KEY_HYPEROS_QS_TILE_LAYOUT = "hyperos_qs_tile_layout"
+        /** 自绘控制中心磁贴外观：block=色块（M3E 大色块，默认），outline=线框（无字外框）。 */
+        const val KEY_HYPEROS_QS_TILE_STYLE = "hyperos_qs_tile_style"
+        const val QS_TILE_STYLE_BLOCK = "block"
+        const val QS_TILE_STYLE_OUTLINE = "outline"
+        /** 自绘控制中心状态栏对齐方式：right=居右（默认）、center=居中、left=居左。 */
+        const val KEY_HYPEROS_QS_STATUS_BAR_ALIGN = "hyperos_qs_status_bar_align"
+        const val QS_STATUS_BAR_ALIGN_RIGHT = "right"
+        const val QS_STATUS_BAR_ALIGN_CENTER = "center"
+        const val QS_STATUS_BAR_ALIGN_LEFT = "left"
+        /** 状态栏居左/居右间隔（0~100，相对屏幕宽度比例，0%=贴对应边，100%=对侧边）。 */
+        const val KEY_HYPEROS_QS_STATUS_BAR_OFFSET = "hyperos_qs_status_bar_offset"
+        /** 状态栏图标大小倍率（0.5~2.0，默认 1x）。 */
+        const val KEY_HYPEROS_QS_STATUS_BAR_SCALE = "hyperos_qs_status_bar_scale"
+        /** ★ 新卡片三处注册①：下拉 / 收起动画类型标记（多种动画统一放入同一 dropdown 选择）。 */
+        const val KEY_SHADE_COLLAPSE_ANIM_TYPE = "shade_collapse_anim_type"
+        /** 4 列网格默认磁贴顺序（12 项 = 3 行，对齐 OnyxUI 系统 QSTile spec）。 */
+        const val DEFAULT_HYPEROS_QS_TILE_LAYOUT =
+            "wifi,cell,bt,flashlight,sound,dnd,rotation,airplane,hotspot,battery,screenrecord,cast"
         /** 锁屏双击时钟息屏开关。 */
         const val KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP = "lock_double_tap_clock_sleep"
         /** Pixel 风格锁屏时钟（复刻 COE 两版）总开关。 */
         const val KEY_PIXEL_CLOCK = "pixel_clock"
         /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
         const val KEY_PIXEL_CLOCK_STYLE = "pixel_clock_style"
+        /** 时钟淡出动画总开关（解锁消亡时给全体锁屏控件叠加 alpha 淡出）。 */
+        const val KEY_PIXEL_CLOCK_FADE_OUT = "pixel_clock_fade_out"
+        /** 时钟淡出动画倍率（0~100；0=立即消失，100=1.00x 原速）。 */
+        const val KEY_PIXEL_CLOCK_FADE_OUT_SCALE = "pixel_clock_fade_out_scale"
         /** 解锁界面背景不透明度总开关。 */
         const val KEY_UNLOCK_BG_OPACITY_ENABLED = "unlock_bg_opacity_enabled"
         /** 解锁界面背景不透明度（0~100）。 */
@@ -1244,9 +1391,16 @@ class NevisConfig {
             KEY_QS_SCRIM_CONCENTRATION to setOf(ScopeTarget.SYSTEM_UI),
             KEY_MONET_M3E_BRIGHTNESS to setOf(ScopeTarget.SYSTEM_UI),
             KEY_QS_TILE_DETAIL_CARD to setOf(ScopeTarget.SYSTEM_UI),
+            // ★ 新卡片三处注册①：HyperOS 样式布局 QS 面板总门控（SystemUI hook 门控）。
+            KEY_HYPEROS_QS_PANEL to setOf(ScopeTarget.SYSTEM_UI),
+            // 下拉 / 收起动画类型刻意不登记 SCOPE_TAGS：直写 committed + 广播，
+            // 由 QSStyleHooks.onConfigChanged 实时更新 shadeAnimType，不进「待改动配置」清单。
             KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP to setOf(ScopeTarget.SYSTEM_UI),
             // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关（作用于 SystemUI，重启生效）。
             KEY_PIXEL_CLOCK to setOf(ScopeTarget.SYSTEM_UI),
+            // 时钟淡出动画：作用于 SystemUI；开关与倍率经 committed + 广播即时生效。
+            KEY_PIXEL_CLOCK_FADE_OUT to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_PIXEL_CLOCK_FADE_OUT_SCALE to setOf(ScopeTarget.SYSTEM_UI),
             // 媒体信息开关：走 committed + 广播即时生效，由 PixelClockHooks 动态显隐，无需重启。
             // 视觉风格刻意不登记 SCOPE_TAGS：切换走 committed + 广播即时生效，
             // 由 PixelClockHooks.onStyleChanged 让存活 View 直接换绘制分支，无需重启 SystemUI。
@@ -1339,12 +1493,22 @@ class NevisConfig {
          */
         val CONFIG_LABELS: Map<String, Int> = mapOf(
             KEY_MASTER_SWITCH to R.string.setting_master_switch,
+            // ★ 新卡片三处注册①：双主题 UI 风格（纯 UI，切主题重建，不登记 SCOPE_TAGS）。
+            KEY_UI_THEME to R.string.ui_theme,
+            // ★ 新卡片三处注册①：主题色预设（纯 UI，即时生效，不登记 SCOPE_TAGS）。
+            KEY_THEME_COLOR_PRESET to R.string.theme_color,
+            // ★ 新卡片三处注册①：COUI 按压动效（纯 UI，仅 COUI 生效，不登记 SCOPE_TAGS）。
+            KEY_COUI_MD_RIPPLE to R.string.coui_md_ripple,
             KEY_FIX_QS_SWIPE_EXIT to R.string.fix_qs_swipe_exit,
             KEY_DISABLE_QS_BOUNCE to R.string.disable_qs_bounce,
             KEY_FORCE_A14_BACK_INDICATOR to R.string.force_a14_back_indicator,
             KEY_FORCE_A14_POWER_MENU to R.string.force_a14_power_menu,
             KEY_MONET_QS_OPTIMIZE to R.string.monet_qs_optimize,
             KEY_QS_SCRIM_OPACITY to R.string.qs_scrim_opacity,
+            // ★ 新卡片三处注册①：HyperOS 样式布局 QS 面板总门控显示名。
+            KEY_HYPEROS_QS_PANEL to R.string.hyperos_qs_panel,
+            // ★ 新卡片三处注册①：下拉 / 收起动画类型显示名。
+            KEY_SHADE_COLLAPSE_ANIM_TYPE to R.string.entry_shade_anim,
             KEY_QS_SCRIM_CONCENTRATION to R.string.qs_scrim_concentration,
             KEY_MONET_M3E_BRIGHTNESS to R.string.monet_m3e_brightness,
             KEY_QS_TILE_DETAIL_CARD to R.string.qs_tile_detail_card,
@@ -1352,6 +1516,9 @@ class NevisConfig {
             // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关 + 视觉风格显示名。
             KEY_PIXEL_CLOCK to R.string.pixel_clock,
             KEY_PIXEL_CLOCK_STYLE to R.string.pixel_clock_style,
+            // 时钟淡出动画显示名。
+            KEY_PIXEL_CLOCK_FADE_OUT to R.string.pixel_clock_fade_out,
+            KEY_PIXEL_CLOCK_FADE_OUT_SCALE to R.string.pixel_clock_fade_out_scale,
             KEY_UNLOCK_BG_OPACITY_ENABLED to R.string.unlock_bg_opacity_enabled,
             KEY_UNLOCK_BG_OPACITY to R.string.unlock_bg_opacity,
             KEY_UNLOCK_BG_BLUR to R.string.unlock_bg_blur,
@@ -1469,8 +1636,12 @@ class NevisConfig {
             paletteStyle = repo.getInt(KEY_PALETTE_STYLE, PALETTE_STYLE_TONAL_SPOT)
             colorSpec = repo.getInt(KEY_COLOR_SPEC, COLOR_SPEC_2026)
             customSeed = repo.getInt(KEY_CUSTOM_SEED, DEFAULT_SEED)
+            themeColorPreset = repo.getInt(KEY_THEME_COLOR_PRESET, THEME_COLOR_PRESET_FOLLOW_SYSTEM)
+                .coerceIn(0, THEME_COLOR_PRESET_MAX)
             forceAmoled = repo.getBoolean(KEY_FORCE_AMOLED, false)
             themeMode = repo.getInt(KEY_THEME_MODE, THEME_FOLLOW_SYSTEM)
+            uiTheme = repo.getInt(KEY_UI_THEME, UI_THEME_M3E).coerceIn(0, 1)
+            couiMdRipple = repo.getBoolean(KEY_COUI_MD_RIPPLE, false)
             showLauncherIcon = repo.getBoolean(KEY_SHOW_LAUNCHER_ICON, true)
             displayScale = coerceDisplayScale(repo.getFloat(KEY_DISPLAY_SCALE, DISPLAY_SCALE_DEFAULT))
             compactLayout = repo.getBoolean(KEY_COMPACT_LAYOUT, true)
@@ -1487,6 +1658,8 @@ class NevisConfig {
             lockDoubleTapClockSleep = repo.getBoolean(KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false)
             pixelClock = repo.getBoolean(KEY_PIXEL_CLOCK, false)
             pixelClockStyle = repo.getInt(KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
+            pixelClockFadeOut = repo.getBoolean(KEY_PIXEL_CLOCK_FADE_OUT, false)
+            pixelClockFadeOutScale = repo.getInt(KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100)
             unlockBgOpacityEnabled = repo.getBoolean(KEY_UNLOCK_BG_OPACITY_ENABLED, false)
             unlockBgOpacity = repo.getInt(KEY_UNLOCK_BG_OPACITY, 100)
             unlockBgBlur = repo.getBoolean(KEY_UNLOCK_BG_BLUR, false)
@@ -1720,6 +1893,26 @@ class ConfigStore(private val repo: XposedRepo) {
         // 布局模式：把已生效偏好同步到进程级镜像，供无 config 参数的 widget 读取。
         BarLayoutRuntime.useCompact.value = readB(NevisConfig.KEY_COMPACT_LAYOUT, true)
         BarLayoutRuntime.showBackToTopFab.value = readB(NevisConfig.KEY_SHOW_BACK_TO_TOP_FAB, true)
+        // 主题色预设：同步到进程级镜像，让所有页面的 NevisTheme 共享同一状态（跨页即时生效）。
+        ThemeColorRuntime.preset.value = readI(
+            NevisConfig.KEY_THEME_COLOR_PRESET,
+            NevisConfig.THEME_COLOR_PRESET_FOLLOW_SYSTEM
+        ).coerceIn(0, NevisConfig.THEME_COLOR_PRESET_MAX)
+        // 主题计算输入：同步到进程级镜像，让所有页面的 NevisTheme 共享同一状态（跨页即时生效）。
+        // 用 committed 值（repo.getX）而非 readX（pending 优先）——这些键不走 pending 门控，
+        // 且镜像应反映已落盘的生效配置；每次构造都同步一次，确保多实例首帧一致。
+        ThemeConfigRuntime.dynamicColor.value = repo.getBoolean(NevisConfig.KEY_DYNAMIC_COLOR, true)
+        ThemeConfigRuntime.seedSource.value = repo.getInt(NevisConfig.KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM)
+        ThemeConfigRuntime.paletteStyle.value = repo.getInt(NevisConfig.KEY_PALETTE_STYLE, NevisConfig.PALETTE_STYLE_TONAL_SPOT)
+        ThemeConfigRuntime.colorSpec.value = repo.getInt(NevisConfig.KEY_COLOR_SPEC, NevisConfig.COLOR_SPEC_2026)
+        ThemeConfigRuntime.customSeed.value = repo.getInt(NevisConfig.KEY_CUSTOM_SEED, NevisConfig.DEFAULT_SEED)
+        ThemeConfigRuntime.forceAmoled.value = repo.getBoolean(NevisConfig.KEY_FORCE_AMOLED, false)
+        ThemeConfigRuntime.themeMode.value = repo.getInt(NevisConfig.KEY_THEME_MODE, NevisConfig.THEME_FOLLOW_SYSTEM)
+        ThemeConfigRuntime.displayScale.value = NevisConfig.coerceDisplayScale(
+            repo.getFloat(NevisConfig.KEY_DISPLAY_SCALE, NevisConfig.DISPLAY_SCALE_DEFAULT)
+        )
+        // COUI 按压动效：同步到进程级镜像，让所有页面的 NevisTheme 共享同一状态（跨页即时生效）。
+        CouiRippleRuntime.useMdRipple.value = readB(NevisConfig.KEY_COUI_MD_RIPPLE, false)
     }
 
     // ---- 读：pending 优先（所见即所得），没有待应用改动时回落 committed ----
@@ -1735,25 +1928,25 @@ class ConfigStore(private val repo: XposedRepo) {
 
     val masterSwitch: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_MASTER_SWITCH, true))
-    val dynamicColor: MutableState<Boolean> =
-        mutableStateOf(readB(NevisConfig.KEY_DYNAMIC_COLOR, true))
-    val seedSource: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_SEED_SOURCE, NevisConfig.SEED_SOURCE_ROM))
-    val paletteStyle: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_PALETTE_STYLE, NevisConfig.PALETTE_STYLE_TONAL_SPOT))
-    val colorSpec: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_COLOR_SPEC, NevisConfig.COLOR_SPEC_2026))
-    val customSeed: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_CUSTOM_SEED, NevisConfig.DEFAULT_SEED))
-    val forceAmoled: MutableState<Boolean> =
-        mutableStateOf(readB(NevisConfig.KEY_FORCE_AMOLED, false))
-    val themeMode: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_THEME_MODE, NevisConfig.THEME_FOLLOW_SYSTEM))
+    /** 主题计算输入：与 [ThemeConfigRuntime] 共享同一进程级状态，任一页改动后所有页面即时重组。 */
+    val dynamicColor: MutableState<Boolean> = ThemeConfigRuntime.dynamicColor
+    val seedSource: MutableState<Int> = ThemeConfigRuntime.seedSource
+    val paletteStyle: MutableState<Int> = ThemeConfigRuntime.paletteStyle
+    val colorSpec: MutableState<Int> = ThemeConfigRuntime.colorSpec
+    val customSeed: MutableState<Int> = ThemeConfigRuntime.customSeed
+    /** 主题色预设状态（0=CouiBlue…8=FollowSystem）。与 [ThemeColorRuntime] 共享同一进程级状态，跨页即时同步。 */
+    val themeColorPreset: MutableState<Int> = ThemeColorRuntime.preset
+    val forceAmoled: MutableState<Boolean> = ThemeConfigRuntime.forceAmoled
+    val themeMode: MutableState<Int> = ThemeConfigRuntime.themeMode
+    /** 双主题 UI 风格状态（0=M3E，1=COUI）。 */
+    val uiTheme: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_UI_THEME, NevisConfig.UI_THEME_M3E).coerceIn(0, 1))
+    /** COUI 按压动效状态。与 [CouiRippleRuntime] 共享进程级状态，跨页即时同步。 */
+    val couiMdRipple: MutableState<Boolean> = CouiRippleRuntime.useMdRipple
     val showLauncherIcon: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_SHOW_LAUNCHER_ICON, true))
-    val displayScale: MutableState<Float> = mutableStateOf(
-        NevisConfig.coerceDisplayScale(readF(NevisConfig.KEY_DISPLAY_SCALE, NevisConfig.DISPLAY_SCALE_DEFAULT))
-    )
+    /** 显示大小倍率。与 [ThemeConfigRuntime] 共享进程级状态，跨页即时同步。 */
+    val displayScale: MutableState<Float> = ThemeConfigRuntime.displayScale
     /** 紧凑布局开关（true=紧凑小屏档，默认；false=标准 Material3/CSE）。与 [BarLayoutRuntime] 共享同一状态。 */
     val compactLayout: MutableState<Boolean> = BarLayoutRuntime.useCompact
     /** 显示「返回顶部」FAB（默认开）。与 [BarLayoutRuntime] 共享同一进程级状态。 */
@@ -1795,6 +1988,12 @@ class ConfigStore(private val repo: XposedRepo) {
     /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
     val pixelClockStyle: MutableState<Int> =
         mutableStateOf(readI(NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1))
+    /** 时钟淡出动画总开关。作用于 SystemUI 作用域。 */
+    val pixelClockFadeOut: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, false))
+    /** 时钟淡出动画倍率（0~100，100=1.00x）。作用于 SystemUI 作用域。 */
+    val pixelClockFadeOutScale: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100))
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     val unlockBgOpacityEnabled: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false))
@@ -1942,6 +2141,43 @@ class ConfigStore(private val repo: XposedRepo) {
     /** 显示时长（秒）：1~15，0=永久。 */
     val statusbarChargingInfoDuration: MutableState<Int> =
         mutableStateOf(readI(NevisConfig.KEY_STATUSBAR_CHARGING_INFO_DURATION, 5).coerceIn(0, 15))
+
+    // ---- HyperOS 样式布局 QS 面板（自绘控制中心）----
+    /** 总门控（SystemUI hook 门控，默认关闭，拨动进 pending）。 */
+    val hyperosQsPanel: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_HYPEROS_QS_PANEL, false))
+    /** 自绘 4 列网格磁贴顺序（独立配置，逗号分隔 ID，不联动系统 QS）。 */
+    val hyperosQsTileLayout: MutableState<String> =
+        mutableStateOf(
+            readS(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, NevisConfig.DEFAULT_HYPEROS_QS_TILE_LAYOUT)
+        )
+    /** 自绘磁贴外观：默认「色块」（严格复刻莫奈取色优化 M3E 大色块）。 */
+    val hyperosQsTileStyle: MutableState<String> =
+        mutableStateOf(
+            readS(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, NevisConfig.QS_TILE_STYLE_BLOCK)
+        )
+    /** 状态栏对齐方式：默认居右。 */
+    val hyperosQsStatusBarAlign: MutableState<String> =
+        mutableStateOf(
+            readS(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
+        )
+    /** 状态栏居左/居右间隔（0~100% 屏宽），默认 0%。 */
+    val hyperosQsStatusBarOffset: MutableState<Int> =
+        mutableStateOf(
+            readI(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET, 0).coerceIn(0, 100)
+        )
+    /** 状态栏图标大小倍率（0.5~2.0），默认 1x。 */
+    val hyperosQsStatusBarScale: MutableState<Float> =
+        mutableStateOf(
+            readF(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE, 1f).coerceIn(0.5f, 2f)
+        )
+    /** 下拉 / 收起动画类型标记（默认原生；直写 committed + 广播，SystemUI 实时生效）。 */
+    val shadeCollapseAnimType: MutableState<String> =
+        mutableStateOf(
+            NevisConfig.ShadeAnimTypes.normalize(
+                readS(NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE, NevisConfig.ShadeAnimTypes.DEFAULT)
+            )
+        )
 
     // ---- 自定义跨 Activity 动画（「系统界面 → 动画 → Activity 转场」；hook 在 system_server）----
     /** 260：总开关改名自旧 MIUI 键，默认关闭。登记 SYSTEM_SERVER，拨动后进 pending 门控确认。 */
@@ -2184,8 +2420,18 @@ class ConfigStore(private val repo: XposedRepo) {
     fun setPaletteStyle(v: Int) = update(NevisConfig.KEY_PALETTE_STYLE, v) { paletteStyle.value = v }
     fun setColorSpec(v: Int) = update(NevisConfig.KEY_COLOR_SPEC, v) { colorSpec.value = v }
     fun setCustomSeed(v: Int) = update(NevisConfig.KEY_CUSTOM_SEED, v) { customSeed.value = v }
+    /** 主题色预设（纯 UI，即时生效，不触发作用域热重载）；写镜像使所有页面同步。 */
+    fun setThemeColorPreset(v: Int) {
+        val safe = v.coerceIn(0, NevisConfig.THEME_COLOR_PRESET_MAX)
+        update(NevisConfig.KEY_THEME_COLOR_PRESET, safe) { ThemeColorRuntime.preset.value = safe }
+    }
     fun setForceAmoled(v: Boolean) = update(NevisConfig.KEY_FORCE_AMOLED, v) { forceAmoled.value = v }
     fun setThemeMode(v: Int) = update(NevisConfig.KEY_THEME_MODE, v) { themeMode.value = v }
+    /** 切换双主题 UI 风格（0=M3E，1=COUI）。切换需重建所有 Activity 才能套用新主题。 */
+    fun setUiTheme(v: Int) = update(NevisConfig.KEY_UI_THEME, v.coerceIn(0, 1)) { uiTheme.value = v.coerceIn(0, 1) }
+    /** COUI 按压动效（纯 UI，即时生效）；写镜像使所有页面同步，不触发作用域热重载。 */
+    fun setCouiMdRipple(v: Boolean) =
+        update(NevisConfig.KEY_COUI_MD_RIPPLE, v) { CouiRippleRuntime.useMdRipple.value = v }
     fun setShowLauncherIcon(v: Boolean) = update(NevisConfig.KEY_SHOW_LAUNCHER_ICON, v) { showLauncherIcon.value = v }
     /** 顶栏/底栏布局模式开关（纯界面设置，立即生效，不属任何作用域）。 */
     fun setCompactLayout(v: Boolean) = update(NevisConfig.KEY_COMPACT_LAYOUT, v) { compactLayout.value = v }
@@ -2232,6 +2478,12 @@ class ConfigStore(private val repo: XposedRepo) {
     /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
     fun setPixelClockStyle(v: Int) =
         update(NevisConfig.KEY_PIXEL_CLOCK_STYLE, v.coerceIn(0, 1)) { pixelClockStyle.value = v.coerceIn(0, 1) }
+    /** 时钟淡出动画总开关。作用于 SystemUI 作用域。 */
+    fun setPixelClockFadeOut(v: Boolean) =
+        update(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, v) { pixelClockFadeOut.value = v }
+    /** 时钟淡出动画倍率（0~100，100=1.00x）。作用于 SystemUI 作用域。 */
+    fun setPixelClockFadeOutScale(v: Int) =
+        update(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, v.coerceIn(0, 100)) { pixelClockFadeOutScale.value = v.coerceIn(0, 100) }
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     fun setUnlockBgOpacityEnabled(v: Boolean) =
         update(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, v) { unlockBgOpacityEnabled.value = v }
@@ -2471,6 +2723,42 @@ class ConfigStore(private val repo: XposedRepo) {
         update(NevisConfig.KEY_STATUSBAR_CHARGING_INFO_DURATION, v.coerceIn(0, 15)) {
             statusbarChargingInfoDuration.value = v.coerceIn(0, 15)
         }
+
+    /** HyperOS 样式布局 QS 面板总门控：登记 SCOPE_TAGS(SystemUI)，拨动进 pending。 */
+    fun setHyperosQsPanel(v: Boolean) =
+        update(NevisConfig.KEY_HYPEROS_QS_PANEL, v) { hyperosQsPanel.value = v }
+
+    /** 自绘 4 列网格顺序：独立配置，不登记 SCOPE_TAGS，直写 committed + 广播。 */
+    fun setHyperosQsTileLayout(v: String) =
+        update(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, v) { hyperosQsTileLayout.value = v }
+
+    /** 自绘磁贴外观：独立配置，直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setHyperosQsTileStyle(v: String) =
+        update(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, v) { hyperosQsTileStyle.value = v }
+
+    /** 状态栏对齐方式：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setHyperosQsStatusBarAlign(v: String) =
+        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN, v) { hyperosQsStatusBarAlign.value = v }
+
+    /** 状态栏居左/居右间隔（0~100% 屏宽）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setHyperosQsStatusBarOffset(v: Int) =
+        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET, v.coerceIn(0, 100)) {
+            hyperosQsStatusBarOffset.value = v.coerceIn(0, 100)
+        }
+
+    /** 状态栏大小倍率（0.5~2.0）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setHyperosQsStatusBarScale(v: Float) =
+        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE, v.coerceIn(0.5f, 2f)) {
+            hyperosQsStatusBarScale.value = v.coerceIn(0.5f, 2f)
+        }
+
+    /** 下拉 / 收起动画类型：直写 committed + 广播，由 SystemUI Hook 实时按 type 分发。 */
+    fun setShadeCollapseAnimType(v: String) {
+        val type = NevisConfig.ShadeAnimTypes.normalize(v)
+        update(NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE, type) {
+            shadeCollapseAnimType.value = type
+        }
+    }
 
     // ---- 260 自定义跨 Activity 动画总开关（改名自旧 MIUI 键）----
     /** 登记 SCOPE_TAGS(SYSTEM_SERVER)，改动进 pending，重启菜单确认后生效。默认关。 */

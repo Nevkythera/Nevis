@@ -1,16 +1,25 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -18,7 +27,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.SegmentedColumn
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.CardListGroup
+import io.github.suqi8.coui.kmp.basic.DividerDefaults
+import io.github.suqi8.coui.kmp.basic.HorizontalDivider
+import io.github.suqi8.coui.kmp.preference.PreferenceCategory
+import io.github.suqi8.coui.kmp.squircle.SquircleShape
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 
 /**
  * 一组连续（连接式）设置卡片 —— 复刻 Amalor 的 `SegmentedColumn` 视觉：
@@ -57,6 +76,19 @@ fun SplicedColumnGroup(
     //   只有页面没下发 coordinator（退化场景）时才按 highlightKey 立即闪。
     val coordinator = LocalHighlightCoordinator.current
     val flashActiveKey = if (coordinator != null) coordinator.flashKey else highlightKey
+
+    // ── COUI 17 分支（对齐 CSE）：COUI Card + CardListGroup ──
+    // 保留 Nevis 的高光定位协调（reportPosition / FlashContainer），只把卡片外壳与分割线换成 COUI。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        SplicedColumnGroupCoui(
+            modifier = modifier,
+            title = title,
+            coordinator = coordinator,
+            flashActiveKey = flashActiveKey,
+            entries = entries,
+        )
+        return
+    }
 
     SegmentedColumn(
         modifier = modifier,
@@ -121,6 +153,78 @@ fun SplicedColumnGroup(
         highlightKey = highlightKey,
         entries = buildList(build)
     )
+}
+
+/**
+ * COUI 17 分组容器（对齐 CSE）：COUI Card + CardListGroup + 自绘常显分割线 + PreferenceCategory 标题。
+ * 高光定位逻辑与 M3E 分支共用同一 coordinator / FlashContainer，保证两种主题定位行为一致。
+ */
+@Composable
+private fun SplicedColumnGroupCoui(
+    modifier: Modifier,
+    title: String,
+    coordinator: HighlightCoordinator?,
+    flashActiveKey: String?,
+    entries: List<StableEntry>,
+) {
+    if (title.isNotEmpty()) PreferenceCategory(title = title)
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp),
+        cornerRadius = CardDefaults.CornerRadius,
+    ) {
+        CardListGroup(showDividers = false) {
+            // 分割线画在当前行之前（仅当前面已有可见行时），首行上方/末行下方不多画。
+            var visibleBefore = 0
+            val showDividerByKey = entries.associate { entry ->
+                val show = entry.visible && visibleBefore > 0
+                if (entry.visible) visibleBefore++
+                entry.key to show
+            }
+            entries.forEach { entry ->
+                item(key = entry.key, showDivider = false) {
+                    Column {
+                        AnimatedVisibility(
+                            visible = entry.visible,
+                            enter = fadeIn() + expandVertically(),
+                            exit = fadeOut() + shrinkVertically(),
+                        ) {
+                            if (showDividerByKey[entry.key] == true) {
+                                HorizontalDivider(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = DividerDefaults.CardInset, end = DividerDefaults.CardInset),
+                                )
+                            }
+                            val reportModifier = if (coordinator != null && coordinator.pendingKey == entry.key) {
+                                Modifier.onGloballyPositioned { coords ->
+                                    coordinator.reportPosition(entry.key, coords.localToRoot(Offset.Zero).y)
+                                }
+                            } else Modifier
+                            Box(reportModifier) {
+                                FlashContainer(
+                                    shape = SquircleShape(
+                                        CardDefaults.CornerRadius,
+                                        COUIRoundCorner.Normal.Weight,
+                                    ),
+                                    active = entry.key == flashActiveKey,
+                                ) {
+                                    entry.content(
+                                        SquircleShape(
+                                            CardDefaults.CornerRadius,
+                                            COUIRoundCorner.Normal.Weight,
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 class StableEntry(

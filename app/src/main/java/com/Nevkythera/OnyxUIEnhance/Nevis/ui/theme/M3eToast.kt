@@ -128,7 +128,14 @@ object M3eToast {
         }
     }
 
-    /** 投递一条通知。非挂起、线程安全，可从任意上下文调用。 */
+    /**
+     * 投递一条通知。非挂起、线程安全，可从任意上下文调用。
+     *
+     * ★ 两种主题统一走本 M3E toast 队列：COUI 官方 Snackbar 在手表屏上触摸范围/位置
+     *   一直无法正确工作，用户要求 COUI 也直接复用本自绘 toast。取色由 [NoticeThemeRuntime]
+     *   的 m3 镜像承载——M3E 分支写 MD3 容器色，COUI 分支写 COUI 桥接色（coui 蓝下为蓝色），
+     *   故本 toast 在两种主题下都能跟随当前主题色。
+     */
     fun show(text: String, long: Boolean = false) {
         _messages.tryEmit(Msg(idGen.incrementAndGet(), text, long))
     }
@@ -141,7 +148,7 @@ object M3eToast {
         _messages.tryEmit(Msg(idGen.incrementAndGet(), text, false, durationMs))
     }
 
-    /** 清掉所有测试用 special toast（durationMs>0），用于重播/中断彩蛋时清场；普通 toast 不受影响。 */
+    /** 清掉所有测试用特殊通知，用于重播/中断彩蛋时清场；普通通知不受影响。 */
     fun clearSpecial() {
         for (msg in toasts.toList()) {
             if (msg.durationMs > 0L) finalizeDismiss(msg.id)
@@ -331,11 +338,13 @@ private fun SwipeableToastCard(
         M3eToast.finalizeDismiss(msg.id)
     }
 
-    val colors = MaterialTheme.colorScheme
+    // 通知 overlay 已挂到 MainActivity 顶层（主题外），取色走进程级镜像（由 NevisTheme 写入）。
+    val toastContainer = NoticeThemeRuntime.m3Container.value
+    val toastOnContainer = NoticeThemeRuntime.m3OnContainer.value
     Surface(
         shape = RoundedCornerShape(TOAST_CORNER),
-        color = colors.primaryContainer, // 莫奈取色保留（本轮不退回）
-        contentColor = colors.onPrimaryContainer,
+        color = toastContainer, // 莫奈取色保留（从镜像读，跟随当前主题）
+        contentColor = toastOnContainer,
         modifier = modifier
             .onSizeChanged {
                 itemWidthPx = it.width.toFloat()
@@ -388,7 +397,7 @@ private fun SwipeableToastCard(
         ) {
             Text(
                 text = msg.text,
-                style = MaterialTheme.typography.bodyMedium,
+                style = NoticeThemeRuntime.m3Body.value ?: MaterialTheme.typography.bodyMedium,
                 textAlign = TextAlign.Start, // ★ 文字排版靠左（本轮要求），多行也保持左对齐。
                 maxLines = 2,
             )

@@ -106,6 +106,8 @@
     <!-- Accessibility description for the search bar clear button -->
     <string name="feature_search_clear">Clear search</string>
     <string name="feature_search_submit">Search</string>
+    <!-- Cancel button of the in-place search capsule -->
+    <string name="feature_search_cancel">Cancel</string>
 
     <!-- App configuration -->
     <string name="root_manager">Root manager</string>
@@ -448,8 +450,12 @@
     <string name="seed_source_custom">Custom seed</string>
     <string name="setting_palette_style">Palette style</string>
     <string name="setting_color_spec">Color spec</string>
-    <string name="setting_amoled">Pure black (AMOLED)</string>
+    <string name="setting_amoled">Pure black</string>
     <string name="setting_amoled_desc">Force pure black background in dark mode</string>
+
+    <!-- COUI press effect (COUI theme only) -->
+    <string name="coui_md_ripple">MD Ripple press effect</string>
+    <string name="coui_md_ripple_desc">Off uses COUI native press feedback (state layer); on switches to MD3/Android Ripple. COUI theme only</string>
 
     <!-- ===== Nevis: seed diagnostics ===== -->
     <string name="setting_seed_origin">Current seed source</string>
@@ -1097,4 +1103,81 @@
     <string name="fine_curve_dim_scale">Scale</string>
     <string name="fine_curve_dim_rot">Rotation</string>
     <string name="fine_curve_dim_alpha">Opacity</string>
+
+    <!-- Theme color presets (from NevaX) -->
+    <string name="theme_color">Theme color</string>
+    <string name="theme_color_desc">COUI Blue uses a fixed palette; others are generated via Monet; Follow system uses ROM/wallpaper colors</string>
+    <string name="theme_color_coui_blue">COUI Blue</string>
+    <string name="theme_color_blue">Blue</string>
+    <string name="theme_color_green">Green</string>
+    <string name="theme_color_purple">Purple</string>
+    <string name="theme_color_red">Red</string>
+    <string name="theme_color_orange">Orange</string>
+    <string name="theme_color_yellow">Yellow</string>
+    <string name="theme_color_cyan">Cyan</string>
+    <string name="theme_color_follow_system">Follow system</string>
+
+    <!-- HyperOS-style QS panel (self-drawn control center) -->
+    <string name="group_nevisss">Nevisss!</string>
+    <string name="hyperos_qs_panel">HyperOS-style QS Panel</string>
+    <string name="hyperos_qs_panel_desc">Self-drawn control center: 4-column free ordering, layered reveal/sink animation, layout independent of system</string>
+    <string name="hyperos_qs_enable">Enable</string>
+    <string name="hyperos_qs_disable">Disable</string>
+    <string name="hyperos_qs_preview">Animation preview</string>
+    <string name="hyperos_qs_edit">Edit tiles</string>
+    <string name="hyperos_qs_done">Done</string>
+    <string name="hyperos_qs_reset">Reset layout</string>
+    <string name="hyperos_qs_hint">Once the gate switch is enabled, the SystemUI hook takes over. Below is a 4-column preview; long-press and drag tiles to reorder.</string>
+    <string name="hyperos_qs_add_tiles">Add tiles</string>
+    <string name="hyperos_qs_remove">Remove</string>
+    <string name="hyperos_qs_play">Play expand / collapse</string>
+    <string name="hyperos_qs_progress">Expansion</string>
+    <string name="hyperos_qs_brightness">Brightness</string>
+    <string name="hyperos_qs_volume">Volume</string>
+    <string name="hyperos_qs_not_playing">Not playing</string>
+    <string name="hyperos_qs_edit_hint">Long-press and drag to reorder (4-column grid), tap × to remove, tap + below to add. Changes auto-reflow and save independently.</string>
+    <string name="hyperos_qs_tile_style">Tile style</string>
+    <string name="hyperos_qs_tile_style_desc">Choose the tile appearance for the custom control center</string>
+    <string name="hyperos_qs_tile_style_block">Color block</string>
+    <string name="hyperos_qs_tile_style_outline">Outline</string>
+    <string name="hyperos_qs_status_bar">Status bar</string>
+    <string name="hyperos_qs_status_bar_align">Alignment</string>
+    <string name="hyperos_qs_status_bar_align_desc">Choose how status bar icons are aligned in the custom control center</string>
+    <string name="hyperos_qs_status_bar_align_right">Right</string>
+    <string name="hyperos_qs_status_bar_align_center">Center</string>
+    <string name="hyperos_qs_status_bar_align_left">Left</string>
+    <string name="hyperos_qs_status_bar_offset_right">Right margin</string>
+    <string name="hyperos_qs_status_bar_offset_left">Left margin</string>
+    <string name="hyperos_qs_status_bar_offset_desc">Percentage of screen width: 0% at the chosen edge, 100% at the opposite edge</string>
+    <string name="hyperos_qs_status_bar_scale">Size</string>
+    <string name="hyperos_qs_status_bar_scale_desc">Adjust the display size of status bar icons and text</string>
+    <string name="qs_tile_wifi">Wi-Fi</string>
+    <string name="qs_tile_mobile">Mobile data</string>
+    <string name="qs_tile_bluetooth">Bluetooth</string>
+    <string name="qs_tile_flashlight">Flashlight</string>
+    <string name="qs_tile_dnd">Do Not Disturb</string>
+    <string name="qs_tile_auto_brightness">Auto brightness</string>
+    <string name="qs_tile_rotation">Auto-rotate</string>
+    <string name="qs_tile_airplane">Airplane mode</string>
+    <string name="qs_tile_hotspot">Hotspot</string>
+    <string name="qs_tile_battery_saver">Battery saver</string>
+    <string name="qs_tile_screenshot">Screenshot</string>
+    <string name="qs_tile_silent">Silent</string>
+    <string name="qs_tile_dark_mode">Dark mode</string>
+    <string name="qs_tile_eye_comfort">Eye comfort</string>
+    <string name="qs_tile_nfc">NFC</string>
+    <string name="qs_tile_sync">Sync</string>
+
+    <!-- Shade pull-down / collapse animation (unified dropdown entry, skeleton stage) -->
+    <string name="entry_shade_anim">Shade animation</string>
+    <string name="entry_shade_anim_desc">Choose from multiple pull-down &amp; collapse animations</string>
+    <string name="shade_anim_type">Animation type</string>
+    <string name="shade_anim_type_desc">Animation used when pulling down or collapsing the shade</string>
+    <string name="shade_anim_type_default">Default (stock)</string>
+    <string name="shade_anim_type_hyperos">HyperOS (top-right zoom + stagger)</string>
+    <string name="shade_anim_type_spring">Spring (coming soon)</string>
+    <string name="shade_anim_type_ease_out">Ease-out (coming soon)</string>
+    <string name="shade_anim_type_custom">Custom curve (coming soon)</string>
+    <string name="shade_anim_skeleton_hint">HyperOS style: scales from half size anchored at the top-right with row-by-row icon reveal; expand triggers at p&gt;0.5, collapse retraces at p&lt;1. Other types coming soon.</string>
+
 </resources>

@@ -4,16 +4,22 @@
  */
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    // AGP 9.0+ 已内置 Kotlin 支持，org.jetbrains.kotlin.android 不再需要（对齐 NevaX）。
     id("org.jetbrains.kotlin.plugin.compose")
+    alias(libs.plugins.kotlinSerialization)
     id("com.google.devtools.ksp")
 }
 
 android {
     namespace = "com.Nevkythera.OnyxUIEnhance.Nevis"
-    compileSdk = 36
-    // 显式指定 buildToolsVersion，避免 AGP 回落到默认的 35.0.0
-    buildToolsVersion = "36.0.0"
+    // AGP 9 对齐 NevaX：API 37 使用 minor API level，platform 目录为 android-37.0
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 0
+        }
+    }
+    // 显式指定 buildToolsVersion，避免 AGP 回落到默认版本
+    buildToolsVersion = "37.0.0"
 
     defaultConfig {
         applicationId = "com.Nevkythera.OnyxUIEnhance.Nevis"
@@ -59,13 +65,13 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
     }
 
     kotlin {
         compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_21)
         }
     }
 
@@ -85,6 +91,14 @@ android {
         //
         //   只关这一项，其余致命项仍然拦住（abortOnError 保持默认 true）。
         disable += "ExpiredTargetSdkVersion"
+
+        // ★ 必须关掉 `BlockedPrivateApi`：
+        //   4 个转场动画 Hook（Activity/Task/ScreenOn/ScreenOffUnlockAnim）通过反射
+        //   访问 android.view.animation.Animation 的 setHasRoundedCorners /
+        //   mHasRoundedCorners 来开关窗口动画圆角。这是 Xposed hook 系统私有 API 的
+        //   核心功能，运行在 LSPosed 框架内本身就绕过 non-SDK 限制；targetSdk 30
+        //   下 lintVital 将其误报为 fatal。仅豁免此检查，其余致命项仍拦截。
+        disable += "BlockedPrivateApi"
     }
 
     packaging {
@@ -101,25 +115,34 @@ android {
 // ★ 只锁 material3 一项：其余 androidx.compose.* 交给依赖方自己解析
 //   （CSE 里那条注释提到的 miuix 约束在本模块已不存在，miuix-blur 已剔除）。
 configurations.all {
+    // ★ R8 重复类修复：Nevis 已把 MaterialKolor 源码 vendored 到
+    //   app/src/main/java/com/materialkolor（更完整超集：含 material3/ktx 扩展、
+    //   ColorSpec2026，M3E 主题与 QsColorEngine 依赖），而 coui-ui 又传递引入
+    //   com.materialkolor:material-color-utilities-android jar，同包名导致 R8 minify
+    //   阶段 "InternalMaterialKolorApi is defined multiple times"。
+    //   COUI 编译期用它自己的 jar；运行期由同包名、API 兼容的 vendored 源码提供。
+    //   必须在 app 所有 configuration 上排除该 jar（写在 implementation(project) 上的
+    //   exclude 在 KMP android 变体解析时会丢失）。不删 coui-ui 自身声明，否则其编译失败。
+    exclude(group = "com.materialkolor", module = "material-color-utilities-android")
     resolutionStrategy.eachDependency {
-        if (requested.group == "androidx.compose.material3" && requested.name == "material3") {
+        if (requested.group == "androidx.compose.material3" &&
+            (requested.name == "material3" || requested.name == "material3-android")
+        ) {
+            // ★ material3 空壳与 KMP -android 实现变体必须同版本：
+            //   只锁 material3=alpha16 时，其传递的 material3-android 会被解析成 1.4.0 正式版；
+            //   正式版把 MotionScheme.expressive() 改成 internal 的 expressive$material3()，
+            //   而代码按 alpha16 的公开 expressive() 编译 → 运行时 NoSuchMethodError 启动闪退。
+            //   两者都锁 alpha16 使编译/运行签名一致（缓存已含 material3-android 1.4.0-alpha16）。
             useVersion("1.4.0-alpha16")
         }
-        // YukiHook 的 android-bom 会把 androidx.core 拉到 1.19.0（要求 AGP 9.1.0）、
-        // 把 androidx.activity 拉到 1.13.0（其 ComponentActivity 引用 core 1.16+ 才有的
-        // PictureInPictureProvider）。项目钉在 AGP 8.13.0 / Android 11，锁回已长期验证的
-        // core 1.15.0 + activity 1.10.1 组合。
-        if (requested.group == "androidx.core" &&
-            (requested.name == "core" || requested.name == "core-ktx")
-        ) {
-            useVersion("1.15.0")
-        }
-        if (requested.group == "androidx.activity" &&
-            (requested.name == "activity" || requested.name == "activity-ktx" ||
-                requested.name == "activity-compose")
-        ) {
-            useVersion("1.10.1")
-        }
+        // ★ 不对 androidx.activity / androidx.core 做降级锁定。
+        //   迁移到 Navigation3 + navigationevent 1.1.2 后，LocalNavigationEventDispatcherOwner
+        //   走 compositionLocalWithHostDefaultOf 新机制，必须由 activity 1.13.0 的
+        //   ComponentActivity 通过 view tree 注入 dispatcher owner；一旦锁回 activity 1.10.1，
+        //   owner 缺失 → NavDisplay 首帧抛
+        //   "No NavigationEventDispatcher was provided via LocalNavigationEventDispatcherOwner"
+        //   直接闪退（Nevis 0.5.26 启动闪退根因）。对齐 NevaX：activity 走版本目录 1.13.0，
+        //   core 由传递依赖自然解析到 activity 1.13 所需的 1.16.0+。
     }
 }
 
@@ -135,6 +158,7 @@ dependencies {
 
     // LSPosed (libxposed) API 102 —— 仅编译期依赖，运行期由框架注入实现
     compileOnly("io.github.libxposed:api:102.0.0")
+
     //
     // 模块设置界面侧的框架服务桥接：判定「模块是否已激活」
     // （XposedServiceHelper 绑定成功 = 已激活）、读写远程偏好、请求热重载。
@@ -147,11 +171,15 @@ dependencies {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
     }
 
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.0")
+    // androidx.core 交给传递依赖自然解析：activity 1.13.0 需要 core 1.16.0+
+    // （ComponentActivity 引用 PictureInPictureProvider）。不要再钉 1.15.0。
+    // lifecycle 2.11.0（对齐 NevaX）：Nav3 适配层用到 rememberLifecycleOwner（2.10+ 才引入）。
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.0")
     // 首页「作用域完整性检测」回到前台时刷新（LifecycleResumeEffect）
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    // ★ activity 1.13.0（对齐 NevaX）：ComponentActivity 必须通过 view tree 注入
+    //   NavigationEventDispatcherOwner，否则 Navigation3 NavDisplay 首帧闪退。
+    implementation(libs.androidx.activity.compose)
 
     // 应用内语言切换（AppCompatDelegate.setApplicationLocales）
     implementation("androidx.appcompat:appcompat:1.7.1")
@@ -175,6 +203,29 @@ dependencies {
     implementation("com.github.ajalt.colormath:colormath-jvm:3.6.1") {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-stdlib")
     }
+
+    // ===== COUI 2.3.0（vendored KMP 模块，与 NevaX 同源）=====
+    // 双主题 COUI 风格 + 共享元素转场依赖：ThemeController / CouiOverscrollConnection /
+    // absoluteSquircleClip / TopAppBar 等均来自这些模块。
+    implementation(project(":coui-ui"))
+    implementation(project(":coui-preference"))
+    // coui-blur 声明 minSdk 33，但所有 RuntimeShader / RenderEffect 调用都被
+    // `isRuntimeShaderSupported()`（= SDK_INT >= 33）门控；Android 11 上安全降级为
+    // 无模糊，不会调用 API 33 方法。manifest 合并用 tools:overrideLibrary 强合
+    // （见 app/src/main/AndroidManifest.xml，与 NevaX 同源）。保留模块以支撑后续
+    // 共享转场的毛玻璃 / 高光效果。
+    implementation(project(":coui-blur"))
+    implementation(project(":coui-icons"))
+    implementation(project(":coui-squircle"))
+
+    // ===== Navigation3 + navigationevent（C17 共享转场的标准导航底座）=====
+    // 版本由 gradle/libs.versions.toml 统一管理（对齐 NevaX：navigation3 1.1.4 / navigationevent 1.1.2）。
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigationevent)
+    implementation(libs.androidx.navigationevent.compose)
+    implementation(libs.androidx.collection)
+    // Route 用 @Serializable 保证回退栈值类型身份稳定（对齐 NevaX）。
+    implementation(libs.kotlinx.serialization.json)
 
     testImplementation("junit:junit:4.13.2")
 }

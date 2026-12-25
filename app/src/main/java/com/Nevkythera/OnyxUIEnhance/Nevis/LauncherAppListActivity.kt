@@ -7,7 +7,6 @@ import android.content.pm.ApplicationInfo
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.widget.ImageView
-import com.Nevkythera.OnyxUIEnhance.Nevis.PendingScopesActivity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -72,61 +71,20 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/**
- * 「划卡结束进程」的应用列表页（OnyxUI Home 二级页的三级页）。
- *
- * 界面参考网盘 CSE 的 `ScopeActivity`（按应用勾选、\n 分隔持久化、搜索、
- * 已勾选置顶且始终可见、图标按行懒加载 + LruCache），但**骨架仍是 Nevis 自己的**：
- *  - 用 [NevisScaffold] + [NevisPage]（大标题顶栏 + 不透明莫奈色块条），
- *    不复制 CSE 的 `LargeTitlePage` / `AppTheme` / `miuix` 玻璃模糊 ——
- *    后者依赖 RuntimeShader，最低 Android 13，本模块 minSdk=30 用不了；
- *  - 列表走 [NevisPage] 的 `lazyContent` 通道（唯一的滚动容器）。
- *
- * 按设计要求：
- *  - 列表**不显示系统应用**，也**不显示系统桌面**；
- *  - **没有独立的门控开关**：勾选了应用即开启、全部取消即关闭；
- *  - 搜索栏放在应用列表组内（作为组首卡片），**不放 topbar**；
- *  - 不显示列表组名，也不留任何占位。
- */
-class LauncherAppListActivity : ComponentActivity() {
-
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-
-        setContent {
-            NevisScaffold(config = config) {
-                SwipeKillAppListPage(
-                    config = config,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, LauncherAppListActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
-    }
-}
 
 /** 一条应用列表项：不持有 Drawable，图标按行懒加载（见 [AppRow]），避免大列表 OOM。 */
 private data class AppEntry(
     val packageName: String,
     val label: String,
 )
+
+/** 划卡杀进程应用列表页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun SwipeKillAppListScreen(config: ConfigStore, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        SwipeKillAppListPage(config = config, onBack = onBack)
+    }
+}
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -279,8 +237,8 @@ private fun SwipeKillAppListPage(
         onDismiss = { restartMenuVisible = false },
         // 响应式读取 pending 区改动条数：勾选应用后立即反映到重启菜单的启用态。
         pendingCount = config.reactivePendingCount(),
-        onHotReload = { PendingScopesActivity.start(context, hotReload = true) },
-        onRestartScopes = { PendingScopesActivity.start(context, hotReload = false) },
+        onHotReload = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = true) },
+        onRestartScopes = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.startPendingScopes(context, hotReload = false) },
         onReboot = rebootRunner,
     )
 }

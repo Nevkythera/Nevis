@@ -1,5 +1,6 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -12,7 +13,12 @@ import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.BaseWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.m3e.component.LocalSegmentedItemShape
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.couiSwitchColors
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
+import io.github.suqi8.coui.kmp.basic.Switch as CouiSwitch
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
 
 /**
@@ -57,6 +63,39 @@ fun SwitchNavWidget(
         tick()
         onCheckedChange(value)
     }
+
+    // ── COUI 17 分支（对齐 CSE）：CouiCenteredBasicRow + COUI Switch ──
+    // 左侧文字区域 onClick 进二级页；右侧 Switch 独立消费点击（onCheckedChange=null 由 endActions 内点击处理），互不冒泡。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        CouiCenteredBasicRow(
+            modifier = modifier,
+            title = title,
+            summary = description,
+            enabled = enabled,
+            onClick = onClick,
+            endActions = {
+                androidx.compose.foundation.layout.Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                ) {
+                    // 竖线明示左侧区域可点击（对齐 M3E 的 trailingDivider）。
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .size(width = 1.dp, height = 32.dp)
+                            .background(COUITheme.colorScheme.divider),
+                    )
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(12.dp))
+                    CouiSwitch(
+                        checked = checked,
+                        onCheckedChange = { handleCheckedChange(it) },
+                        enabled = enabled,
+                        colors = couiSwitchColors(),
+                    )
+                }
+            },
+        )
+        return
+    }
+
     BaseWidget(
         modifier = modifier,
         title = title,

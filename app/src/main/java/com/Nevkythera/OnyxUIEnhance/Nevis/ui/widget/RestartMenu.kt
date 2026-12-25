@@ -30,6 +30,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.activity.compose.BackHandler
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalCouiOverlayBackdrop
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.couiDialogBackgroundColor
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.rememberCouiDialogBlur
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.overlay.OverlayListDialog
+import io.github.suqi8.coui.kmp.layout.ListDialogItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -83,6 +93,20 @@ fun RestartMenu(
     onRestartScopes: () -> Unit,
     onReboot: () -> Unit,
 ) {
+    // ★ 主题分流：COUI 不做自绘浮层，直接复用官方 OverlayListDialog（一级选项），
+    //   点选后叠加一份新的官方 OverlayDialog（二次确认）。M3E 保留下方自绘浮层。
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        CouiRestartMenu(
+            visible = visible,
+            onDismiss = onDismiss,
+            pendingCount = pendingCount,
+            onHotReload = onHotReload,
+            onRestartScopes = onRestartScopes,
+            onReboot = onReboot,
+        )
+        return
+    }
+
     // 当前所处阶段：选动作（NONE）还是确认（某个具体动作）。
     var pending by remember { mutableStateOf(ACTION_NONE) }
 
@@ -156,17 +180,17 @@ fun RestartMenu(
                         if (stage == ACTION_NONE) {
                             // ── 二级：选择重启对象 ──
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                val hasPending = pendingCount > 0
+                                val scopeActionsEnabled = pendingCount > 0
                                 RestartMenuRow(
                                     iconRes = R.drawable.bolt,
                                     label = stringResource(R.string.hot_reload_scopes),
-                                    enabled = hasPending,
+                                    enabled = scopeActionsEnabled,
                                     onClick = { pending = ACTION_HOT_RELOAD }
                                 )
                                 RestartMenuRow(
                                     iconRes = R.drawable.ic_restart_systemui,
                                     label = stringResource(R.string.restart_scopes),
-                                    enabled = hasPending,
+                                    enabled = scopeActionsEnabled,
                                     onClick = { pending = ACTION_RESTART_SCOPES }
                                 )
                                 RestartMenuRow(
@@ -226,6 +250,117 @@ fun RestartMenu(
                 }
             }
         }
+    }
+}
+
+/**
+ * COUI 主题重启菜单：不做任何自绘浮层，直接复用官方对话框。
+ *
+ * - **一级**：官方 [OverlayListDialog]，三个动作行（热重载 / 重启作用域 / 重启系统），
+ *   启用态随 [pendingCount] 门控；底部官方「取消」按钮。
+ * - **二次确认**：点选某动作后一级关闭，叠加一份新的官方对话框（[NevisDialog] 在 COUI 下
+ *   就是 COUI 官方 OverlayDialog），显示该动作的确认文案 + 取消/确定。
+ * - 两级对话框各自有官方进退场动画与返回键处理，无自绘 Surface / 遮罩 / AnimatedContent。
+ */
+@Composable
+private fun CouiRestartMenu(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    pendingCount: Int,
+    onHotReload: () -> Unit,
+    onRestartScopes: () -> Unit,
+    onReboot: () -> Unit,
+) {
+    // 一级弹窗的显示态：宿主 visible 打开；点选动作或取消后置 false 触发官方退出动画。
+    var listVisible by remember { mutableStateOf(false) }
+    // 当前待确认的动作；ACTION_NONE = 无二次确认框。
+    var pending by remember { mutableStateOf(ACTION_NONE) }
+
+    val backdrop = LocalCouiOverlayBackdrop.current
+    val hasBlur = backdrop != null
+
+    // 宿主打开 → 重置为一级（每次打开都回到选动作阶段）。
+    LaunchedEffect(visible) {
+        if (visible) {
+            pending = ACTION_NONE
+            listVisible = true
+        } else {
+            listVisible = false
+        }
+    }
+
+    val scopeActionsEnabled = pendingCount > 0
+    val items = listOf(
+        ListDialogItem(text = stringResource(R.string.hot_reload_scopes), enabled = scopeActionsEnabled),
+        ListDialogItem(text = stringResource(R.string.restart_scopes), enabled = scopeActionsEnabled),
+        ListDialogItem(text = stringResource(R.string.restart_device), enabled = true),
+    )
+
+    // ── 一级：官方列表对话框 ──
+    OverlayListDialog(
+        show = listVisible,
+        items = items,
+        onItemClick = { index ->
+            // 点选动作：关闭一级，进入二次确认（叠加一份新的 dialog）。
+            pending = when (index) {
+                0 -> ACTION_HOT_RELOAD
+                1 -> ACTION_RESTART_SCOPES
+                else -> ACTION_REBOOT
+            }
+            listVisible = false
+        },
+        title = stringResource(R.string.restart_menu_title),
+        negative = DialogButtonBarAction(text = stringResource(R.string.dialog_cancel)) {
+            listVisible = false
+        },
+        backgroundColor = couiDialogBackgroundColor(hasBlur),
+        backgroundModifier = rememberCouiDialogBlur(backdrop),
+        materialStroke = hasBlur,
+        onDismissRequest = { if (listVisible) listVisible = false },
+        onDismissFinished = {
+            // 一级退出动画结束：若没有进入二次确认阶段，则整菜单关闭。
+            if (!listVisible && pending == ACTION_NONE) onDismiss()
+        },
+    )
+
+    // ── 二次确认：叠加一份新的官方对话框 ──
+    if (pending != ACTION_NONE) {
+        val confirmMessage = stringResource(
+            when (pending) {
+                ACTION_REBOOT -> R.string.reboot_confirm_message
+                ACTION_HOT_RELOAD -> R.string.hot_reload_confirm_message
+                else -> R.string.restart_scopes_confirm_message
+            }
+        )
+        val action = pending
+        NevisDialog(
+            onDismissRequest = {
+                pending = ACTION_NONE
+                onDismiss()
+            },
+            title = stringResource(R.string.restart_menu_title),
+            summary = confirmMessage,
+            negative = NevisDialogButton(
+                text = stringResource(R.string.dialog_cancel),
+                onClick = {
+                    pending = ACTION_NONE
+                    onDismiss()
+                },
+            ),
+            positive = NevisDialogButton(
+                text = stringResource(R.string.dialog_confirm),
+                recommended = true,
+                onClick = {
+                    pending = ACTION_NONE
+                    onDismiss()
+                    when (action) {
+                        ACTION_REBOOT -> onReboot()
+                        ACTION_HOT_RELOAD -> onHotReload()
+                        else -> onRestartScopes()
+                    }
+                },
+            ),
+        )
     }
 }
 

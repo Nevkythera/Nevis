@@ -2,6 +2,9 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -21,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.BarLayoutRuntime
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
+import io.github.suqi8.coui.kmp.basic.FloatingActionButton as CouiFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TopAppBarDefaults
@@ -40,15 +44,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisBars
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.barSurface
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.topBarGradientStops
+import io.github.suqi8.coui.kmp.basic.TopAppBarSearchState
+import io.github.suqi8.coui.kmp.basic.topAppBarSearchContent
+import io.github.suqi8.coui.kmp.basic.topAppBarSearchResults
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -59,25 +76,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.TransformOrigin
-import com.Nevkythera.OnyxUIEnhance.Nevis.MainActivity
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.barSurface
-
-/**
- * 从 Compose 的 [Context] 向上回溯找到宿主 [Activity]。
- * NevisPage 据此判定当前是否处于 MainActivity —— 返回顶部 FAB 只在独立 Activity 显示。
- */
-private tailrec fun Context.findHostActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findHostActivity()
-    else -> null
-}
 
 /**
  * 页面私有「停止」FAB（如「开发人员选项」的 M3E Toast 测试）：在返回顶部 FAB 左侧渲染，
@@ -100,19 +101,21 @@ data class StopFabSpec(
  * | 层 | 作用 | 关系 |
  * |---|---|---|
  * | ① 内容 Column / LazyColumn | 页面主体 | —— |
- * | ② 色块条（[barSurface]） | 滚动后浮出的不透明大色块 | ①的**兄弟**，画在①之后才能盖住它 |
- * | ③ [AppTopBar] 大标题栏 | 纯文字 | ②的**兄弟**，画在②之后 → 标题压在色块之上 |
+ * | ② 渐变底色条 | 滚动后浮出的渐变不透明度底色 | ①的**兄弟**，画在①之后才能盖住它 |
+ * | ③ [AppTopBar] 大标题栏 | 纯文字 | ②的**兄弟**，画在②之后 → 标题压在底色之上 |
  *
- * # ★ 相对 CSE `LargeTitlePage` 的改动：模糊 → 不透明大色块
+ * # ★ 相对 CSE `LargeTitlePage` 的改动：模糊 → 渐变不透明度底色
  *
- * CSE 的 ② 是 miuix 玻璃（记录端 `layerBackdrop` + 采样端 `drawBackdrop`），
- * 那套依赖 RuntimeShader、**最低 Android 13**，本模块 minSdk=30 用不了，已整块删除
- * （见 ui/theme/BarSurface.kt）。
+ * CSE 的 ② 是 miuix 玻璃、COUI 官方是凝光模糊，都依赖 RuntimeShader、**最低 Android 13**，
+ * 本模块 minSdk=30 用不了。官方在无 shader 时会降级成一块不透明纯色大色块；这里不要那块
+ * 死板纯色，而是保留官方有模糊时那张**垂直渐变底色**，并在官方 `GradientBackgroundDrawable`
+ * 形态上加大 alpha 与浓区范围（浅色 1→0.88→0.35→0 / 深色 0.78→0.6→0.22→0），
+ * 顶部浓保住标题、下沿渐隐融入内容，只去掉模糊（见 ui/theme/BarSurface.kt）。
  *
  * 连带删掉的还有那三条"记录端铁律"（兄弟节点 / 垫底 / 订阅 heightOffset）——
  * 它们全是为了喂给模糊采样用的。**没有模糊就不需要记录层**：
  *  - ① 不再挂 `.layerBackdrop`，也不再 `drawWithContent` 订阅 `heightOffset`；
- *  - ② 只是一块 `background(surfaceContainerHigh)`，靠 alpha 淡入即可。
+ *  - ② 只画一层渐变 brush，靠 alpha 淡入即可；渐变 endY 取裁剪后的可见高度。
  *
  * # 为什么不用 Scaffold
  *
@@ -149,8 +152,17 @@ fun NevisPage(
     onRestartClick: () -> Unit = {},
     isMoreAvailable: Boolean = false,
     moreMenuContent: @Composable ColumnScope.() -> Unit = {},
+    /** 是否在顶栏显示「界面风格」切换入口（仅主页开启）。 */
+    showThemeSwitch: Boolean = false,
     /** 顶栏下沿的附加区域（**吸顶**，不随内容滚动），如分段按钮 / 搜索栏。 */
     barArea: (@Composable () -> Unit)? = null,
+    /**
+     * COUI in-place 搜索态（对齐 NevaX）。非 null 时：普通内容随搜索进入淡出，
+     * [searchResultContent] 淡入并上浮；顶栏标题/图标同步让位。M3E 传 null。
+     */
+    couiSearchState: TopAppBarSearchState? = null,
+    /** 搜索结果层（与 [couiSearchState] 配套），在搜索激活时取代普通内容显示。 */
+    searchResultContent: (@Composable () -> Unit)? = null,
     /**
      * 需要高光定位的配置键（来自重启确认页「具体改动」清单跳转 extra）。
      * 非空时页面会先**滚动定位**到对应卡片、定位完成后再播放两下高光闪烁。
@@ -180,52 +192,105 @@ fun NevisPage(
      */
     stopFab: StopFabSpec? = null,
     overlay: @Composable BoxScope.() -> Unit = {},
-    /**
-     * 三页常驻复位信号（MainScreen 的分页容器专用）：本页重新成为停留页时外部递增此值，
-     * [NevisPage] 收到变化后把滚动位置 + 顶栏折叠态一并复位到「展开态顶端」。
-     * 默认 0 = 不启用复位（独立 Activity 里的页面本就是全新组合，无需复位）。
-     *
-     * ★ 为什么需要它：v299 起三页常驻（不再用 key 销毁重建）以消除切页卡顿，常驻页切走时
-     *   会保留旧的滚动位置与折叠态，切回必须显式复位。v296 曾做类似复位但**只复位了
-     *   scrollState、漏了 scrollBehavior.state.heightOffset**，导致 NestedScrollConnection
-     *   内部状态脱钩、顶栏卡在折叠态而失败；这里两者一起复位 —— material3 1.4.0-alpha16
-     *   里 state 是唯一真源（collapseBar 已实证直接改 heightOffset 有效），归零即可。
-     */
-    pageResetSignal: Int = 0,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // ★ 滚动状态一律普通 remember（非 saveable）：避免 Activity 重建（切语言等）后两份旧值
-    //   异步恢复导致 collapsedFraction 与列表滚动脱钩。三页常驻下的切页复位改由下方
-    //   pageResetSignal 的 LaunchedEffect 完成（v299；v298 的 key 整页销毁已移除以消除卡顿）。
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-        remember { TopAppBarState(0f, 0f, 0f) }
-    )
-    val scrollState = remember { ScrollState(0) }
-    val lazyListState = rememberLazyListState()
-
-    // ★ 三页常驻复位：本页重新成为停留页（pageResetSignal 变化且非 0）时，把滚动位置与
-    //   顶栏折叠态一起复位到展开顶端。滚动与 heightOffset/contentOffset 必须同时复位 ——
-    //   只复位其一正是 v296 失败的根因。先 scroll 再归零 state，程序化滚动不进 nestedScroll
-    //   手势链，故归零后的 state 不会被回滚。
-    LaunchedEffect(pageResetSignal) {
-        if (pageResetSignal == 0) return@LaunchedEffect // 首次组合本就在顶端，无需复位
-        if (lazyContent != null) lazyListState.scrollToItem(0) else scrollState.scrollTo(0)
-        scrollBehavior.state.heightOffset = 0f
-        scrollBehavior.state.contentOffset = 0f
-    }
-
+    //   异步恢复导致 collapsedFraction 与列表滚动脱钩。
+    //   ★ v300 对齐 CSE 最新版（c299bb9）：三页常驻、切页不做任何复位。页面切走保留原状、
+    //   切回保持原样，栏体折叠态与滚动位置、色块 alpha 全程同源 —— 旧的 pageResetSignal
+    //   在切页时把 scrollTo(0) 与 heightOffset=0 分帧归零，正是「顶栏错位 + 色块脱钩」根因，
+    //   已整体移除。barArea / 高光跳转等处的程序化折叠（collapseBar）不受影响。
     val density = LocalDensity.current
     val statusBarPx = WindowInsets.statusBars.getTop(density)
+    val isCoui = LocalAppUiStyle.current == AppUiStyle.COUI
 
-    // ★ 栏高取 [BarMetrics]（48 / 96dp），**不用**框架的 64 / 152dp：
-    //   AppTopBar 的 TwoRowsTopAppBarOverride 内部用的也是同一份常量，
-    //   两者必须一致，否则内容顶部留白与栏体实际高度对不上。
+    // ★ 折叠/展开高度按主题 token（对齐 CSE LargeTitlePage）：
+    //   COUI 用官方 TopAppBarDefaults（CollapsedHeight / ExpandedHeight），与 CouiMarqueeTopBar
+    //   的官方几何一致；M3E 沿用 [BarMetrics]，与 SingleSlidingTitleOverride 一致。两者都含 statusBar。
     val collapsedBarHeight = with(density) {
-        (BarMetrics.collapsedBarHeight.toPx() + statusBarPx).toDp()
+        val base = if (isCoui)
+            io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.CollapsedHeight
+        else BarMetrics.collapsedBarHeight
+        (base.toPx() + statusBarPx).toDp()
     }
     val expandedBarHeight = with(density) {
-        (BarMetrics.expandedBarHeight.toPx() + statusBarPx).toDp()
+        val base = if (isCoui)
+            io.github.suqi8.coui.kmp.basic.TopAppBarDefaults.ExpandedHeight
+        else BarMetrics.expandedBarHeight
+        (base.toPx() + statusBarPx).toDp()
     }
+    // heightOffset 为负值：折叠量 = -(展开高 - 折叠高)。
+    val collapsedOffsetPx = with(density) { (collapsedBarHeight - expandedBarHeight).toPx() }
+
+    // ★ 滚动行为按主题分流（对齐 CSE）：
+    //  · COUI：官方 COUIScrollBehavior，栏体在 measure 阶段读 displayedHeightOffset（临界阻尼弹簧）。
+    //    本页所有跟随位移（内容 / 色块 / barArea）必须读同一个值，才能与官方栏体逐帧同步、不脱钩。
+    //  · M3E ：原 exitUntilCollapsedScrollBehavior，0 改动。
+    // 两套 state 都普通 remember 自建（不用 saveable），避免切语言重建后旧值异步恢复脱钩。
+    // ★ 初始 heightOffset = 0f（展开态）：第二个参数原为 collapsedOffsetPx（负值=折叠），
+    //   导致 COUI 主题下所有页面一进来大标题就是折叠的。改为 0 让 topbar 默认展开，
+    //   与 M3E 的 TopAppBarState(0f,0f,0f) 口径一致；heightOffsetLimit 仍为折叠下限，
+    //   滚动时照常折叠。
+    val couiBarState = remember {
+        io.github.suqi8.coui.kmp.basic.TopAppBarState(collapsedOffsetPx, 0f, 0f)
+    }
+    // canScroll lambda 必须跨重组稳定：否则 COUIScrollBehavior 工厂内 remember 失配重建，
+    // follower 协程取消 → displayedHeightOffset 跳回裸 heightOffset → 顶栏 / 内容抽搐（CSE 踩坑）。
+    val couiCanScroll: () -> Boolean = remember { { true } }
+    val couiScrollBehavior = io.github.suqi8.coui.kmp.basic.COUIScrollBehavior(
+        state = couiBarState, canScroll = couiCanScroll
+    )
+    val m3eBarState = remember { TopAppBarState(0f, 0f, 0f) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(m3eBarState)
+
+    // 统一滚动连接：COUI 读弹簧跟随值 displayedHeightOffset，M3E 读 heightOffset。
+    val scrollConnection = if (isCoui) couiScrollBehavior.nestedScrollConnection
+                           else scrollBehavior.nestedScrollConnection
+
+    // ★ 容器滚动 → 悬浮底栏显隐（对齐 CSE）：观察用户滚动消耗的纵向增量，只上报不消费
+    //   （返回 Offset.Zero），与顶栏 scrollConnection 并存。上报器由 MainScreen 经
+    //   LocalNavBarScrollReporter 注入（指向 NavBarAutoHideState.onScroll）；未接入的
+    //   二级 Activity 用默认空实现，零影响。lambda 键 remember 保证切页重建后仍指同一上报器。
+    val navBarScrollReporter = LocalNavBarScrollReporter.current
+    val navBarObserveConnection = remember(navBarScrollReporter) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) {
+                    navBarScrollReporter(consumed.y)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val barOffset: () -> Float = if (isCoui) { { couiBarState.displayedHeightOffset } }
+                                 else { { m3eBarState.heightOffset } }
+    // COUI 顶栏背景不透明度 —— 读栏体弹簧跟随值 displayedHeightOffset / 折叠总距离，
+    // 与展开/收起进度同源连续；不用官方 glowScrollOffsetPx（它在 heightOffset==0 时
+    // 切到 contentOffset，弹簧起停瞬间数值跳变 → 色块某一时刻突然显示/消失）。
+    // M3E 不走此值，② 层原样恢复 0.4.75 备份的 collapsedFraction 写法。
+    val collapseDistancePx = (-collapsedOffsetPx).coerceAtLeast(1f)
+    val barSurfaceAlpha: () -> Float =
+        { (kotlin.math.abs(barOffset()) / collapseDistancePx).coerceIn(0f, 1f) }
+    // 程序化折叠：高光跳转后把当前主题的顶栏动画到折叠下限（COUI 折叠 couiBarState，M3E 折叠 m3eBarState）。
+    val collapseTopBar: suspend () -> Unit = {
+        val limit = if (isCoui) couiBarState.heightOffsetLimit else m3eBarState.heightOffsetLimit
+        if (limit < 0f) {
+            val anim = Animatable(if (isCoui) couiBarState.heightOffset else m3eBarState.heightOffset)
+            runCatching {
+                anim.animateTo(limit, tween(durationMillis = 220))
+                if (isCoui) couiBarState.heightOffset = anim.value else m3eBarState.heightOffset = anim.value
+            }
+            if (isCoui) couiBarState.heightOffset = limit else m3eBarState.heightOffset = limit
+        }
+    }
+
+    val scrollState = remember { ScrollState(0) }
+    val lazyListState = rememberLazyListState()
 
     var barAreaHeightPx by remember { mutableStateOf(0f) }
     val barAreaHeight = with(density) { barAreaHeightPx.toDp() }
@@ -255,7 +320,7 @@ fun NevisPage(
             // 懒列表（LazyColumn）暂不支持滚动定位，等组合落地后直接高光 + 折叠顶栏。
             if (lazyContent != null) {
                 delay(120)
-                collapseBar(scrollBehavior)
+                collapseTopBar()
                 highlightCoordinator.flashKey = targetKey
                 return@LaunchedEffect
             }
@@ -274,7 +339,7 @@ fun NevisPage(
             //   背景色块（alpha 由 collapsedFraction 驱动）不淡入。这正是「跳转后顶栏背景
             //   不显示」的根因。这里显式把 heightOffset 动画到其下限，保证跳转后顶栏立即
             //   收起 + 背景显示，无需手动滑动。
-            collapseBar(scrollBehavior)
+            collapseTopBar()
             if (pos != null) {
                 // ★★★ 定位被顶栏挡住的根因与修复：
                 //   卡片上报的 pos 来自 onGloballyPositioned → localToRoot，是**布局坐标**，
@@ -293,12 +358,9 @@ fun NevisPage(
                 //   另：旧的 `max(desired, collapseDistPx)` 下限已删除 —— 它当初用来"逼出"折叠、
                 //   让色块淡入；现由上面的 collapseBar 显式折叠驱动，不再依赖滚动距离。
                 //   若保留，命中靠顶卡片时会把滚动量顶到 collapseDistPx、反而又把卡片推上去被挡。
-                // LaunchedEffect 非组合上下文：用纯函数按当前布局模式取值。
-                // 开关语义已反转为「紧凑布局」（默认开）：标准档 = 紧凑关闭，故取反。
-                val std = !BarLayoutRuntime.useCompact.value
-                val collapseDistPx = with(density) {
-                    (BarMetrics.expanded(std) - BarMetrics.collapsed(std)).toPx()
-                }
+                // 折叠距离按当前主题 token（COUI 官方几何 / M3E BarMetrics）算好的 collapsedOffsetPx 取负，
+                // 与 collapseTopBar 动画到的下限严格一致，避免 COUI 下定位落点被顶栏盖住。
+                val collapseDistPx = -collapsedOffsetPx
                 val desired = pos + scrollState.value - topInsetPx() - marginPx - collapseDistPx
                 val target = desired.coerceAtLeast(0f).toInt()
                 if (scrollState.value != target) scrollState.animateScrollTo(target)
@@ -311,21 +373,26 @@ fun NevisPage(
             modifier = Modifier
                 .fillMaxSize()
                 .background(pageBackgroundColor)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .nestedScroll(scrollConnection)
+                // ★ 底栏显隐观察：仅监听用户滚动增量，不消费事件（对齐 CSE）。
+                .nestedScroll(navBarObserveConnection)
         ) {
         // 〇 背景装饰层（关于页双图形等）：落在页面底色之上、内容卡片之下，
         //   随本页滚动状态做视差 / 淡出。绘制在 ① 之前，不截获点击。
         backgroundContent(scrollState)
 
-        // ① 页面内容（填满屏幕）。
+        // ① 页面内容（填满屏幕）。搜索激活时随搜索态淡出（对齐 NevaX / COUI 17）。
+        val contentSearchModifier =
+            if (couiSearchState != null) Modifier.topAppBarSearchContent(couiSearchState) else Modifier
         if (lazyContent != null) {
             LazyColumn(
                 modifier = Modifier
-                    .fillMaxSize(),
+                    .fillMaxSize()
+                    .then(contentSearchModifier),
                 state = lazyListState,
                 contentPadding = PaddingValues(
                     top = expandedBarHeight + barAreaHeight +
-                        with(density) { scrollBehavior.state.heightOffset.toDp() } +
+                        with(density) { barOffset().toDp() } +
                         lazyContentPadding.calculateTopPadding(),
                     bottom = 16.dp + bottomSpacer +
                         lazyContentPadding.calculateBottomPadding()
@@ -337,55 +404,123 @@ fun NevisPage(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(contentSearchModifier)
                     .verticalScroll(scrollState)
                     .padding(top = expandedBarHeight + barAreaHeight, bottom = 16.dp + bottomSpacer)
-                    // ★ 内容跟栏体一起上移：栏体收缩量就是 heightOffset。
-                    .graphicsLayer { translationY = scrollBehavior.state.heightOffset }
+                    // ★ 内容跟栏体一起上移：栏体收缩量就是 barOffset（COUI 为弹簧值）。
+                    .graphicsLayer { translationY = barOffset() }
             ) {
                 content()
             }
         }
 
-        // ② 采样端 → 现在是**不透明大色块**。必须是 ① 的兄弟、且排在 ① 之后。
-        //
+        // ①′ 搜索结果层：搜索激活时淡入 + 上浮，覆盖在普通内容之上（对齐 NevaX）。
+        //    结果列表自行管理滚动与顶部留白（胶囊已上浮到状态栏下方）。
+        if (couiSearchState != null && searchResultContent != null && couiSearchState.isResultsVisible) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .topAppBarSearchResults(couiSearchState)
+            ) {
+                searchResultContent()
+            }
+        }
+
+        // ② 采样端 → 折叠后浮出的底色，必须是 ① 的兄弟、且排在 ① 之后。
+        //   · M3E：原样恢复 0.4.75 备份写法 —— drawWithContent 门槛 + graphicsLayer alpha
+        //     + barSurface(barColor)，alpha 只读 collapsedFraction，与栏体折叠严格同源。
+        //   · COUI：加浓后的自定义渐变 stops（基于官方 TopAppBarGlow 形态）+
+        //     与栏体同源的连续折叠进度 alpha，在绘制阶段直接乘进颜色（不依赖独立 graphicsLayer 订阅）。
         //   · Box 高度取最大展开量（expandedBarHeight + barAreaHeight）；
-        //   · 绘制阶段用 clipRect 把下沿裁到「当前栏体高度 + barArea 高度」，
-        //     与 ③′（barArea）的下沿逐帧对齐；
-        //   · alpha 口径 = collapsedFraction：展开态一个像素都不画（透出页面底色），
-        //     随栏体折叠同步淡入，折叠到底拉满。
+        //     绘制阶段用 clipRect 把下沿裁到「当前栏体高度 + barArea 高度」，
+        //     与 ③′（barArea）的下沿逐帧对齐。
+        if (isCoui) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(
+                        if (barArea != null) expandedBarHeight + barAreaHeight
+                        else collapsedBarHeight
+                    )
+                    .drawWithContent {
+                        val alpha = barSurfaceAlpha()
+                        if (alpha > 0f) {
+                            val visibleBottom = if (barArea != null) {
+                                (size.height + barOffset()).coerceIn(0f, size.height)
+                            } else {
+                                size.height
+                            }
+                            if (visibleBottom > 0f) {
+                                clipRect(0f, 0f, size.width, visibleBottom) {
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            *topBarGradientStops(barColor, alpha),
+                                            startY = 0f,
+                                            endY = visibleBottom,
+                                        ),
+                                        size = Size(size.width, visibleBottom),
+                                    )
+                                }
+                            }
+                        }
+                    }
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(
+                        if (barArea != null) expandedBarHeight + barAreaHeight
+                        else collapsedBarHeight
+                    )
+                    .drawWithContent {
+                        if (m3eBarState.collapsedFraction > 0f) {
+                            if (barArea != null) {
+                                val bottom = (size.height + barOffset()).coerceIn(0f, size.height)
+                                clipRect(0f, 0f, size.width, bottom) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            } else {
+                                drawContent()
+                            }
+                        }
+                    }
+                    .graphicsLayer {
+                        // ★ 与 0.4.75 备份一致：不透明度跟随折叠度，手抚/程序化折叠每帧同源。
+                        alpha = m3eBarState.collapsedFraction.coerceIn(0f, 1f)
+                    }
+                    .barSurface(barColor)
+            )
+        }
+
+        // ③ 透明点击拦截层（对齐 CSE LargeTitlePage）：覆盖当前顶栏（含 barArea）实际占用的
+        //   区域，仅消费「点按」、不消费拖拽/滚动 —— 既防止透过全透明/收起态顶栏误触下方卡片，
+        //   又不阻断从顶栏区发起的滚动（拖拽下传到内容层触发栏体折叠）。
+        //   高度随折叠度动态收缩：展开 = expandedBarHeight + barAreaHeight，
+        //   收起 = collapsedBarHeight + barAreaHeight；与 ③′ barArea、② 底色下沿同源读数。
+        //   COUI 分支此前完全没有这层（CouiMarqueeTopBar 是纯 Layout），收起态点击会穿透，
+        //   这正是要修的问题；M3E 分支 AppTopBar 内部虽有一层 tap 拦截，这里统一补齐、
+        //   两层都只消费点按互不冲突。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(
-                    if (barArea != null) expandedBarHeight + barAreaHeight
-                    else collapsedBarHeight
+                    (expandedBarHeight + barAreaHeight + with(density) { barOffset().toDp() })
+                        .coerceIn(
+                            collapsedBarHeight + barAreaHeight,
+                            expandedBarHeight + barAreaHeight,
+                        )
                 )
-                .drawWithContent {
-                    if (scrollBehavior.state.collapsedFraction > 0f) {
-                        if (barArea != null) {
-                            val bottom = (size.height + scrollBehavior.state.heightOffset)
-                                .coerceIn(0f, size.height)
-                            clipRect(0f, 0f, size.width, bottom) {
-                                this@drawWithContent.drawContent()
-                            }
-                        } else {
-                            drawContent()
-                        }
-                    }
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { /* 仅消费点按，阻止穿透到下方卡片 */ })
                 }
-                .graphicsLayer {
-                    // ★ 不透明度过渡跟随折叠度（而非独立动画）：展开态 0、折叠到底拉满。
-                    //   手抚/程序化折叠的每一帧都直接读 collapsedFraction，色块淡入与栏体同步。
-                    alpha = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
-                }
-                // ★ 不透明大色块（无模糊）：折叠态浮出、纯莫奈取色 barColor。
-                .barSurface(barColor)
         )
 
         // ③ 大标题栏：栏体全透明，底色由 ② 负责（必须 fillMaxWidth）。
         AppTopBar(
             title = title,
             scrollBehavior = scrollBehavior,
+            couiScrollBehavior = couiScrollBehavior,
             modifier = Modifier.fillMaxWidth(),
             isHomePage = isHomePage,
             isBackAvailable = isBackAvailable,
@@ -394,7 +529,9 @@ fun NevisPage(
             restartEnabled = restartEnabled,
             onRestartClick = onRestartClick,
             isMoreAvailable = isMoreAvailable,
-            moreMenuContent = moreMenuContent
+            moreMenuContent = moreMenuContent,
+            showThemeSwitch = showThemeSwitch,
+            couiSearchState = couiSearchState,
         )
 
         // ③′ 顶栏下沿附加区（吸顶，随栏体收缩一起上移）。
@@ -409,22 +546,37 @@ fun NevisPage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = expandedBarHeight)
-                    .graphicsLayer { translationY = scrollBehavior.state.heightOffset }
+                    .graphicsLayer {
+                        // ★ COUI in-place 搜索：胶囊从标题下方升到状态栏正下方（对齐 COUI 官方
+                        //   TopAppBar 的 contentTop = barHeight*(1-searchProgress)）。
+                        // ★ 修复「折叠态点搜索栏，胶囊跑到屏幕外」：
+                        //   旧式 translationY = barOffset() - risePx 在展开态正确（barOffset=0），
+                        //   但折叠态 barOffset 已是负值，再叠加 risePx 会双重上移，把胶囊推到
+                        //   状态栏上方屏幕外。搜索态的目标应是「状态栏正下方」这一个**绝对位置**，
+                        //   与当前折叠量无关。故在「静止跟随位 barOffset()」与「固定搜索位 targetY」
+                        //   之间按 searchProgress 插值：搜索激活时完全脱离 barOffset。
+                        //   M3E 不传 couiSearchState → progress=0，lerp 结果=barOffset，行为不变。
+                        val restY = barOffset()
+                        val targetY = if (couiSearchState != null) {
+                            statusBarPx - with(density) { expandedBarHeight.toPx() }
+                        } else restY
+                        val p = couiSearchState?.progress ?: 0f
+                        translationY = restY + (targetY - restY) * p
+                    }
                     .onSizeChanged { barAreaHeightPx = it.height.toFloat() }
             ) {
                 barArea()
             }
         }
 
-        // ④ 返回顶部 FAB：**只在独立 Activity 显示，MainActivity 一律不显示**。
-        //   MainActivity 承载「首页/功能/关于」三页常驻容器，滚动复位另有机制；
-        //   设计要求 FAB 不出现在 MainActivity，仅其它二级/三级 Activity 中出现。
-        //   注意不能用 !isHomePage 判断——功能页/关于页 isHomePage 也是 false 但仍属 MainActivity。
-        //   ★ 受「显示返回顶部 FAB」开关控制（默认开）：读进程级 BarLayoutRuntime 状态，
-        //     拨动开关后立即重组；MainActivity 一律不显示不受此开关影响。
-        val hostActivity = LocalContext.current.findHostActivity()
-        val showBackToTopFab = hostActivity != null && hostActivity !is MainActivity &&
-            BarLayoutRuntime.showBackToTopFab.value
+        // ④ 返回顶部 FAB：受「显示返回顶部 FAB」开关控制（默认开），读进程级
+        //   BarLayoutRuntime 状态，拨动开关后立即重组。
+        //   ★ 单 Activity 迁移修复：旧逻辑用 `hostActivity !is MainActivity` 判断
+        //     （多 Activity 时代 FAB 只在独立二级 Activity 显示、MainActivity 一律不显示）。
+        //     迁移后所有页面（含二级页）都跑在 MainActivity，该判断恒为 false →
+        //     整个 FAB 区块 gate 关闭 → 返回顶部/应用/撤销 FAB 全部不显示。
+        //     现改用页面参数 [isHomePage] 区分：主页仍不显示 FAB，其余页按开关显示。
+        val showBackToTopFab = !isHomePage && BarLayoutRuntime.showBackToTopFab.value
         // 整个 FAB 区块不成立时（如 MainActivity 无返回顶部 / 无 stopFab），上报 false，
         // 避免沿用上一页遗留的 true 让 toast 一直悬空。区块成立时交由区块内 LaunchedEffect 精报。
         LaunchedEffect(showBackToTopFab || stopFab != null) {
@@ -447,6 +599,12 @@ fun NevisPage(
             // ★ FAB 方向感知：手指上滑（继续向下浏览）隐藏，手指下滑（往回看）显示。
             //   只在本 FAB 可见范围内启动滚动监听，避免无谓协程。
             var fabShowByDirection by remember { mutableStateOf(true) }
+            // 本 FAB 的 interactionSource：按压期间冻结方向感知，避免拖拽中列表滚动把 FAB 隐藏。
+            //   ★ 不额外叠加 pointerInput 监听 —— 那会打乱官方 FAB 的 clickable tap 序列
+            //     （上一轮「松手误触点击」的根因）。enabled 恒定后，即便 Press 被 touch-slop
+            //     取消，pointerInput(enabled) 也不会被 dispose，橡皮筋仍完整。
+            val topFabInteraction = remember { MutableInteractionSource() }
+            val topFabPressed by topFabInteraction.collectIsPressedAsState()
             LaunchedEffect(lazyContent != null) {
                 // 统一滚动位置标尺：LazyColumn 用「首项索引 × 大常数 + 项内偏移」，普通 Column 用 value。
                 fun scrollPos(): Long = if (lazyContent != null) {
@@ -457,6 +615,12 @@ fun NevisPage(
                 }
                 var lastPos: Long? = null
                 snapshotFlow { scrollPos() }.collect { pos ->
+                    // 按住 FAB 期间只推进基准、不改方向，避免拖拽中 FAB 被滚动方向隐藏。
+                    //   enabled 恒定后，即便 Press 被 touch-slop 取消，橡皮筋也不会被掐断。
+                    if (topFabPressed) {
+                        lastPos = pos
+                        return@collect
+                    }
                     val prev = lastPos
                     lastPos = pos
                     if (prev != null) {
@@ -469,6 +633,7 @@ fun NevisPage(
             }
             // ★ 显隐最终条件：受开关约束 + 滚过阈值 + 方向感知。
             //   （stopFab 单独存在时 gate 被打开，但返回顶部 FAB 仍受自身开关控制）
+            //   只用于显隐 alpha/scale，不参与 enabled —— enabled 恒定（见 FAB 调用处）。
             val showTopFab = showBackToTopFab && scrolledDown && fabShowByDirection
 
             // ★ 实时上报「当前页面是否有任一 FAB 实际可见」给全局 toast overlay（进程级状态）。
@@ -543,69 +708,135 @@ fun NevisPage(
             // 私有停止 FAB（×）：常驻组合，显隐由 stopAppear 进度驱动，位于返回顶部 FAB 左侧。
             //   「M3E Toast 测试」播放期间显示，点击终止播放；动画与其余 FAB 完全同款。
             if (stopFab != null) {
-                FloatingActionButton(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 16.dp, bottom = 16.dp)
-                        .graphicsLayer {
-                            val p = stopAppear.value
-                            alpha = p
-                            scaleX = p
-                            scaleY = p
-                            transformOrigin = TransformOrigin.Center
-                            translationX = stopOffsetX.value.toPx()
-                        },
-                    onClick = stopFab.onClick,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.close),
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-
-            // 返回顶部 FAB：常驻组合，显隐由 topAppear 进度驱动，占据最右槽位（offset 0）。
-            val fabContentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            FloatingActionButton(
-                modifier = Modifier
+                val stopModifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 16.dp)
+                    // ★ bottom 加入 bottomSpacer（底栏高度）：FAB 浮在悬浮导航栏之上，
+                    //   不与导航栏重合（用户报「FAB 与导航栏重合」）。
+                    .padding(end = 16.dp, bottom = 16.dp + bottomSpacer)
                     .graphicsLayer {
-                        val p = topAppear.value
+                        val p = stopAppear.value
                         alpha = p
                         scaleX = p
                         scaleY = p
                         transformOrigin = TransformOrigin.Center
-                    },
-                onClick = {
-                    fabScope.launch {
-                        if (lazyContent != null) lazyListState.animateScrollToItem(0)
-                        else scrollState.animateScrollTo(0)
+                        translationX = stopOffsetX.value.toPx()
                     }
-                },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = fabContentColor,
-            ) {
-                // 向上箭头（自绘，避免引入 material-icons 依赖）。
+                if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+                    // COUI：官方 FAB（ColorOS 17 形状/弹簧/色板），危险停止态用 error 容器色。
+                    // ★ material=false + shadowElevation=0：Nevis 未提供 LocalMaterialBackdrop，
+                    //   且 Android 11 无 runtime shader，官方材质层 / Oplus 阴影会绘制异常导致
+                    //   FAB 不可见。关掉特效后退化为官方形状+官方色板的纯绘制，稳定可见。
+                    // ★ 直接用官方 FAB + 真实 onClick：官方 clickable 保点击有效、couiTouchMotion
+                    //   保橡皮筋跟手。旧的 CouiFabWithBoundsClick 自定义包装从实现起就是坏的
+                    //   （点击无反应 + 丢橡皮筋），已整体推翻删除。
+                    CouiFloatingActionButton(
+                        modifier = stopModifier,
+                        onClick = stopFab.onClick,
+                        // ★★★ 同返回顶部 FAB：显隐/命中交给官方 visible —— 隐藏时 interactive=false
+                        //   且动画结束后真正退出组合、不再参与命中。只用外部 graphicsLayer 的
+                        //   alpha/scale 会让隐藏态 FAB 常驻组合、盖住同槽位的下层 FAB 抢点击/拖拽。
+                        visible = stopFab.visible,
+                        enabled = true,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        material = false,
+                        shadowElevation = 0.dp,
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.close),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                            // ★ COUI FAB 提供 COUI LocalContentColor，M3 Icon 读 M3 的，
+                            //   跨体系不互通 → 显式 tint 到 contentColor。
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                } else {
+                    FloatingActionButton(
+                        modifier = stopModifier,
+                        onClick = stopFab.onClick,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.close),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+
+            // 返回顶部 FAB：常驻组合，显隐由 topAppear 进度驱动，占据最右槽位（offset 0）。
+            val topFabModifier = Modifier
+                .align(Alignment.BottomEnd)
+                // ★ bottom 加入 bottomSpacer（底栏高度）：FAB 浮在悬浮导航栏之上，
+                //   不与导航栏重合（用户报「FAB 与导航栏重合」）。
+                .padding(end = 16.dp, bottom = 16.dp + bottomSpacer)
+                .graphicsLayer {
+                    val p = topAppear.value
+                    alpha = p
+                    scaleX = p
+                    scaleY = p
+                    transformOrigin = TransformOrigin.Center
+                }
+            val onTopClick: () -> Unit = {
+                fabScope.launch {
+                    if (lazyContent != null) lazyListState.animateScrollToItem(0)
+                    else scrollState.animateScrollTo(0)
+                }
+            }
+            // 向上箭头（自绘，避免引入 material-icons 依赖）；颜色随 FAB 的 contentColor。
+            fun topArrow(tint: Color): @Composable () -> Unit = {
                 androidx.compose.foundation.Canvas(modifier = Modifier.size(24.dp)) {
-                    val c = fabContentColor
                     val w = size.width
                     val h = size.height
                     val stroke = androidx.compose.ui.graphics.StrokeCap.Round
                     val sw = 2.5.dp.toPx()
-                    // 竖杆
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w / 2, h * 0.78f),
+                    drawLine(tint, androidx.compose.ui.geometry.Offset(w / 2, h * 0.78f),
                         androidx.compose.ui.geometry.Offset(w / 2, h * 0.22f), sw, stroke)
-                    // 左斜边
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w / 2, h * 0.22f),
+                    drawLine(tint, androidx.compose.ui.geometry.Offset(w / 2, h * 0.22f),
                         androidx.compose.ui.geometry.Offset(w * 0.26f, h * 0.48f), sw, stroke)
-                    // 右斜边
-                    drawLine(c, androidx.compose.ui.geometry.Offset(w / 2, h * 0.22f),
+                    drawLine(tint, androidx.compose.ui.geometry.Offset(w / 2, h * 0.22f),
                         androidx.compose.ui.geometry.Offset(w * 0.74f, h * 0.48f), sw, stroke)
                 }
+            }
+            if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+                // COUI：官方 FAB，用官方默认主色板（primary/onPrimary）。
+                // ★ 同停止 FAB：关掉材质层 / Oplus 阴影特效，保证在无 backdrop / 无 shader 环境可见。
+                // ★ 直接用官方 FAB + 真实 onTopClick：官方 clickable 保点击有效、couiTouchMotion
+                //   保橡皮筋跟手。旧的 CouiFabWithBoundsClick 自定义包装从实现起就是坏的
+                //   （点击无反应 + 丢橡皮筋），已整体推翻删除。
+                CouiFloatingActionButton(
+                    modifier = topFabModifier,
+                    onClick = onTopClick,
+                    // ★★★ 显隐/命中一律交给官方 visible 参数（此前完全没用，是全部问题的根因）：
+                    //   官方 FAB 在 visible=false 时 interactive=false，且隐藏动画一结束就
+                    //   `if (!visible && gone) return` 真正退出组合、不再参与命中测试。
+                    //   旧方案只靠外部 graphicsLayer 的 alpha/scale 显隐，隐藏态 FAB 常驻组合；
+                    //   又曾把 enabled 改成恒 true → 隐藏的返回顶部 FAB 一直 interactive，
+                    //   在最右槽位（translationX=0）盖住后绘制的应用 FAB，抢走点击/拖拽/造成穿透。
+                    //   这正是「首次出现应用 FAB 点击无反应+穿透，滚动调出返回顶部 FAB 后全好」的根因。
+                    visible = showTopFab,
+                    // enabled 恒 true：fillColor 恒 containerColor（取色不丢），pointerInput(enabled)
+                    // 不因滚动/方向翻转而 dispose（橡皮筋不被掐断）。交互由 visible 全权控制。
+                    enabled = true,
+                    // ★ 用本 FAB 的 interactionSource 感知按压，供方向感知协程在拖拽期间冻结判定。
+                    interactionSource = topFabInteraction,
+                    containerColor = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.primary,
+                    contentColor = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.onPrimary,
+                    material = false,
+                    shadowElevation = 0.dp,
+                ) { topArrow(io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.onPrimary)() }
+            } else {
+                val fabContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                FloatingActionButton(
+                    modifier = topFabModifier,
+                    onClick = onTopClick,
+                    interactionSource = topFabInteraction,
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = fabContentColor,
+                ) { topArrow(fabContentColor)() }
             }
         }
 
@@ -623,25 +854,4 @@ fun PageSectionTitle(text: String) {
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 16.dp, bottom = 6.dp)
     )
-}
-
-/**
- * 把大标题栏显式折叠到底：将 [TopAppBarScrollBehavior] 的 heightOffset 动画到其下限
- * （heightOffsetLimit，负值），从而 collapsedFraction → 1、大标题收起、背景色块（alpha
- * 由 collapsedFraction 驱动）淡入。
- *
- * 程序化滚动（scrollState.animateScrollTo）不会驱动 nestedScroll 手势链，M3 的
- * ExitUntilCollapsedScrollBehavior 仅在 Drag 源下才收起栏体，故必须显式设置 heightOffset。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-private suspend fun collapseBar(scrollBehavior: TopAppBarScrollBehavior) {
-    val limit = scrollBehavior.state.heightOffsetLimit
-    if (limit >= 0f) return  // 顶栏尚未测量到有效下限（极少见的竞态），跳过避免异常。
-    val anim = Animatable(scrollBehavior.state.heightOffset)
-    runCatching {
-        anim.animateTo(limit, tween(durationMillis = 220))
-        scrollBehavior.state.heightOffset = anim.value
-    }
-    // 最终兜底：确保完全折叠（动画被打断或 limit 中途变化也安全）。
-    scrollBehavior.state.heightOffset = limit
 }

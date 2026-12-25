@@ -52,58 +52,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * 「开发人员选项」页 —— 从「关于 → 应用配置」组进入的特殊页面。
- *
- * ★ 特殊约定：本页用 [NevisPage]（非 FeatureSubPage），顶栏**不带「重启作用域」菜单**
- *   （isRestartAvailable 默认 false），与作者彩蛋页同类，供调试/实验性开关使用。
- *
- * 当前内容：
- *  - 构建信息（版本名 / 版本代码）+ 当前时间戳；
- *  - Hook 进程状态：仅停留在本页时轮询各作用域心跳文件，实时显示存活/未响应与最后心跳时间戳；
- *  - 撤销标记：原散落在主页状态卡长按 / 版本条目长按的两个 flag 操作集中到这里。
- */
-class DeveloperOptionsActivity : ComponentActivity() {
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        val versionName = BuildConfig.VERSION_NAME
-        val versionCode = BuildConfig.VERSION_CODE
-
-        setContent {
-            NevisScaffold(config = config) {
-                DeveloperOptionsPage(
-                    config = config,
-                    versionLabel = "$versionName ($versionCode)",
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        // 退出「开发人员选项」时终止 toast 测试播放（停止后续投递），
-        // 但 stop() 不清除已显示的 toast —— 它们按各自时长自然消失。
-        ToastTestPlayer.stop()
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, DeveloperOptionsActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/** 开发人员选项页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun DeveloperOptionsScreen(config: ConfigStore, versionLabel: String, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        DeveloperOptionsPage(config = config, versionLabel = versionLabel, onBack = onBack)
     }
 }
 

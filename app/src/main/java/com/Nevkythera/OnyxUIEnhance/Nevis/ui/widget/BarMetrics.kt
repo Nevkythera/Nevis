@@ -4,9 +4,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.BarLayoutRuntime
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 
 /**
- * 顶栏 / 底栏尺寸 —— 两套布局共存，由 [BarLayoutRuntime] 的开关切换：
+ * 顶栏 / 底栏尺寸 —— **仅 M3E** 由 [BarLayoutRuntime] 的「紧凑布局」开关切换，
+ * COUI 主题恒取标准档（对齐 CSE 官方几何），不受该开关影响：
  *
  * - **紧凑小屏（默认，开关开）**：Nevis 原有 BarMetrics 值（折叠 52dp / 展开 96dp /
  *   底距 12dp / 动作按钮 40dp / 底栏 64dp），面向 410×502 这类手表屏省空间。
@@ -23,9 +26,13 @@ object BarMetrics {
      * 当前是否为标准 Material3（CSE 对齐）布局。
      * 布局开关语义已反转为「紧凑布局」（[BarLayoutRuntime.useCompact]，默认开），
      * 故标准档 = 紧凑档关闭，取反读取，避免两处状态各写一份。
+     *
+     * ★ 「紧凑布局」开关仅负责 M3E：COUI 主题恒为标准档（对齐 CSE 官方几何），
+     *   设置页与搜索中均隐藏该开关，彻底隔绝对 COUI 的影响。
      */
     @Composable
-    fun standard(): Boolean = !BarLayoutRuntime.useCompact.value
+    fun standard(): Boolean =
+        LocalAppUiStyle.current == AppUiStyle.COUI || !BarLayoutRuntime.useCompact.value
 
     /** 折叠态栏高（不含状态栏）。标准 64dp / 紧凑 52dp。 */
     fun collapsed(standard: Boolean): Dp = if (standard) 64.dp else 52.dp

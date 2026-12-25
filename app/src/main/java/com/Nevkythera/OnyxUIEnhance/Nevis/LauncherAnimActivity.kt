@@ -41,57 +41,12 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.entry
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.LocaleManager
 import java.util.Locale
 
-/**
- * 「过渡动画调节」页（OnyxUI Home 三级页，作用域 [ScopeTarget.LAUNCHER]）。
- *
- * ## 列表组：总门控 + 启动组 + 退出组 + 一般组
- *
- * - **总门控**：高亮开关（启用/禁用），走 ConfigStore pending → 重启桌面生效；
- *   关闭时 hook 侧放行系统动画，下面所有数值子项均不生效。
- * - **启动组**（$6 listener）：X轴位移、Y轴位移、窗口缩放各一张贝塞尔曲线卡（初曲度/末曲度），
- *   曲线控制点纵坐标锁 [0,1]，单调无回弹；配合动画速度（同时控制三者）倍率调节时长。
- * - **退出组**（RectFSpringAnim 三条独立弹簧）：X轴位移、Y轴位移、窗口缩放各自的刚度/阻尼 + 速度；
- * - **一般组**：图标淡入淡出速度（0.1x~2x）、窗口圆角过渡速度（0.1x~3x）。
- *
- * ★ 数值子项已与 ConfigStore 解耦：编辑只改页面内草稿（[rememberDraftStore]），
- *   底部「应用 / 撤销更改」FAB 才把草稿直写 committed（hook 实时读、立即生效）。
- *   生效与否由顶部总门控统一拦截。
- *
- * 速度倍率：-1 跟随系统，10~300 → 0.10x~3.00x。
- */
-class LauncherAnimActivity : ComponentActivity() {
 
-    override fun attachBaseContext(newBase: Context) {
-        super.attachBaseContext(LocaleManager.wrap(newBase))
-    }
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-
-        val config = ConfigStore(XposedRepo.getInstance(this))
-        val highlightKey = intent.getStringExtra(ChangeNav.EXTRA_HIGHLIGHT_KEY)
-
-        setContent {
-            NevisScaffold(config = config) {
-                LauncherAnimPage(
-                    config = config,
-                    highlightKey = highlightKey,
-                    onBack = { finish() },
-                )
-            }
-        }
-    }
-
-    companion object {
-        fun start(context: Context) {
-            val needsNewTask = (context as? Activity) == null
-            context.startActivity(
-                Intent(context, LauncherAnimActivity::class.java).apply {
-                    if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }
+/** 桌面动画页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
+@Composable
+fun LauncherAnimScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    NevisScaffold(config = config) {
+        LauncherAnimPage(config = config, highlightKey = highlightKey, onBack = onBack)
     }
 }
 

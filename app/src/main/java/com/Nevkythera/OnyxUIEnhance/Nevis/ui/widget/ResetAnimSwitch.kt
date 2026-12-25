@@ -38,8 +38,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialog
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.dialog.NevisDialogButton
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.AppUiStyle
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.LocalAppUiStyle
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.Haptic
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.painterResourceCompat
+import io.github.suqi8.coui.kmp.basic.Card
+import io.github.suqi8.coui.kmp.basic.CardDefaults
+import io.github.suqi8.coui.kmp.basic.Icon as CouiIcon
+import io.github.suqi8.coui.kmp.basic.Text as CouiText
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /**
  * 页脚「恢复默认设置」卡片：点击弹二次确认，确认后恢复动画默认配置。
@@ -64,6 +72,10 @@ fun ResetAnimSwitch(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (LocalAppUiStyle.current == AppUiStyle.COUI) {
+        ResetAnimSwitchCoui(title, onConfirm, modifier)
+        return
+    }
     val cs = MaterialTheme.colorScheme
     val tick = Haptic.rememberTick()
     var showDialog by remember { mutableStateOf(false) }
@@ -150,41 +162,82 @@ private fun ResetConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    NevisDialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = cs.surfaceContainerHigh,
+    NevisDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.reset_launcher_anim_dialog_title),
+        summary = stringResource(R.string.reset_launcher_anim_dialog_msg),
+        negative = NevisDialogButton(stringResource(R.string.dialog_cancel), onDismiss),
+        positive = NevisDialogButton(stringResource(R.string.dialog_confirm), onConfirm, recommended = true),
+    )
+}
+
+/**
+ * COUI 版「恢复默认设置」卡片：官方 Card（自带 ColorOS 按压反馈，无需 M3E 的 shape morph），
+ * COUI 色板图标舱 + CouiText 标题；二次确认复用主题感知的 [NevisDialog]。
+ * 与桌面过渡动画页其它 COUI 控件同款观感。
+ */
+@Composable
+private fun ResetAnimSwitchCoui(
+    title: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier,
+) {
+    val cs = COUITheme.colorScheme
+    val tick = Haptic.rememberTick()
+    var showDialog by remember { mutableStateOf(false) }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(
+            color = cs.containerThemeHalftone,
+            contentColor = cs.labelPrimary,
+        ),
+        onClick = {
+            tick()
+            showDialog = true
+        },
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
-                Text(
-                    text = stringResource(R.string.reset_launcher_anim_dialog_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = cs.onSurface,
+            // 左侧圆形图标舱（COUI 主题色高亮）
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(cs.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                CouiIcon(
+                    painter = painterResourceCompat(R.drawable.refresh),
+                    contentDescription = null,
+                    tint = cs.onPrimary,
+                    modifier = Modifier.size(22.dp),
                 )
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = stringResource(R.string.reset_launcher_anim_dialog_msg),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = cs.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(16.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.dialog_cancel))
-                    }
-                    TextButton(onClick = onConfirm) {
-                        Text(stringResource(R.string.dialog_confirm))
-                    }
-                }
             }
+
+            Spacer(Modifier.width(14.dp))
+
+            CouiText(
+                title,
+                style = COUITheme.textStyles.headlineXS,
+                color = cs.labelPrimary,
+                modifier = Modifier.weight(1f),
+            )
         }
+    }
+
+    if (showDialog) {
+        ResetConfirmDialog(
+            onDismiss = { showDialog = false },
+            onConfirm = {
+                showDialog = false
+                onConfirm()
+            },
+        )
     }
 }
 

@@ -18,6 +18,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +28,7 @@ import android.widget.SeekBar
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
 import io.github.libxposed.api.XposedInterface
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
@@ -234,6 +236,53 @@ object MonetQSHooks {
     private val boolPrefCache = HashMap<String, Pair<Long, Boolean>>()
     private val PREF_TTL_MS = 1000L
 
+    // ---- 逐帧合并与系统态缓存（下拉/收起卡顿与日志噪声的根因修复）----
+    // 三个逐帧 hook（setExpandedHeightInternal / updateQsExpansion / ScrimView.setViewAlpha）
+    // 会在同一帧重复进入 scrim 刷新，此前每帧最多跑 3 遍完整取色 + 反射 + 系统服务查询。
+    // 用 Choreographer 帧回调合并到每帧唯一一次：FrameCallback 在 performTraversals 前执行，
+    // 视觉上零延迟，且天然与 ROM 绘制同帧。
+    @Volatile private var pendingRefreshNpc: Any? = null
+    @Volatile private var pendingRefreshModule: YukiModule? = null
+    private var refreshFramePosted = false
+
+    private fun scheduleRefresh(module: YukiModule, npc: Any?) {
+        if (npc == null) return
+        lastNpc = npc
+        pendingRefreshNpc = npc
+        pendingRefreshModule = module
+        if (refreshFramePosted) return
+        refreshFramePosted = true
+        Choreographer.getInstance().postFrameCallback { _ ->
+            refreshFramePosted = false
+            val n = pendingRefreshNpc
+            val m = pendingRefreshModule
+            pendingRefreshNpc = null
+            pendingRefreshModule = null
+            if (n != null && m != null) {
+                runCatching { refreshAll(m, n) }.onFailure { logScrimFail(m, it) }
+            }
+        }
+    }
+
+    /** 逐帧失败日志去重：WARN 恒输出，不节流会每帧刷满 LSPosed 日志并拖慢主线程。 */
+    @Volatile private var lastScrimFailMs = 0L
+    private fun logScrimFail(module: YukiModule, err: Throwable) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastScrimFailMs < 1000L) return
+        lastScrimFailMs = now
+        HookLog.w(module, TAG, "event=monet_scrim result=fail err=$err")
+    }
+
+    /** 亮屏态缓存：PowerManager.isInteractive 是 Binder 查询，逐帧调用开销显著。 */
+    @Volatile private var interactiveCache = true
+    @Volatile private var interactiveCheckMs = 0L
+    private const val INTERACTIVE_TTL_MS = 400L
+
+    /** 深浅色缓存：UiModeManager.nightMode 逐帧查询同样是无谓开销。 */
+    @Volatile private var darkCache = false
+    @Volatile private var darkCheckMs = 0L
+    private const val DARK_TTL_MS = 500L
+
     private fun cachedInt(module: YukiModule, key: String, def: Int): Int {
         val now = SystemClock.uptimeMillis()
         intPrefCache[key]?.let { (t, v) -> if (now - t < PREF_TTL_MS) return v }
@@ -255,7 +304,22 @@ object MonetQSHooks {
     }
 
     private fun enabled(module: YukiModule): Boolean =
-        cachedBool(module, KEY_MASTER, DEF_MASTER) && cachedBool(module, KEY_OPTIMIZE, false)
+        cachedBool(module, KEY_MASTER, DEF_MASTER) && cachedBool(module, KEY_OPTIMIZE, false) &&
+            // 自绘 QS 样式面板接管时互斥关闭原生 QS 重绘 Hook，避免双层重绘拖慢 Android 11。
+            !QSStyleHooks.isActive(module)
+
+    /**
+     * 全屏/锁屏 scrim 的门控：总开关 +（「莫奈取色优化」开 **或** 「HyperOS 样式布局 QS 面板」开）。
+     * 启用自绘 QS 面板即自动启用本引擎的全屏 scrim，不受「莫奈取色优化」开关控制；
+     * [enabled] 的原生重绘互斥只影响原生 QS 磁贴重绘，不影响 scrim。
+     */
+    private fun scrimGate(module: YukiModule): Boolean =
+        cachedBool(module, KEY_MASTER, DEF_MASTER) &&
+            (cachedBool(module, KEY_OPTIMIZE, false) || QSStyleHooks.isActive(module))
+
+    /** 供自绘 QS 样式层取用的同源调色板（与 scrim 完全同一取色结果）。 */
+    internal fun paletteForScrim(module: YukiModule, ctx: Context?): QsColorEngine.QsPalette? =
+        paletteForGate(module, isDark(ctx), ctx) { scrimGate(module) }
 
     // accent 色解析缓存：getIdentifier 结果（id 稳定，永久缓存）+ 色值（2s TTL，
     // 兜住「不重启进程就换壁纸 / 切主题」的罕见场景）。
@@ -330,16 +394,20 @@ object MonetQSHooks {
      * 配置缓存多破，我们模块自管的 QS 控件 / scrim / 通知卡片都能拿到正确的深色态重新取色。
      */
     private fun realIsDark(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now - darkCheckMs < DARK_TTL_MS) return darkCache
+        darkCheckMs = now
         val ctx = runtimeCtx ?: reflectSysCtx()
         if (umInst == null && ctx != null) {
             umInst = ctx.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
         }
-        return when (umInst?.nightMode) {
+        darkCache = when (umInst?.nightMode) {
             UiModeManager.MODE_NIGHT_YES -> true
             UiModeManager.MODE_NIGHT_NO -> false
             else -> (Resources.getSystem().configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         }
+        return darkCache
     }
 
     /** 反射 SystemUI 进程的 system context（结果缓存复用）。 */
@@ -688,11 +756,9 @@ object MonetQSHooks {
                         if (isKeyguardNow()) return@intercept chain.proceed()
                         // 隐藏 ROM 全屏色块（blendARGB(wallpaperMain, tint, tintAlpha) 仍会露壁纸主色，
                         // 必须整层 alpha=0），改由我们的莫奈 scrim 接管配色，并立刻跟随 ROM 动画刷新。
-                        runCatching {
-                            refreshScrim(module, lastNpc, fQsFrame, mFrac, fKeyguard)
-                        }.onFailure {
-                            HookLog.w(module, TAG, "event=monet_scrim result=fail err=$it")
-                        }
+                        // 合并到帧回调：本 hook 每帧被 ROM 调用，若在此同步刷新会与
+                        // setExpandedHeightInternal / updateQsExpansion 同帧重复执行。
+                        scheduleRefresh(module, lastNpc)
                         return@intercept chain.proceed(arrayOf<Any?>(0f))
                     }
                 }
@@ -727,11 +793,7 @@ object MonetQSHooks {
         // 这套回调由 setExpandedHeight / updateQsExpansion / setQsExpansion 三处触发；
         // 其中 updateQsExpansion 正是 ROM 对锁屏 mQsFrame 应用模糊（mKeyguardQsBlur.apply）的同名方法，
         // 故锁屏 QS 的「模糊开始渲染」点也驱动我们的锁屏 scrim 淡入。
-        val refresh = { self: Any ->
-            lastNpc = self
-            runCatching { refreshAll(module, self) }
-                .onFailure { HookLog.w(module, TAG, "event=monet_scrim result=fail err=$it") }
-        }
+        val refresh = { self: Any -> scheduleRefresh(module, self) }
 
         // 钩子 1：**逐帧唯一漏斗** `PanelViewController.setExpandedHeightInternal(F)`。
         // 反编译实证：拖拽（PanelViewController$TouchHandler）与 fling 收起动画
@@ -818,10 +880,14 @@ object MonetQSHooks {
      * 行为，不因新增判定反而弄坏下拉面板。
      */
     private fun isDisplayInteractive(ctx: Context?): Boolean {
-        val c = ctx ?: return true
-        return runCatching {
-            (c.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: true
+        val now = SystemClock.uptimeMillis()
+        if (now - interactiveCheckMs < INTERACTIVE_TTL_MS) return interactiveCache
+        interactiveCheckMs = now
+        interactiveCache = runCatching {
+            ((ctx ?: runtimeCtx)?.getSystemService(Context.POWER_SERVICE) as? PowerManager)
+                ?.isInteractive ?: true
         }.getOrDefault(true)
+        return interactiveCache
     }
 
     /**
@@ -878,7 +944,6 @@ object MonetQSHooks {
         // ★ 先采集进度到缓存（chain.proceed 之后已由调用方保证），再消费。
         sampleExpansion(npc)
         lastNpc = npc
-        lastNpc = npc
         if (isKeyguard(npc)) {
             scrims[npc]?.visibility = View.GONE
             refreshLockScreenScrim(module, npc)
@@ -904,6 +969,7 @@ object MonetQSHooks {
     ) {
         if (npc == null || fQsFrame == null) return
         lastNpc = npc
+        // 自绘 QS 接管时本层就是唯一的背景遮罩（host 背景透明），不再撤掉。
         // 锁屏下本方法不显示：交还 refreshLockScreenScrim 的 mQsFrame 子层 scrim。
         if (isKeyguard(npc)) {
             scrims[npc]?.visibility = View.GONE
@@ -912,7 +978,7 @@ object MonetQSHooks {
         val qsFrame = runCatching { fQsFrame.get(npc) }.getOrNull() as? View ?: return
         val parent = qsFrame.parent as? ViewGroup ?: return
         val ctx = qsFrame.context
-        val pal = paletteFor(module, isDark(ctx), ctx) ?: run {
+        val pal = paletteForScrim(module, ctx) ?: run {
             scrims[npc]?.visibility = View.GONE
             return
         }
@@ -930,6 +996,20 @@ object MonetQSHooks {
                     ch.getTag(R.id.nevis_scrim_marker) != null
                 ) {
                     runCatching { parent.removeView(ch) }
+                }
+            }
+            // 首次挂载时补压一次 ROM scrim_behind（息屏跳过），此后由
+            // installScrimBehindHide 的 hook 逐帧强制 0，不再每帧反射重入。
+            if (isDisplayInteractive(ctx)) {
+                romScrimBehindView?.let { behind ->
+                    forcingBehindAlpha = true
+                    runCatching {
+                        val m = behindSetAlphaM ?: behind.javaClass
+                            .getMethod("setViewAlpha", Float::class.javaPrimitiveType)
+                            .also { behindSetAlphaM = it }
+                        m.invoke(behind, 0f)
+                    }
+                    forcingBehindAlpha = false
                 }
             }
             scrim = View(ctx)
@@ -950,31 +1030,20 @@ object MonetQSHooks {
         // 尺寸参数在创建时一次性配好（MATCH_PARENT / 无边距），★ 不再每帧重新赋值
         // layoutParams——那会每帧触发 requestLayout（整个 shade 重新 measure/layout，
         // 是 QS 拖拽卡顿的主要来源）。
-        // ★ 兜底压 0 ROM 的 scrim_behind：不再依赖「ROM 恰好调用 setViewAlpha」，
-        //   每次刷新都主动清一次（attachViews 已按字段捕获其 View 实例）。
-        //   Method 句柄缓存：getMethod 是反射查找，之前每帧都查一遍（拖拽卡顿元凶之一）。
-        // ★ 253：只在屏幕可交互时压 0。息屏 / AOD 下必须跳过，否则即便
-        //   installScrimBehindHide 已经放行，这里的主动写入仍会把锁屏壁纸遮罩抹成 0
-        //   （且 forcingBehindAlpha 会绕过那个 hook，是第二道独立拦截）。
-        if (isDisplayInteractive(ctx)) {
-            romScrimBehindView?.let { behind ->
-                forcingBehindAlpha = true
-                runCatching {
-                    val m = behindSetAlphaM ?: behind.javaClass
-                        .getMethod("setViewAlpha", Float::class.javaPrimitiveType)
-                        .also { behindSetAlphaM = it }
-                    m.invoke(behind, 0f)
-                }
-                forcingBehindAlpha = false
-            }
-        }
+        // 兜底压 0 ROM 的 scrim_behind 已在首次 attach 时执行一次；此后
+        // installScrimBehindHide 的 hook 会在 ROM 每次 setViewAlpha 时强制 0，
+        // 无需每帧反射重入（原实现是下拉卡顿与日志噪声的主要来源之一）。
         // 遮罩透明度 = 配置值 × 面板展开比例（getExpandedFraction，0 收起 → 1 全展开）。
         // ★ 不再间接依赖 ROM scrim_behind 的 setViewAlpha 捕获值（ROM 未必每帧调用，
         //   捕获值滞留会让遮罩「固定在某一透明度、滑块怎么改都不动」——实测根因）。
         // ★ 进度改走采集缓存（shadeFraction）：由 refreshAll 逐帧采集，读失败保持上次值，
         //   消除「初始/个别帧反射丢值 → 不透明度突变到 0」。详见 sampleExpansion / shadeFraction。
         val op = (scrimOpacity(module) / 100f).coerceIn(0f, 1f)
-        val frac = shadeFraction()
+        // 分离式控制中心下 QS 可独立展开（此时整体 shade 比例可能为 0），
+        // 自绘 QS 接管时取两者较大值，保证 QS 下拉时 scrim 同步淡入。
+        // 直接复用 sampleExpansion 已采集的 QS 进度缓存，省掉每帧一次反射调用
+        val qsOnlyFrac = if (qsFracSeen) qsFracSample.coerceIn(0f, 1f) else 0f
+        val frac = if (QSStyleHooks.isActive(module)) maxOf(shadeFraction(), qsOnlyFrac) else shadeFraction()
         val alpha = (op * frac * 255f).toInt().coerceIn(0, 255)
         val color = if (alpha <= 0) 0 else {
             // 染色浓度：0% 纯中性（黑/白），100% 完全呈现 pal.scrim（带色相的染色目标）。
@@ -1013,7 +1082,7 @@ object MonetQSHooks {
         //   不再每帧现场反射导致丢值突变（详见 sampleExpansion / lockScreenFraction）。
         val frac = lockScreenFraction()
         val ctx = qsFrame.context
-        val pal = paletteFor(module, isDark(ctx), ctx)
+        val pal = paletteForScrim(module, ctx)
         var scrim = lockScrims[npc]
         if (pal == null) {
             // 未启用 / 调色板不可用：直接撤掉，交还 ROM。
