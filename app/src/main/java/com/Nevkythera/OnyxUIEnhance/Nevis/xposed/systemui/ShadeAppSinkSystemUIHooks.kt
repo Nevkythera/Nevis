@@ -143,6 +143,15 @@ class ShadeAppSinkSystemUIHooks private constructor() {
     }
 
     private fun send(module: YukiModule, value: Float) {
+        // 开机早期若 system_server 的 AMS 诊断短路 hook 还未装上，每帧广播会让
+        // AMS 打 Slog.wtf + new Throwable() 抓栈，进而刷爆 LSPosed 日志桥接；
+        // 前 30 秒将中间进度限到 5Hz，0/1 端点与 hook 就绪后的正常频率不受影响。
+        val nowMs = SystemClock.elapsedRealtime()
+        if (nowMs < BOOT_WTF_GUARD_MS &&
+            value != 0.0f && value != 1.0f &&
+            nowMs - lastBootThrottleSendMs < BOOT_THROTTLE_MS
+        ) return
+        lastBootThrottleSendMs = nowMs
         val ctx = ctxRef
         if (ctx == null) {
             val n = SystemClock.elapsedRealtime()
@@ -375,6 +384,9 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         private const val KEY_MASTER = "master_switch"
         private const val MIN_DELTA = 0.003f
         private const val MIN_SEND_INTERVAL_MS = 16L
+        /** 开机早期 AMS 广播诊断短路 hook 可能尚未就绪，此窗口内限制进度广播频率兜底。 */
+        private const val BOOT_WTF_GUARD_MS = 30_000L
+        private const val BOOT_THROTTLE_MS = 200L
         private const val PREFS = "nevis_prefs"
         private const val TAG = "Nevis.ShadeSink.SysUI"
 
@@ -386,6 +398,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         @Volatile private var enabledFalseStreak = 0
         @Volatile private var installed = false
         @Volatile private var lastBeatLogMs = 0L
+        @Volatile private var lastBootThrottleSendMs = 0L
         @Volatile private var lastQsMs = 0L
         @Volatile private var lastSendLogMs = 0L
         @Volatile private var lastSendLogValue = -1.0f

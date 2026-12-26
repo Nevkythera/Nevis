@@ -36,13 +36,15 @@ internal object QsColorEngine {
         val onPrimary = mdc.onPrimary.getArgb(scheme)
         val onSurface = mdc.onSurface.getArgb(scheme)
         val surfaceContainer = mdc.surfaceContainer.getArgb(scheme)
-        // 未激活磁贴 / 底部按钮背景：scheme 的中性容器色（浅色接近浅灰、深色接近深灰），
-        // 与 QS 面板背景拉开层次，作为「色块」清晰可见，又不抢激活态的 primary 风头。
-        val tileInactive = mdc.surfaceContainerHigh.getArgb(scheme)
-        // M3E 亮度条（B2 样式）的「未激活轨道」：secondaryContainer。
+        // 中性容器色：作为染色基底保留（浅色接近浅灰、深色接近深灰）
+        val surfaceContainerHigh = mdc.surfaceContainerHigh.getArgb(scheme)
+        // M3E 亮度条（B2 样式）的未激活轨道基准色：secondaryContainer。
         // 与 MDC `m3_comp_slider_inactive_track_color = ?attr/colorSecondaryContainer` 一致。
-        // 激活轨道 / 手柄 / stop 指示点仍走 primary / onPrimary（见下方 QsPalette）。
         val trackM3e = mdc.secondaryContainer.getArgb(scheme)
+        // 「色块」未开启磁贴 / 亮度条 / 音量条 / 莫奈取色优化原生磁贴共用同款背景莫奈取色：
+        // 以 secondaryContainer 为染色目标，与中性 surfaceContainerHigh 按 50% 混合
+        // （染色浓度减半），既带种子色相又不抢激活态 primary 风头。
+        val tileInactive = blendArgb(surfaceContainerHigh, trackM3e, 0.5f)
         // M3E 开关（androidx.compose.material3.tokens.SwitchTokens）严格取色，全部出自
         // 同一 scheme：选中态 thumb 上的勾图标 onPrimaryContainer；未选中轨道
         // surfaceContainerHighest；未选中手柄 / 轨道描边 outline。
@@ -63,12 +65,14 @@ internal object QsColorEngine {
             tileActive = primary,
             iconActive = primary,
             brightnessProgress = primary,
-            // 未激活磁贴 / 底部按钮背景：中性容器色
+            // 未开启磁贴 / 底部按钮背景：50% 淡染色莫奈色
             tileInactive = tileInactive,
             // 亮度条底色：中性容器色（浅色接近白、深色接近黑）
             brightnessTrack = surfaceContainer,
-            // M3E 亮度条（B2）未激活轨道：secondaryContainer
-            brightnessTrackM3e = trackM3e,
+            // M3E 亮度条（B2）未激活轨道：与未开启磁贴同款 50% 淡染色莫奈色
+            brightnessTrackM3e = tileInactive,
+            // 锁屏遮罩的染色目标仍用未减淡的 secondaryContainer，避免影响独立浓度滑块语义
+            dyeTarget = trackM3e,
             // 激活态文字：onPrimary（深色模式为暗色、浅色模式为亮色）
             labelActive = onPrimary,
             // 未激活态文字：onSurface（深色模式为亮色、浅色模式为暗色）
@@ -89,6 +93,8 @@ internal object QsColorEngine {
         val tileInactive: Int,
         val brightnessTrack: Int,
         val brightnessTrackM3e: Int,
+        /** 锁屏遮罩染色目标：未减淡的 secondaryContainer，独立浓度滑块仍按此色混合。 */
+        val dyeTarget: Int,
         val labelActive: Int,
         val labelInactive: Int,
         val scrim: Int,
@@ -102,4 +108,19 @@ internal object QsColorEngine {
         /** 开关未选中手柄色：outline（SwitchTokens.UnselectedHandleColor）。 */
         val switchOutline: Int,
     )
+
+    /** 按 [t] 在 a→b 间线性混合 RGB（t=0.5 即染色浓度减半）。 */
+    private fun blendArgb(a: Int, b: Int, t: Float): Int {
+        val ar = android.graphics.Color.red(a).toFloat()
+        val ag = android.graphics.Color.green(a).toFloat()
+        val ab = android.graphics.Color.blue(a).toFloat()
+        val br = android.graphics.Color.red(b).toFloat()
+        val bg = android.graphics.Color.green(b).toFloat()
+        val bb = android.graphics.Color.blue(b).toFloat()
+        return android.graphics.Color.rgb(
+            (ar + (br - ar) * t).toInt().coerceIn(0, 255),
+            (ag + (bg - ag) * t).toInt().coerceIn(0, 255),
+            (ab + (bb - ab) * t).toInt().coerceIn(0, 255),
+        )
+    }
 }

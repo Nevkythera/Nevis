@@ -2,6 +2,8 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.xposed
 
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.BuildConfig
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
@@ -57,6 +59,7 @@ object YukiHookEntry : YukiHookXposedModule {
             loadSystem {
                 val mod = YukiModule(this)
                 NevisLog.bind(mod)
+                initLogChannel(mod)
                 probeBuild("onSystemServerStarting")
                 writeSystemServerVersionStamp()
                 NevisLog.i(TAG, "event=system_server_starting")
@@ -87,6 +90,7 @@ object YukiHookEntry : YukiHookXposedModule {
                 val mod = YukiModule(this)
                 val cl = hostClassLoader!!
                 NevisLog.bind(mod)
+                initLogChannel(mod)
                 NevisLog.i(TAG, "event=package_ready package=com.android.systemui")
                 runCatching { mod.getRemotePreferences(com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo.REMOTE_PREFS_NAME) }
 
@@ -122,6 +126,7 @@ object YukiHookEntry : YukiHookXposedModule {
                 val mod = YukiModule(this)
                 val cl = hostClassLoader!!
                 NevisLog.bind(mod)
+                initLogChannel(mod)
                 HookProbeHook.install(mod, "com.android.launcher3")
                 ConfigSyncHook.install(mod)
                 LauncherHooks.install(mod, cl)
@@ -132,6 +137,7 @@ object YukiHookEntry : YukiHookXposedModule {
                 val mod = YukiModule(this)
                 val cl = hostClassLoader!!
                 NevisLog.bind(mod)
+                initLogChannel(mod)
                 HookProbeHook.install(mod, "com.android.deskclock")
                 ConfigSyncHook.install(mod)
                 DeskClockHooks.INSTANCE.install(mod, cl)
@@ -142,6 +148,7 @@ object YukiHookEntry : YukiHookXposedModule {
                 val mod = YukiModule(this)
                 val cl = hostClassLoader!!
                 NevisLog.bind(mod)
+                initLogChannel(mod)
                 HookProbeHook.install(mod, "com.android.settings")
                 AppDetailInfoHooks.INSTANCE.install(mod, cl)
                 SettingsHomeEntryHooks.INSTANCE.install(mod, cl)
@@ -159,7 +166,16 @@ object YukiHookEntry : YukiHookXposedModule {
     }
 
     private const val TAG = "Nevis"
-    private const val SYSTEM_SERVER_VERSION_FILE = "/data/local/tmp/nevis_ss_version.txt"
+
+    /** 用「详细日志」开关初始化 LSPosed 模块日志通道；默认单通道仅 android.util.Log。 */
+    private fun initLogChannel(mod: YukiModule) {
+        FrameworkLogBridge.setVerboseLogEnabled(
+            runCatching {
+                mod.getRemotePreferences(NevisConfig.PREFS_NAME)
+                    .getBoolean(NevisConfig.KEY_VERBOSE_LOG, false)
+            }.getOrDefault(false)
+        )
+    }
 
     private fun probeBuild(from: String) {
         try {
@@ -171,11 +187,21 @@ object YukiHookEntry : YukiHookXposedModule {
         }
     }
 
+    /**
+     * system_server 版本戳改走系统属性（反馈问题 2）。
+     *
+     * `/data/local/tmp` 中 root/shell 创建的文件属主不是 uid 1000，system_server 写会 EACCES；
+     * 系统属性 `debug.nevis.ss_version` 由 system_server 持有写权限、App 侧可读，且随进程
+     * 重启清零，语义比持久化文件更贴合「本次启动实际加载的 versionCode」。
+     */
     private fun writeSystemServerVersionStamp() {
-        try {
-            java.io.File(SYSTEM_SERVER_VERSION_FILE).writeText(BuildConfig.VERSION_CODE.toString())
-        } catch (t: Throwable) {
-            NevisLog.w(TAG, "event=ss_version_stamp result=fail err=$t")
+        val ok = runCatching {
+            val cls = Class.forName("android.os.SystemProperties")
+            cls.getMethod("set", String::class.java, String::class.java)
+                .invoke(null, XposedRepo.SYSTEM_SERVER_VERSION_PROP, BuildConfig.VERSION_CODE.toString())
+        }.isSuccess
+        if (!ok) {
+            NevisLog.d(TAG, "event=ss_version_stamp result=fail channel=system_property")
         }
     }
 }

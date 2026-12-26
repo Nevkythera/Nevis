@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
+import com.Nevkythera.OnyxUIEnhance.Nevis.util.NevisLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.Checks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.DispatchHookerA
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.Results
@@ -26,8 +27,12 @@ import java.lang.reflect.Method
  */
 class FrameworkImmersiveHooks private constructor() {
     private fun diagW(str: String) {
-        Log.w(TAG, str)
-        moduleRef?.let { HookLog.w(it, TAG, str) }
+        val module = moduleRef
+        if (module != null) {
+            HookLog.w(module, TAG, str)
+        } else {
+            NevisLog.w(TAG, str)
+        }
     }
 
     private fun logHit(str: String) {
@@ -59,30 +64,33 @@ class FrameworkImmersiveHooks private constructor() {
 
     private fun installConfigReceiver(module: YukiModule) {
         if (receiverInstalled) return
-        receiverInstalled = true
-        runCatching {
-            val cls = Class.forName("android.app.ActivityThread")
-            val at = cls.getDeclaredMethod("currentActivityThread").apply { isAccessible = true }.invoke(null)
-                ?: throw IllegalStateException("no_current_activity_thread")
-            val ctx = cls.getDeclaredMethod("getSystemContext").apply { isAccessible = true }
-                .invoke(at) as? Context ?: throw IllegalStateException("no_system_context")
-            ctx.registerReceiver(object : BroadcastReceiver() {
-                override fun onReceive(c: Context?, intent: Intent?) {
-                    Checks.f(c, "c")
-                    Checks.f(intent, "intent")
-                    val extra = intent?.getBundleExtra(XposedRepo.EXTRA_KV) ?: return
-                    if (extra.isEmpty) return
-                    HookConfigCache.apply(extra)
+        // ★ 启动早期 AMS 未装配完成时直接 registerReceiver 会命中
+        //   IActivityManager.registerReceiverWithFeature NPE；统一等 AMS 就绪 + 指数退避。
+        SystemServerReady.schedule(
+            tag = TAG,
+            label = "fw_immersive_sync",
+            action = {
+                val cls = Class.forName("android.app.ActivityThread")
+                val at = cls.getDeclaredMethod("currentActivityThread").apply { isAccessible = true }.invoke(null)
+                    ?: throw SystemServerReady.NotReadyException("no_current_activity_thread")
+                val ctx = cls.getDeclaredMethod("getSystemContext").apply { isAccessible = true }
+                    .invoke(at) as? Context ?: throw SystemServerReady.NotReadyException("no_system_context")
+                ctx.registerReceiver(object : BroadcastReceiver() {
+                    override fun onReceive(c: Context?, intent: Intent?) {
+                        Checks.f(c, "c")
+                        Checks.f(intent, "intent")
+                        val extra = intent?.getBundleExtra(XposedRepo.EXTRA_KV) ?: return
+                        if (extra.isEmpty) return
+                        HookConfigCache.apply(extra)
+                    }
+                }, IntentFilter(XposedRepo.ACTION_SYNC_CONFIG))
+                receiverInstalled = true
+                runCatching {
+                    ctx.sendBroadcast(Intent(XposedRepo.ACTION_SYNC_REQUEST).setPackage(XposedRepo.APP_PACKAGE))
                 }
-            }, IntentFilter(XposedRepo.ACTION_SYNC_CONFIG))
-            ctx.sendBroadcast(Intent(XposedRepo.ACTION_SYNC_REQUEST).setPackage("com.Nevkythera.OnyxUIEnhance.Nevis"))
-            diagW("event=fw_immersive_sync result=installed")
-        }.onFailure { t ->
-            INSTANCE.diagW(
-                "event=fw_immersive_sync result=fail err=${t.javaClass.simpleName}:${t.message} fallback=remote_prefs"
-            )
-        }
-        // 原 jadx 产物此处有一段 Results.exceptionOrNull(Unit.INSTANCE) 的死代码（恒 null），已清理。
+                diagW("event=fw_immersive_sync result=installed fallback=remote_prefs")
+            },
+        )
     }
 
     /**

@@ -69,6 +69,9 @@ class XposedRepo private constructor(context: Context) {
         const val ACTION_QS_TILES_SYNC = "com.nevkythera.nevis.action.QS_TILES_SYNC"
         /** App 编辑页进入时向 SystemUI 请求一次全量真实磁贴（含图标）同步。 */
         const val ACTION_REQUEST_QS_TILES = "com.nevkythera.nevis.action.REQUEST_QS_TILES"
+        /** SystemUI（控制中心内编辑态）→ App：写回磁贴布局，与设置页 committed 配置同源。 */
+        const val ACTION_LAYOUT_COMMIT = "com.nevkythera.nevis.action.LAYOUT_COMMIT"
+        const val EXTRA_LAYOUT = "qs_layout"
         const val EXTRA_QS_SPECS = "qs_specs"
         const val EXTRA_QS_LABELS = "qs_labels"
         const val EXTRA_QS_ICONS = "qs_icons"
@@ -123,10 +126,14 @@ class XposedRepo private constructor(context: Context) {
         private const val TAG = "Nevis"
 
         /**
-         * system_server 专属版本戳文件（由 NevisModule.onSystemServerStarting 写入本进程加载的
-         * versionCode）。这是 v317 修复 hook 检测漏报的核心信号：不依赖 runningTargets 上报、
-         * 不依赖 Hook→App 广播（这台 ROM 上均不可达）。两处路径常量必须逐字一致。
+         * system_server 专属版本戳系统属性（由 YukiHookEntry.loadSystem 写入本进程加载的
+         * versionCode）。这是 v317 起修复 hook 检测漏报的核心信号：不依赖 runningTargets 上报、
+         * 不依赖 Hook→App 广播（这台 ROM 上均不可达），也避开 `/data/local/tmp` 的 EACCES。
+         * `debug.` 前缀属性随 system_server 重启清零，恰好表达"本次启动实际加载的版本"。
          */
+        const val SYSTEM_SERVER_VERSION_PROP = "debug.nevis.ss_version"
+
+        /** 旧版文件版本戳，仅作兼容兜底（新版本已改用 [SYSTEM_SERVER_VERSION_PROP]）。 */
         private const val SYSTEM_SERVER_VERSION_FILE = "/data/local/tmp/nevis_ss_version.txt"
 
         @Volatile
@@ -239,6 +246,12 @@ class XposedRepo private constructor(context: Context) {
         private set
 
     private val qsTilesListeners = CopyOnWriteArrayList<(List<SynQsTile>) -> Unit>()
+    private val qsLayoutCommitListeners = CopyOnWriteArrayList<(String) -> Unit>()
+
+    /** 控制中心内编辑态写回布局时，通知 ConfigStore 同步内存态（避免设置页仍显示旧布局）。 */
+    fun addQsLayoutCommitListener(l: (String) -> Unit) {
+        qsLayoutCommitListeners.add(l)
+    }
 
     fun addQsTilesListener(l: (List<SynQsTile>) -> Unit) {
         qsTilesListeners.add(l)
@@ -262,6 +275,7 @@ class XposedRepo private constructor(context: Context) {
         registerSyncRequestReceiver()
         registerPongReceiver()
         registerQsTilesReceiver()
+        registerLayoutCommitReceiver()
         // ★ 激活检测：与 CSE 完全一致的实现（XposedServiceHelper 绑定框架服务）。
         XposedServiceHelper.registerListener(
             object : XposedServiceHelper.OnServiceListener {
@@ -361,11 +375,16 @@ class XposedRepo private constructor(context: Context) {
                         val active = intent.getIntegerArrayListExtra(EXTRA_QS_ACTIVE).orEmpty()
                         val disabled = intent.getIntegerArrayListExtra(EXTRA_QS_DISABLED).orEmpty()
                         val packages = intent.getStringArrayListExtra(EXTRA_QS_PACKAGES).orEmpty()
+                        // 一次推送里个别磁贴图标尚未异步就绪时，保留上次已解析的真实图标，
+                        // 避免 1×1 占位覆盖掉有效图标、让编辑页小磁贴反复降级为文字。
+                        val prevIcons = syncedQsTiles.associate { it.spec to it.icon }
                         val list = specs.mapIndexed { i, spec ->
+                            val icon = icons.getOrNull(i)?.takeIf { it.width > 1 && it.height > 1 }
+                                ?: prevIcons[spec]?.takeIf { it.width > 1 && it.height > 1 }
                             SynQsTile(
                                 spec = spec,
                                 label = labels.getOrNull(i) ?: spec,
-                                icon = icons.getOrNull(i),
+                                icon = icon,
                                 active = (active.getOrNull(i) ?: 0) == 1,
                                 disabled = (disabled.getOrNull(i) ?: 0) == 1,
                                 pkg = packages.getOrNull(i)?.takeIf { it.isNotEmpty() },
@@ -381,6 +400,31 @@ class XposedRepo private constructor(context: Context) {
             )
         }.onFailure {
             Log.w(TAG, "event=qs_tiles_sync result=register_fail err=${it.message}")
+        }
+    }
+
+    /**
+     * 接收 SystemUI 控制中心内编辑态写回的磁贴布局：
+     * 写 committed（本地 + 远程偏好 + 广播同步所有作用域），并通知 ConfigStore 内存态。
+     */
+    private fun registerLayoutCommitReceiver() {
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        val layout = intent.getStringExtra(EXTRA_LAYOUT)?.trim().orEmpty()
+                        if (layout.isEmpty()) return
+                        setString(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, layout)
+                        qsLayoutCommitListeners.forEach { runCatching { it(layout) } }
+                        Log.i(TAG, "event=layout_commit result=received count=${layout.split(',').size}")
+                    }
+                },
+                IntentFilter(ACTION_LAYOUT_COMMIT),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }.onFailure {
+            Log.w(TAG, "event=layout_commit result=register_fail err=${it.message}")
         }
     }
 
@@ -522,9 +566,9 @@ class XposedRepo private constructor(context: Context) {
             //   历史根因：v298~v316 全靠 runningTargets 上报的 loadedVersionCode 判版本，
             //     但这台 ROM 上 system_server 常年缺席该清单 → ver=null → 恒判响应 → 漏报。
             //   现在改三重信号（优先级从高到低）：
-            //     ① 版本戳文件 nevis_ss_version.txt —— system_server 的 hook 在
-            //        onSystemServerStarting 亲笔写入本进程加载的 versionCode，最权威，且写文件
-            //        通道已被 probeBuild(nevis_build.txt) 长期验证可用。读到即以它为准。
+            //     ① 版本戳系统属性 debug.nevis.ss_version —— system_server 的 hook 在
+            //        loadSystem 亲笔写入本进程加载的 versionCode，最权威，且不依赖
+            //        /data/local/tmp 写权限。读到即以它为准。
             //     ② runningTargets 里 system_server/android 的 loadedVersionCode（读不到①时兜底）。
             //     ③ 常驻进程（systemui/launcher）版本落后 —— "模块整体更新但没重启"的旁证。
             //   全部信号都读不到 → 调整"服务绑定即响应"（保留冷启动防误报兜底）。
@@ -674,13 +718,21 @@ class XposedRepo private constructor(context: Context) {
     }
 
     /**
-     * 读取 system_server 的 hook 在 NevisModule.onSystemServerStarting 写入的版本戳文件。
-     * 内容是纯数字 versionCode。读不到或格式异常返回 null，让 [probeAliveScopes] 调整到
-     * runningTargets 旁证判定。用 File.readText + trim + toLongOrNull，避免换行/空格干扰。
+     * 读取 system_server 的 hook 写入的版本戳：优先系统属性 [SYSTEM_SERVER_VERSION_PROP]，
+     * 读不到再兜底旧版文件。内容是纯数字 versionCode；均读不到时返回 null，
+     * 让 [probeAliveScopes] 调整到 runningTargets 旁证判定。
      */
-    private fun readSystemServerStamp(): Long? = runCatching {
-        java.io.File(SYSTEM_SERVER_VERSION_FILE).readText().trim().toLongOrNull()
-    }.getOrNull()
+    private fun readSystemServerStamp(): Long? {
+        val fromProp = runCatching {
+            val cls = Class.forName("android.os.SystemProperties")
+            cls.getMethod("get", String::class.java, String::class.java)
+                .invoke(null, SYSTEM_SERVER_VERSION_PROP, "") as? String
+        }.getOrNull()?.trim()?.toLongOrNull()
+        if (fromProp != null) return fromProp
+        return runCatching {
+            java.io.File(SYSTEM_SERVER_VERSION_FILE).readText().trim().toLongOrNull()
+        }.getOrNull()
+    }
 
     /**
      * 向框架**申请作用域**（首页作用域缺失卡片的点击动作）。

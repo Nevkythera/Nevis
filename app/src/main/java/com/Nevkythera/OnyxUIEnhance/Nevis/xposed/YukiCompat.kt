@@ -1,8 +1,12 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.xposed
 
 import android.content.SharedPreferences
+import android.os.DeadObjectException
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.highcapable.yukihookapi.hook.core.api.priority.YukiHookPriority
 import com.highcapable.yukihookapi.hook.param.HookChain
 import com.highcapable.yukihookapi.hook.param.PackageParam
@@ -49,15 +53,20 @@ class YukiModule(val param: PackageParam) {
     fun deoptimize(executable: Executable): Boolean = with(param) { executable.deoptimize() }
 
     /**
-     * 日志：经 [FrameworkLogBridge] → `XposedInterface.log()` 写入 LSPosed 模块日志文件
-     * （管理器「模块日志」页可见），同时保留一份 logcat，便于 logcat 直接抓取。
+     * 日志：默认单通道（仅 `android.util.Log`，等价 YukiHook `EnvType.LOGD`）。
      *
-     * 迁移到 YukiHook 1.5.2 / libxposed 底座时曾误写为单纯 `Log.println`，
-     * 导致 LSPosed 管理器看不到本模块任何日志；此处恢复模块日志通道。
+     * 旧实现同时写 `FrameworkLogBridge`（LSPosed 模块日志，会被 LogcatTracer 额外抓成
+     * `LSPosedFramework` 行）和 `Log.println`，而 `NevisLog` 又自写一次 logcat，
+     * 导致同一条日志在 logcat 出现 3 行（1 行 LSPosedFramework + 2 行同 tag）。
+     * 现在只在「详细日志」开关打开时才额外写 LSPosed 模块日志，由 [FrameworkLogBridge]
+     * 统一去重；logcat 恒只写一行。
      */
     fun log(priority: Int, tag: String, msg: String): Int {
-        FrameworkLogBridge.log(priority, tag, msg)
-        return Log.println(priority, tag, msg)
+        val rc = Log.println(priority, tag, msg)
+        if (FrameworkLogBridge.moduleLogEnabled()) {
+            FrameworkLogBridge.log(priority, tag, msg)
+        }
+        return rc
     }
 
     /** 注册 Hook，返回 Builder 以兼容旧的链式 `.setId().setPriority().setExceptionMode().intercept{}`。 */
@@ -90,10 +99,22 @@ class YukiHookBuilder(
     /**
      * 链式拦截（lambda 形式）：把 libxposed 的 `{ chain -> ... }` 包装成 YukiHook 的
      * receiver 形式 lambda，并把 [HookChain] 包装成 [YukiChain]（实现了 libxposed Chain）。
+     *
+     * 统一兜底拦截回调异常：YukiHook 默认会把回调异常连同堆栈经 XposedInterface.log
+     * 上报到 LSPosed daemon 的日志通道；在 logd 通道不稳定的 ROM 上，这类异常上报会
+     * 放大 daemon 的 `__vfprintf` / `SplitByLogdChunks` native 崩溃。这里在宿主进程内
+     * 吸收异常，只写一行限频 logcat，不向 daemon 上报堆栈。
      */
     fun intercept(hooker: (XposedInterface.Chain) -> Any?) {
         with(param) {
-            executable.intercept(priority) { hooker(YukiChain(this)) }
+            executable.intercept(priority) {
+                try {
+                    hooker(YukiChain(this))
+                } catch (t: Throwable) {
+                    HookErrorSink.report(executable, t)
+                    null
+                }
+            }
         }
     }
 
@@ -103,6 +124,30 @@ class YukiHookBuilder(
      */
     fun intercept(hooker: XposedInterface.Hooker) {
         intercept { chain -> hooker.intercept(chain) }
+    }
+}
+
+/**
+ * Hook 回调异常吸收器：按 member 限频写单行 logcat，绝不携带 Throwable 堆栈，
+ * 也不走 [FrameworkLogBridge]，从源头减少灌入 LSPosed daemon 日志通道的异常上报。
+ */
+private object HookErrorSink {
+    private const val WINDOW_MS = 3_000L
+    private val lastReport = ConcurrentHashMap<String, Long>()
+
+    fun report(member: Executable, t: Throwable) {
+        val now = SystemClock.uptimeMillis()
+        val key = member.declaringClass.name + "#" + member.name
+        val prev = lastReport[key]
+        if (prev != null && now - prev < WINDOW_MS) return
+        if (lastReport.size > 256) {
+            lastReport.entries.removeIf { now - it.value > 60_000L }
+        }
+        lastReport[key] = now
+        Log.w(
+            "Nevis.HookGuard",
+            "event=hook_throw result=caught member=$key err=${t.javaClass.simpleName}:${t.message}",
+        )
     }
 }
 
@@ -149,18 +194,39 @@ internal object FrameworkLogBridge {
     private val lastEmit = ConcurrentHashMap<String, Long>()
 
     /**
-     * 模块日志限频：只裁剪 LSPosed 管理器里高频重复的 INFO/DEBUG 行，
-     * logcat 仍由 [YukiModule.log] / `NevisLog` 全量输出，不丢诊断。
+     * LSPosed 模块日志通道开关（默认关闭，等价 `EnvType.LOGD`）。
+     * 由「详细日志」开关控制：打开后才把日志额外写入 LSPosed 模块日志；
+     * 广播缓存 [HookConfigCache] 实时生效，未收到广播时回落启动时读取的偏好值。
+     */
+    @Volatile private var verboseOverride = false
+
+    fun setVerboseLogEnabled(enabled: Boolean) {
+        verboseOverride = enabled
+    }
+
+    fun moduleLogEnabled(): Boolean =
+        if (HookConfigCache.contains(NevisConfig.KEY_VERBOSE_LOG)) {
+            HookConfigCache.getBoolean(NevisConfig.KEY_VERBOSE_LOG, verboseOverride)
+        } else {
+            verboseOverride
+        }
+
+    /**
+     * 模块日志限频：按 `(tag, priority, event)` 去重，避免周期性诊断刷爆模块日志。
      *
-     * - WARN / ERROR 恒放行，保证异常可追溯；
-     * - 其余按 `(tag, priority, event)` 在 1s 窗口内只出首条；
-     *   `hb_write` 心跳类固定 60s 窗口，避免探针目录缺失时每 10s 刷屏。
+     * - 含异常堆栈的 WARN/ERROR 恒放行，保证崩溃可追溯；
+     * - 不带异常的高频 WARN（如 `wsink cfg result=disabled_pending`）3s 窗口；
+     * - 其余 INFO/DEBUG 1s 窗口。
      */
     private fun throttled(priority: Int, tag: String, msg: String): Boolean {
-        if (priority >= Log.WARN) return false
         val event = EVENT.find(msg)?.groupValues?.get(1) ?: msg.take(120)
+        if (priority >= Log.WARN && msg.contains("Exception", ignoreCase = true)) return false
         val key = "$tag|$priority|$event"
-        val window = if (event == "hb_write") 60_000L else 1_000L
+        val window = when {
+            event == "hb_write" -> 60_000L
+            priority >= Log.WARN -> 3_000L
+            else -> 1_000L
+        }
         val now = SystemClock.uptimeMillis()
         val prev = lastEmit[key]
         if (prev != null && now - prev < window) return true
@@ -172,10 +238,93 @@ internal object FrameworkLogBridge {
     }
 
     fun log(priority: Int, tag: String, msg: String) {
+        if (!moduleLogEnabled()) return
         if (throttled(priority, tag, msg)) return
         val target = instance ?: return
         val method = logMethod ?: return
         runCatching { method.invoke(target, priority, tag, msg, null) }
+    }
+}
+
+/**
+ * system_server 启动期 AMS 就绪守卫（反馈问题 1 的统一修复）。
+ *
+ * `loadSystem` 阶段 `ActivityManagerService.mActivityManager` 尚未装配，
+ * 此时 `Context.registerReceiver()` / `sendBroadcast()` 会经
+ * `IActivityManager.registerReceiverWithFeature` 抛 NPE。三处 system_server 接收器
+ * （FrameworkImmersive / FrameworkWindowSink / HookProbe）统一经本对象调度：
+ *  - 先检查 `ActivityManager.getService()` 非 null（精确对应上述 NPE 的空对象）；
+ *  - 未就绪时不调用广播 API，按指数退避在主线程重试，不产生 NPE 堆栈与连续 WARN；
+ *  - 注册成功后置 [amsReady]，各模块用它标记动态广播通道已就绪。
+ */
+internal object SystemServerReady {
+    private const val MAX_ATTEMPTS = 12
+    private const val BASE_DELAY_MS = 500L
+    private const val MAX_DELAY_MS = 8_000L
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile var amsReady = false
+        private set
+
+    /** `ActivityManager.getService()` 即 ContextImpl.registerReceiver 内部取用的 IActivityManager。 */
+    fun isAmsReady(): Boolean {
+        if (amsReady) return true
+        val ok = runCatching {
+            val cls = Class.forName("android.app.ActivityManager")
+            val m = cls.getDeclaredMethod("getService").apply { isAccessible = true }
+            m.invoke(null) != null
+        }.getOrDefault(false)
+        if (ok) amsReady = true
+        return ok
+    }
+
+    /** 启动期 Context / ActivityThread 尚未 attach 的可重试异常。 */
+    class NotReadyException(message: String) : IllegalStateException(message)
+
+    /** 判定异常是否属于「AMS 尚未装配完成 / 远端已死」，而非业务错误。 */
+    fun isAmsNotReady(t: Throwable): Boolean {
+        if (t is NotReadyException || t is DeadObjectException) return true
+        if (t !is NullPointerException) return false
+        val s = t.message.orEmpty()
+        return s.contains("IActivityManager", ignoreCase = true) ||
+            s.contains("registerReceiverWithFeature", ignoreCase = true) ||
+            s.contains("ActivityManager", ignoreCase = true)
+    }
+
+    private fun delayOf(attempt: Int): Long =
+        (BASE_DELAY_MS shl minOf(attempt - 1, 4)).coerceAtMost(MAX_DELAY_MS)
+
+    /**
+     * 在 AMS 就绪后执行 [action]；未就绪或动作再次命中 AMS NPE 时指数退避重试。
+     * 仅在首次等待与最终失败时打一行诊断，不刷屏。
+     */
+    fun schedule(tag: String, label: String, action: () -> Unit, onGiveUp: (() -> Unit)? = null) {
+        var attempt = 0
+        fun step() {
+            attempt++
+            val ready = isAmsReady()
+            val err = if (ready) runCatching(action).exceptionOrNull() else null
+            if (ready && err == null) {
+                amsReady = true
+                return
+            }
+            val amsMissing = !ready || isAmsNotReady(err!!)
+            if (amsMissing && attempt < MAX_ATTEMPTS) {
+                if (ready) amsReady = false
+                if (attempt == 1) {
+                    Log.d(tag, "event=$label result=wait reason=ams_not_ready attempt=$attempt")
+                }
+                main.postDelayed({ step() }, delayOf(attempt))
+                return
+            }
+            if (amsMissing) {
+                Log.w(tag, "event=$label result=fail reason=ams_not_ready_timeout attempt=$attempt")
+            } else {
+                Log.w(tag, "event=$label result=fail attempt=$attempt err=${err.javaClass.simpleName}:${err.message}")
+            }
+            onGiveUp?.invoke()
+        }
+        main.post { step() }
     }
 }
 

@@ -50,6 +50,28 @@ object ConfigSyncHook {
     private const val PROP_RECEIVER = "nevis.config_sync.receiver"
     private const val PROP_APP = "nevis.config_sync.app"
 
+    /**
+     * 自绘 QS 面板即时生效键集合：与 [QSStyleHooks.onConfigChanged] 实际读取的键一一对应。
+     * 任何一项变更广播到达后都必须触发 onConfigChanged，否则 Hook 侧缓存字段（如
+     * shadeAnimType / tileStyleState / statusBar*State）不会刷新，表现为「设置不实时生效」。
+     */
+    private val QS_STYLE_KEYS = setOf(
+        NevisConfig.KEY_HYPEROS_QS_PANEL,
+        NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT,
+        NevisConfig.KEY_HYPEROS_QS_TILE_STYLE,
+        NevisConfig.KEY_M3E_QS_TILE_ICON,
+        NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT,
+        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE,
+        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE,
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN,
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET,
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE,
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT,
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE,
+        NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE,
+        NevisConfig.KEY_MASTER_SWITCH,
+    )
+
     fun install(module: YukiModule) {
         try {
             // onPackageReady 时机早于 Application attach（实测 currentApplication() 为
@@ -127,14 +149,7 @@ object ConfigSyncHook {
                             }
                             // ★ 自绘 QS 样式面板：开关或磁贴布局变更广播到达后即时挂载/撤出或重排，
                             //   无需重启 SystemUI（热重载路径同样由本回调覆盖）。
-                            if (kv.containsKey(NevisConfig.KEY_HYPEROS_QS_PANEL) ||
-                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT) ||
-                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE) ||
-                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN) ||
-                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET) ||
-                                kv.containsKey(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE) ||
-                                kv.containsKey(NevisConfig.KEY_MASTER_SWITCH)
-                            ) {
+                            if (kv.keySet().any { it in QS_STYLE_KEYS }) {
                                 // 把 kv 一并传下去：热重载后当前 ClassLoader 的 HookConfigCache 是空的，
                                 // 直接消费本批键值才能确保编辑磁贴即时生效。
                                 QSStyleHooks.onConfigChanged(module, kv)

@@ -2,6 +2,7 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.ui
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -97,8 +98,8 @@ object NevisNav {
     }
 
     private fun routeForKey(key: String): Route = when {
-        // ★ 新卡片三处注册③：必须排在 qs_ 之前，否则 hyperos_qs_panel 会被截到 QuickSettings。
-        key.contains("hyperos_qs") -> Route.HyperOsQsPanel
+        // ★ 新卡片三处注册③：必须排在 qs_ 之前，否则 hyperos_qs_panel / m3e_qs_tile_icon 会被截到 QuickSettings。
+        key.contains("hyperos_qs") || key == NevisConfig.KEY_M3E_QS_TILE_ICON -> Route.HyperOsQsPanel
         key.contains("qs_") || key.contains("charging") || key.contains("app_window_sink") -> Route.QuickSettings
         key.contains("monet_qs") || key.contains("scrim") || key.contains("m3e_brightness") -> Route.MonetQs
         key.contains("brightness") || key.contains("a14_") -> Route.SystemUi
@@ -109,7 +110,7 @@ object NevisNav {
             key.contains("icon_exit") -> Route.LauncherAnim
         key.contains("launcher") || key.contains("exit_anim") || key.contains("swipe_kill") -> Route.Launcher
         key.contains("deskclock") -> Route.DeskClock
-        // 下拉 / 收起动画 dropdown 卡片在「HyperOS样式QS面板」页内，改动清单与搜索跳转至该页
+        // 下拉 / 收起动画 dropdown 卡片在「NevisQS面板」页内，改动清单与搜索跳转至该页
         key.contains("shade_collapse_anim") || key.contains("shade_anim") -> Route.HyperOsQsPanel
         key.contains("activity_transition") -> Route.ActivityTransitionAnim
         key.contains("task_transition") -> Route.TaskTransitionAnim

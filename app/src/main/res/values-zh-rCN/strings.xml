@@ -1093,10 +1093,12 @@
     <string name="fine_curve_dim_rot">旋转</string>
     <string name="fine_curve_dim_alpha">不透明度</string>
 
-    <!-- HyperOS 样式布局 QS 面板（自绘控制中心） -->
+    <!-- NevisQS 面板（自绘控制中心） -->
     <string name="group_nevisss">Nevisss!</string>
-    <string name="hyperos_qs_panel">HyperOS样式布局QS面板</string>
+    <string name="hyperos_qs_panel">NevisQS面板</string>
     <string name="hyperos_qs_panel_desc">自绘控制中心：4 列网格自由排序、逐层浮现下沉动画，布局独立于系统</string>
+    <string name="m3e_qs_tile_icon">M3E样式QS磁贴图标</string>
+    <string name="m3e_qs_tile_icon_desc">使用 M3E 矢量图标与 Lottie 动画替换自绘磁贴图标</string>
     <string name="hyperos_qs_enable">启用</string>
     <string name="hyperos_qs_disable">禁用</string>
     <string name="hyperos_qs_preview">动画预览</string>
@@ -1116,6 +1118,15 @@
     <string name="hyperos_qs_tile_style_desc">选择自绘控制中心的磁贴外观</string>
     <string name="hyperos_qs_tile_style_block">色块</string>
     <string name="hyperos_qs_tile_style_outline">线框</string>
+    <string name="hyperos_qs_tile_press_effect">磁贴按压效果</string>
+    <string name="hyperos_qs_tile_press_effect_desc">选择 QS 磁贴点击时的按压反馈</string>
+    <string name="hyperos_qs_tile_press_amalor">左右挤压</string>
+    <string name="hyperos_qs_tile_press_none">关闭</string>
+    <string name="hyperos_qs_tile_corner">磁贴圆角</string>
+    <string name="hyperos_qs_tile_corner_inactive">未启用磁贴圆角</string>
+    <string name="hyperos_qs_tile_corner_inactive_desc">G2 连续圆角，0% 为直角，100% 为全圆</string>
+    <string name="hyperos_qs_tile_corner_active">已启用磁贴圆角</string>
+    <string name="hyperos_qs_tile_corner_active_desc">G2 连续圆角，0% 为直角，100% 为全圆</string>
     <string name="hyperos_qs_status_bar">状态栏</string>
     <string name="hyperos_qs_status_bar_align">对齐方式</string>
     <string name="hyperos_qs_status_bar_align_desc">选择自绘控制中心状态栏图标的对齐方式</string>
@@ -1127,6 +1138,15 @@
     <string name="hyperos_qs_status_bar_offset_desc">相对屏幕宽度的比例，0% 贴对应边，100% 到对侧边</string>
     <string name="hyperos_qs_status_bar_scale">大小</string>
     <string name="hyperos_qs_status_bar_scale_desc">调节状态栏图标与文字的显示大小</string>
+    <string name="hyperos_qs_status_bar_battery_percent">电池百分比</string>
+    <string name="hyperos_qs_status_bar_battery_percent_desc">选择状态栏电池百分比的显示位置</string>
+    <string name="hyperos_qs_battery_percent_hidden">不显示</string>
+    <string name="hyperos_qs_battery_percent_inside">电池图标内</string>
+    <string name="hyperos_qs_battery_percent_outside">电池图标外（右侧）</string>
+    <string name="hyperos_qs_status_bar_battery_style">电池图标样式</string>
+    <string name="hyperos_qs_status_bar_battery_style_desc">选择状态栏电池图标样式；旧版描边样式不支持电池内百分比</string>
+    <string name="hyperos_qs_battery_style_solid">实心样式</string>
+    <string name="hyperos_qs_battery_style_outline">旧版描边样式</string>
     <string name="qs_tile_wifi">Wi-Fi</string>
     <string name="qs_tile_mobile">移动数据</string>
     <string name="qs_tile_bluetooth">蓝牙</string>
@@ -1149,8 +1169,8 @@
     <string name="entry_shade_anim_desc">多种下拉与收起动画统一在此选择</string>
     <string name="shade_anim_type">动画类型</string>
     <string name="shade_anim_type_desc">选择下拉 / 收起时使用的动画</string>
-    <string name="shade_anim_type_default">默认（原生）</string>
-    <string name="shade_anim_type_hyperos">HyperOS（右上角缩放逐层展开）</string>
+    <string name="shade_anim_type_default">默认</string>
+    <string name="shade_anim_type_hyperos">HyperOS</string>
     <string name="shade_anim_type_spring">弹簧（待接入）</string>
     <string name="shade_anim_type_ease_out">缓出（待接入）</string>
     <string name="shade_anim_type_custom">自定义曲线（待接入）</string>

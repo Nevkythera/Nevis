@@ -220,6 +220,22 @@ object FrameworkWindowSink {
     private const val EXTRA_KV = "kv"
     private const val PREFS_NAME = "nevis_prefs"
 
+    /**
+     * 本模块所有会流向系统进程的自定义广播 action。AMS 的
+     * checkBroadcastFromSystem 对「系统 UID 发送的非 protected-broadcast」会打
+     * Slog.wtf + new Throwable() 抓栈；开机阶段 LSPosed 日志桥接会转发这些 WTF，
+     * 高频时足以压垮 LSP 核心服务。这里统一短路诊断检查，不影响广播投递。
+     */
+    /**
+     * 自有广播统一按前缀短路 AMS `checkBroadcastFromSystem` 的 WTF。
+     *
+     * 逐项枚举会漏 action（实测崩溃报告里 `HOOK_PONG` 就漏了），每条
+     * `Sending non-protected broadcast` WTF 都带 `Caused by: java.lang.Throwable` 堆栈，
+     * 开机期会经 LSPosed 日志桥灌进 daemon 的 logd 通道，放大 lspd 的
+     * `__vfprintf` / `SplitByLogdChunks` 崩溃。按前缀短路可一次覆盖全部自有 action。
+     */
+    private const val OWN_BROADCAST_PREFIX = "com.nevkythera.nevis.action."
+
     private const val BASE_SINK = 0.08f
     private const val MIN_SCALE = 0.7f
     private const val CONFIG_CACHE_MS = 500L
@@ -287,7 +303,10 @@ object FrameworkWindowSink {
     @Volatile private var lastTxLogMs = 0L
     @Volatile private var txFailCount = 0
     @Volatile private var receiverInstalled = false
-    @Volatile private var receiverAttempts = 0
+    /** 动态广播接收器是否注册成功；失败时显式记录，配置判定回落 remote_prefs。 */
+    @Volatile private var recvReady = false
+    /** 配置状态去重的最后一次输出，避免 `disabled_pending` 每 500ms 重复打印。 */
+    @Volatile private var lastCfgState: String? = null
     /** ★ v240：AMS 广播检查短路 hook 的安装状态；失败会延迟重试，避免像 v239 那样静默失效。 */
     @Volatile private var amsHookInstalled = false
     @Volatile private var amsHookAttempts = 0
@@ -450,16 +469,14 @@ object FrameworkWindowSink {
         moduleRef = module
 
         NevisLog.i(TAG, "event=wsink install enter mode=broadcast_push")
+        // ★ 必须最先装：开机早期 SystemUI 一启动就可能高频发 ACTION_PROGRESS，
+        // 若等 resolveHandles / 窗口 hook 都装完再装 AMS 短路，会留下数秒 WTF 窗口。
+        installBroadcastCheckHook(module, cl)
         resolveHandles(cl)
         installSessionHook(module, cl)
         installLayoutFrameHook(module, cl)
         installMatrixHook(module, cl)
         installProgressReceiver(module)
-        // ★ v240：短路 AMS 对本模块 ACTION_PROGRESS 广播的「非保护广播」wtf 日志。
-        // 必须装在真正运行的 FrameworkWindowSink（NevisModule.onSystemServerStarting 实际
-        // 安装的就是它），此前 v239 把同款 hook 写在 207 起已停装的 FrameworkShadeSinkHooks
-        // 死代码里，从未被加载，所以日志一直狂吐。详见 installBroadcastCheckHook 注释。
-        installBroadcastCheckHook(module, cl)
 
         NevisLog.i(
             TAG,
@@ -758,7 +775,11 @@ object FrameworkWindowSink {
         amsHookAttempts++
         runCatching {
             val ams = cl.loadClass("com.android.server.am.ActivityManagerService")
-            val target = ams.declaredMethods.firstOrNull { it.name == "checkBroadcastFromSystem" }
+            // 不同 ROM 可能存在重载；优先取参数含 Intent 的那个，避免挂到错误签名上。
+            val candidates = ams.declaredMethods.filter { it.name == "checkBroadcastFromSystem" }
+            val target = candidates.firstOrNull { m ->
+                m.parameterTypes.any { Intent::class.java.isAssignableFrom(it) }
+            } ?: candidates.firstOrNull()
                 ?: throw IllegalStateException("checkBroadcastFromSystem not found in ActivityManagerService")
             target.isAccessible = true
             module.hook(target)
@@ -767,13 +788,29 @@ object FrameworkWindowSink {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
                     try {
-                        // 本机 ROM 签名：checkBroadcastFromSystem(Intent, ProcessRecord,
-                        // String(callerPackage), int, boolean, List)。第 3 个 String 是
-                        // callerPackage 而非 action，只扫 String 永远命中不了；故遍历全部参数，
-                        // Intent 看 action、String 直接比对，兼容不同 ROM 的参数顺序。
+                        // 遍历全部参数，兼容不同 ROM 的参数顺序：Intent 直接取 action，
+                        // String 直接比对，BroadcastRecord 则反射读其 intent 字段。
                         for (a in chain.getArgs()) {
-                            if (a is Intent && a.action == ACTION_PROGRESS) return@intercept null
-                            if (a is String && a == ACTION_PROGRESS) return@intercept null
+                            if (a == null) continue
+                            val act = when (a) {
+                                is Intent -> a.action
+                                is String -> a
+                                else -> {
+                                    var c: Class<*>? = a.javaClass
+                                    var found: String? = null
+                                    while (c != null && found == null) {
+                                        val f = runCatching {
+                                            c.getDeclaredField("intent").apply { isAccessible = true }
+                                        }.getOrNull()
+                                        if (f != null) {
+                                            found = (runCatching { f.get(a) }.getOrNull() as? Intent)?.action
+                                        }
+                                        c = c.superclass
+                                    }
+                                    found
+                                }
+                            }
+                            if (act != null && act.startsWith(OWN_BROADCAST_PREFIX)) return@intercept null
                         }
                     } catch (_: Throwable) {
                         // 任何异常都走原路径，绝不吞掉 AMS 对其他广播的检查。
@@ -793,93 +830,96 @@ object FrameworkWindowSink {
                     "err=${it.javaClass.simpleName}:${it.message}",
             )
         }
-        if (!amsHookInstalled && amsHookAttempts < 20) {
-            // 开机早期 AMS 类可能尚未就绪；复用进度接收器那套 500ms 延迟重试。
-            // 重试也失败只是日志仍在，绝不阻断进度与渲染链路。
-            handler.postDelayed({ installBroadcastCheckHook(module, cl) }, 500L)
+        if (!amsHookInstalled && amsHookAttempts < 50) {
+            // 开机早期 AMS 类可能尚未就绪；200ms 快速重试覆盖前 10 秒启动窗口，
+            // 尽量让 SystemUI 开始发广播前短路已生效。失败仅日志仍在，绝不阻断进度。
+            handler.postDelayed({ installBroadcastCheckHook(module, cl) }, 200L)
         }
     }
 
     // ------------------------------------------------------------ 广播进度通道
 
     /**
-     * 注册 ACTION_PROGRESS 接收器。沿用 206 实机验证成功的 application context 路径
-     * （`fw_sync result=installed src=application attempt=2`），开机早期 AMS 未就绪时
-     * 500ms 延迟重试；primary 失败再试原包 getSystemContext() 路径。
+     * 注册 ACTION_PROGRESS 接收器。沿用 206 实机验证成功的 application context 路径，
+     * 启动早期 AMS 未装配完成时经 [SystemServerReady] 等待就绪 + 指数退避，不再同一次
+     * 启动流程里连续命中 `IActivityManager.registerReceiverWithFeature` NPE。
+     * 非 AMS 错误才尝试 getSystemContext() 兜底；最终失败显式记录 `recvReady=false`。
      */
     private fun installProgressReceiver(module: YukiModule) {
         if (receiverInstalled) return
-        receiverAttempts++
-        val ctx = runCatching {
-            val at = Class.forName("android.app.ActivityThread")
-            val m = at.getDeclaredMethod("currentApplication").apply { isAccessible = true }
-            (m.invoke(null) as? Context)?.applicationContext
-        }.getOrNull()
-        if (ctx == null) {
-            NevisLog.w(TAG, "event=wsink recv result=retry reason=no_context attempt=$receiverAttempts")
-            retryReceiver(module)
-            return
-        }
-        val filter = IntentFilter().apply {
-            addAction(ACTION_SYNC_CONFIG)
-            addAction(ACTION_PROGRESS)
-        }
-        val recv = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) {
-                runCatching {
-                    when (intent.action) {
-                        ACTION_PROGRESS -> {
-                            val p = intent.getFloatExtra(EXTRA_PROGRESS, 0f)
-                            noteProgress(p)
-                            throttledRecvLog("event=wsink recv p=$p enabled=$enabled", p)
-                        }
-                        ACTION_SYNC_CONFIG -> {
-                            val b: Bundle? = intent.getBundleExtra(EXTRA_KV)
-                            if (b != null && !b.isEmpty) {
-                                if (b.containsKey(NevisConfig.KEY_QS_APP_WINDOW_SINK)) {
-                                    syncedEnabled = b.getBoolean(NevisConfig.KEY_QS_APP_WINDOW_SINK, false)
+        SystemServerReady.schedule(
+            tag = TAG,
+            label = "wsink recv",
+            action = {
+                val ctx = runCatching {
+                    val at = Class.forName("android.app.ActivityThread")
+                    val m = at.getDeclaredMethod("currentApplication").apply { isAccessible = true }
+                    (m.invoke(null) as? Context)?.applicationContext
+                }.getOrNull()
+                    ?: throw SystemServerReady.NotReadyException("no_context")
+                val filter = IntentFilter().apply {
+                    addAction(ACTION_SYNC_CONFIG)
+                    addAction(ACTION_PROGRESS)
+                }
+                val recv = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, intent: Intent) {
+                        runCatching {
+                            when (intent.action) {
+                                ACTION_PROGRESS -> {
+                                    val p = intent.getFloatExtra(EXTRA_PROGRESS, 0f)
+                                    noteProgress(p)
+                                    throttledRecvLog("event=wsink recv p=$p enabled=$enabled", p)
                                 }
-                                if (b.containsKey(NevisConfig.KEY_QS_APP_WINDOW_SINK_FACTOR)) {
-                                    syncedFactor = b.getInt(NevisConfig.KEY_QS_APP_WINDOW_SINK_FACTOR, 100)
+                                ACTION_SYNC_CONFIG -> {
+                                    val b: Bundle? = intent.getBundleExtra(EXTRA_KV)
+                                    if (b != null && !b.isEmpty) {
+                                        if (b.containsKey(NevisConfig.KEY_QS_APP_WINDOW_SINK)) {
+                                            syncedEnabled = b.getBoolean(NevisConfig.KEY_QS_APP_WINDOW_SINK, false)
+                                        }
+                                        if (b.containsKey(NevisConfig.KEY_QS_APP_WINDOW_SINK_FACTOR)) {
+                                            syncedFactor = b.getInt(NevisConfig.KEY_QS_APP_WINDOW_SINK_FACTOR, 100)
+                                        }
+                                        configMs = 0L
+                                    }
                                 }
-                                configMs = 0L
                             }
+                        }.onFailure {
+                            NevisLog.w(TAG, "event=wsink recv result=fail err=${it.javaClass.simpleName}")
                         }
                     }
-                }.onFailure {
-                    NevisLog.w(TAG, "event=wsink recv result=fail err=${it.javaClass.simpleName}")
                 }
-            }
-        }
-        runCatching {
-            ctx.registerReceiver(recv, filter)
-            receiverInstalled = true
-            ctx.sendBroadcast(Intent(ACTION_SYNC_REQUEST).setPackage(MODULE_PACKAGE))
-            NevisLog.i(TAG, "event=wsink recv result=installed src=application attempt=$receiverAttempts")
-        }.onFailure {
-            NevisLog.w(TAG, "event=wsink recv result=fail reason=register_primary attempt=$receiverAttempts", it)
-            val sys = runCatching {
-                val at = Class.forName("android.app.ActivityThread")
-                val mt = at.getDeclaredMethod("currentActivityThread").apply { isAccessible = true }
-                val ms = at.getDeclaredMethod("getSystemContext").apply { isAccessible = true }
-                ms.invoke(mt.invoke(null)) as? Context
-            }.getOrNull()
-            val ok = if (sys != null) {
                 runCatching {
-                    sys.registerReceiver(recv, filter)
+                    ctx.registerReceiver(recv, filter)
                     receiverInstalled = true
-                    sys.sendBroadcast(Intent(ACTION_SYNC_REQUEST).setPackage(MODULE_PACKAGE))
-                    NevisLog.i(TAG, "event=wsink recv result=installed src=system_context attempt=$receiverAttempts")
-                    true
-                }.getOrDefault(false)
-            } else false
-            if (!ok) retryReceiver(module)
-        }
-    }
-
-    private fun retryReceiver(module: YukiModule) {
-        if (receiverInstalled || receiverAttempts >= 20) return
-        handler.postDelayed({ if (!receiverInstalled) installProgressReceiver(module) }, 500L)
+                    recvReady = true
+                    runCatching { ctx.sendBroadcast(Intent(ACTION_SYNC_REQUEST).setPackage(MODULE_PACKAGE)) }
+                    NevisLog.i(TAG, "event=wsink recv result=installed src=application")
+                }.onFailure { primary ->
+                    if (SystemServerReady.isAmsNotReady(primary)) throw primary
+                    val sys = runCatching {
+                        val at = Class.forName("android.app.ActivityThread")
+                        val mt = at.getDeclaredMethod("currentActivityThread").apply { isAccessible = true }
+                        val ms = at.getDeclaredMethod("getSystemContext").apply { isAccessible = true }
+                        ms.invoke(mt.invoke(null)) as? Context
+                    }.getOrNull()
+                    val ok = if (sys != null) {
+                        runCatching {
+                            sys.registerReceiver(recv, filter)
+                            receiverInstalled = true
+                            recvReady = true
+                            runCatching { sys.sendBroadcast(Intent(ACTION_SYNC_REQUEST).setPackage(MODULE_PACKAGE)) }
+                            NevisLog.i(TAG, "event=wsink recv result=installed src=system_context")
+                            true
+                        }.getOrDefault(false)
+                    } else false
+                    if (!ok) throw primary
+                }
+            },
+            onGiveUp = {
+                recvReady = false
+                NevisLog.w(TAG, "event=wsink recv result=unavailable fallback=remote_prefs")
+            },
+        )
     }
 
     // ------------------------------------------------------------ 进度 → 推帧
@@ -994,15 +1034,26 @@ object FrameworkWindowSink {
             if (desired) {
                 enabled = true
                 disabledConfirm = 0
+                if (lastCfgState != "enabled") {
+                    lastCfgState = "enabled"
+                    NevisLog.i(TAG, "event=wsink cfg result=enabled recv_ready=$recvReady")
+                }
             } else {
                 // v210 只防了 prefs == null；prefs 非 null 却偶发读到 false 时，
                 // pushFrame() 的 `!enabled` 会立刻 restoreAll()，展开状态下窗口
                 // 瞬间弹回原大小。连续两次（间隔 500ms）明确读到 disabled 才关闭。
-                disabledConfirm++
+                disabledConfirm = (disabledConfirm + 1).coerceAtMost(2)
                 if (disabledConfirm >= 2) enabled = false
-                throttledLog(
-                    "event=wsink cfg result=disabled_pending confirm=$disabledConfirm keep_enabled=$enabled",
-                )
+                // ★ 状态收敛：disabled_pending / disabled 各只打一次，状态翻转时再打，
+                //   避免 90 秒内 27 次重复输出；同时显式记录动态广播注册状态。
+                val state = if (enabled) "disabled_pending" else "disabled"
+                if (lastCfgState != state) {
+                    lastCfgState = state
+                    throttledLog(
+                        "event=wsink cfg result=$state confirm=$disabledConfirm " +
+                            "keep_enabled=$enabled recv_ready=$recvReady",
+                    )
+                }
             }
             factor = prefs.getInt(NevisConfig.KEY_QS_APP_WINDOW_SINK_FACTOR, factor)
         }.onFailure {

@@ -1673,7 +1673,7 @@ object LockScreenHooks {
     }
 
     /**
-     * 莫奈淡色遮罩色：中性色（浅色白 / 深色黑）与莫奈 `brightnessTrackM3e` 按浓度混合。
+     * 莫奈淡色遮罩色：中性色（浅色白 / 深色黑）与莫奈 `dyeTarget` 按浓度混合。
      * [concentration] 0% = 纯中性（黑/白），100% = 完全呈现带种子色相的莫奈染色目标。
      * 默认 50%（系统平衡档）：既保留莫奈色调，又不至于过艳。取色器不可用（深色/浅色兜底）。
      */
@@ -1683,7 +1683,8 @@ object LockScreenHooks {
             ?: return if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         val neutral = if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE
         val blend = (concentration.coerceIn(0, 100) / 100f).coerceIn(0f, 1f)
-        return blendArgb(neutral, pal.brightnessTrackM3e, blend)
+        // 用未减淡的 secondaryContainer 作为染色目标，避免受 QS 背景淡染改动影响
+        return blendArgb(neutral, pal.dyeTarget, blend)
     }
 
     /** 种子解析（与 MonetQSHooks 同口径）：自定义源优先，否则取 ROM 当前 accent1_600。 */

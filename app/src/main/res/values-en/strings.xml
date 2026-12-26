@@ -1117,10 +1117,12 @@
     <string name="theme_color_cyan">Cyan</string>
     <string name="theme_color_follow_system">Follow system</string>
 
-    <!-- HyperOS-style QS panel (self-drawn control center) -->
+    <!-- NevisQS panel (self-drawn control center) -->
     <string name="group_nevisss">Nevisss!</string>
-    <string name="hyperos_qs_panel">HyperOS-style QS Panel</string>
+    <string name="hyperos_qs_panel">NevisQS Panel</string>
     <string name="hyperos_qs_panel_desc">Self-drawn control center: 4-column free ordering, layered reveal/sink animation, layout independent of system</string>
+    <string name="m3e_qs_tile_icon">M3E-style QS tile icons</string>
+    <string name="m3e_qs_tile_icon_desc">Use M3E vector icons and Lottie animations for self-drawn QS tiles</string>
     <string name="hyperos_qs_enable">Enable</string>
     <string name="hyperos_qs_disable">Disable</string>
     <string name="hyperos_qs_preview">Animation preview</string>
@@ -1140,6 +1142,15 @@
     <string name="hyperos_qs_tile_style_desc">Choose the tile appearance for the custom control center</string>
     <string name="hyperos_qs_tile_style_block">Color block</string>
     <string name="hyperos_qs_tile_style_outline">Outline</string>
+    <string name="hyperos_qs_tile_press_effect">Tile press effect</string>
+    <string name="hyperos_qs_tile_press_effect_desc">Choose the press feedback when tapping a QS tile</string>
+    <string name="hyperos_qs_tile_press_amalor">Horizontal squeeze</string>
+    <string name="hyperos_qs_tile_press_none">Off</string>
+    <string name="hyperos_qs_tile_corner">Tile corners</string>
+    <string name="hyperos_qs_tile_corner_inactive">Inactive tile corner</string>
+    <string name="hyperos_qs_tile_corner_inactive_desc">G2 continuous corner, 0% square, 100% full round</string>
+    <string name="hyperos_qs_tile_corner_active">Active tile corner</string>
+    <string name="hyperos_qs_tile_corner_active_desc">G2 continuous corner, 0% square, 100% full round</string>
     <string name="hyperos_qs_status_bar">Status bar</string>
     <string name="hyperos_qs_status_bar_align">Alignment</string>
     <string name="hyperos_qs_status_bar_align_desc">Choose how status bar icons are aligned in the custom control center</string>
@@ -1151,6 +1162,15 @@
     <string name="hyperos_qs_status_bar_offset_desc">Percentage of screen width: 0% at the chosen edge, 100% at the opposite edge</string>
     <string name="hyperos_qs_status_bar_scale">Size</string>
     <string name="hyperos_qs_status_bar_scale_desc">Adjust the display size of status bar icons and text</string>
+    <string name="hyperos_qs_status_bar_battery_percent">Battery percentage</string>
+    <string name="hyperos_qs_status_bar_battery_percent_desc">Choose where the status bar battery percentage appears</string>
+    <string name="hyperos_qs_battery_percent_hidden">Hidden</string>
+    <string name="hyperos_qs_battery_percent_inside">Inside battery icon</string>
+    <string name="hyperos_qs_battery_percent_outside">Outside battery icon (right)</string>
+    <string name="hyperos_qs_status_bar_battery_style">Battery icon style</string>
+    <string name="hyperos_qs_status_bar_battery_style_desc">Choose the status bar battery icon style; the legacy outline style does not support in-icon percentage</string>
+    <string name="hyperos_qs_battery_style_solid">Solid style</string>
+    <string name="hyperos_qs_battery_style_outline">Legacy outline style</string>
     <string name="qs_tile_wifi">Wi-Fi</string>
     <string name="qs_tile_mobile">Mobile data</string>
     <string name="qs_tile_bluetooth">Bluetooth</string>
@@ -1173,8 +1193,8 @@
     <string name="entry_shade_anim_desc">Choose from multiple pull-down &amp; collapse animations</string>
     <string name="shade_anim_type">Animation type</string>
     <string name="shade_anim_type_desc">Animation used when pulling down or collapsing the shade</string>
-    <string name="shade_anim_type_default">Default (stock)</string>
-    <string name="shade_anim_type_hyperos">HyperOS (top-right zoom + stagger)</string>
+    <string name="shade_anim_type_default">Default</string>
+    <string name="shade_anim_type_hyperos">HyperOS</string>
     <string name="shade_anim_type_spring">Spring (coming soon)</string>
     <string name="shade_anim_type_ease_out">Ease-out (coming soon)</string>
     <string name="shade_anim_type_custom">Custom curve (coming soon)</string>

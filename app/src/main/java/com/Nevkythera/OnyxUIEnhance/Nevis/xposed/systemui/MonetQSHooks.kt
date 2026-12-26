@@ -50,7 +50,8 @@ import java.util.WeakHashMap
  * | 图标圆 | `QSTileBaseView.getCircleColor(I)I` | 同上，直接返回 `mColorActive`/`mColorDisabled` |
  * | 磁贴文字 | `QSTileView.mColorLabelActive/Default/Unavailable` | `qs_tile_on_active` / `qs_tile_on_inactive` / `qs_tile_on_inactive_variant` |
  *
- * 磁贴激活态背景/图标圆统一走 `primary`；未激活态交回 ROM（保留 ROM 自带的不透明度与质感）。
+ * 磁贴激活态背景/图标圆统一走 `primary`；未激活态用与亮度条/音量条同款的
+ * 50% 淡染色莫奈色 `tileInactive`（不再交回 ROM 中性色）。
  * 磁贴文字按状态取色：激活 = onPrimary（深色模式下为暗色、浅色模式下为亮色），
  * 未激活 = onSurface（深色模式下为亮色、浅色模式下为暗色）；次级标识（如 WiFi 的 5GHz）一并覆盖。
  *
@@ -309,7 +310,7 @@ object MonetQSHooks {
             !QSStyleHooks.isActive(module)
 
     /**
-     * 全屏/锁屏 scrim 的门控：总开关 +（「莫奈取色优化」开 **或** 「HyperOS 样式布局 QS 面板」开）。
+     * 全屏/锁屏 scrim 的门控：总开关 +（「莫奈取色优化」开 **或** 「NevisQS 面板」开）。
      * 启用自绘 QS 面板即自动启用本引擎的全屏 scrim，不受「莫奈取色优化」开关控制；
      * [enabled] 的原生重绘互斥只影响原生 QS 磁贴重绘，不影响 scrim。
      */
@@ -449,7 +450,8 @@ object MonetQSHooks {
      *   （0.1.30 用 ROM 的 0.35 alpha 复用会把浅色 primary 压成深色调，已修正）。
      * - state == 0（不可开关 / 禁用）：复用未激活态（state == 1）的取色结果，使两者配色完全一致
      *   （ROM 原实现里不可用态 alpha 仅 0.12，明显比未激活的 0.35 淡，观感不一致，设计要求统一）。
-     * - state == 1（未激活）及其它：交回 ROM 原逻辑。
+     * - state == 1（未激活）：与自绘「色块」磁贴 / 亮度条 / 音量条同款 50% 淡染色莫奈色
+     *   [QsColorEngine.QsPalette.tileInactive]；取色不可用时交回 ROM。
      */
     private fun installTileBgHook(module: YukiModule, cls: Class<*>) {
         val m = findIntMethodDeep(cls, "getTileBackgroundColor") ?: run {
@@ -464,11 +466,13 @@ object MonetQSHooks {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val state = (chain.args.getOrNull(0) as? Int) ?: 0
-                if (state == 2) {
+                if (state == 2 || state == 1) {
                     val self = chain.thisObject as? View
                     val ctx = self?.context
                     val pal = paletteFor(module, isDark(ctx), ctx)
-                    if (pal != null) return@intercept pal.tileActive
+                    if (pal != null) {
+                        return@intercept if (state == 2) pal.tileActive else pal.tileInactive
+                    }
                     return@intercept chain.proceed()
                 }
                 if (state == 0) {

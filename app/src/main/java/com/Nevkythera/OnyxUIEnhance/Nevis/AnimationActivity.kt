@@ -38,7 +38,7 @@ fun AnimationScreen(config: ConfigStore, highlightKey: String? = null, onBack: (
             titleRes = R.string.entry_animation,
             onBack = onBack,
             highlightKey = highlightKey,
-            // 下拉 / 收起动画卡片已移入「HyperOS样式QS面板」页；其余五个功能入口：
+            // 下拉 / 收起动画卡片已移入「NevisQS面板」页；其余五个功能入口：
             // 各页总门控开关已挪到对应三级页「动画预览」下方的高亮开关。
             leadingCard = {
                 SplicedColumnGroup(title = "", highlightKey = highlightKey) {

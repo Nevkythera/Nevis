@@ -19,7 +19,7 @@ sealed interface Route : NavKey {
 
     @Serializable data object QuickSettings : Route
     @Serializable data object MonetQs : Route
-    /** HyperOS 样式布局 QS 面板（自绘控制中心）。 */
+    /** NevisQS 面板（自绘控制中心）。 */
     @Serializable data object HyperOsQsPanel : Route
     @Serializable data object SystemUi : Route
     @Serializable data object StatusBar : Route

@@ -949,9 +949,35 @@ private val SETTING_SEARCH_INDEX = listOf(
     SearchSettingItem(NevisConfig.KEY_MONET_QS_OPTIMIZE, R.string.monet_qs_optimize, R.string.monet_qs_optimize_desc),
     // 安卓17 样式 QS 磁贴展开卡片：与「莫奈取色优化」同组，功能页可直接搜到。
     SearchSettingItem(NevisConfig.KEY_QS_TILE_DETAIL_CARD, R.string.qs_tile_detail_card, R.string.qs_tile_detail_card_desc),
-    // ★ 新卡片三处注册②：HyperOS 样式布局 QS 面板总门控。
+    // ★ 新卡片三处注册②：NevisQS 面板总门控与页内开关。
     SearchSettingItem(NevisConfig.KEY_HYPEROS_QS_PANEL, R.string.hyperos_qs_panel, R.string.hyperos_qs_panel_desc),
     SearchSettingItem(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, R.string.hyperos_qs_tile_style, R.string.hyperos_qs_tile_style_desc),
+    SearchSettingItem(NevisConfig.KEY_M3E_QS_TILE_ICON, R.string.m3e_qs_tile_icon, R.string.m3e_qs_tile_icon_desc),
+    SearchSettingItem(
+        NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT,
+        R.string.hyperos_qs_tile_press_effect,
+        R.string.hyperos_qs_tile_press_effect_desc,
+    ),
+    SearchSettingItem(
+        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE,
+        R.string.hyperos_qs_tile_corner_inactive,
+        R.string.hyperos_qs_tile_corner_inactive_desc,
+    ),
+    SearchSettingItem(
+        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE,
+        R.string.hyperos_qs_tile_corner_active,
+        R.string.hyperos_qs_tile_corner_active_desc,
+    ),
+    SearchSettingItem(
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT,
+        R.string.hyperos_qs_status_bar_battery_percent,
+        R.string.hyperos_qs_status_bar_battery_percent_desc,
+    ),
+    SearchSettingItem(
+        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE,
+        R.string.hyperos_qs_status_bar_battery_style,
+        R.string.hyperos_qs_status_bar_battery_style_desc,
+    ),
     SearchSettingItem(NevisConfig.KEY_FIX_QS_SWIPE_EXIT, R.string.fix_qs_swipe_exit, R.string.fix_qs_swipe_exit_desc),
     SearchSettingItem(NevisConfig.KEY_DISABLE_QS_BOUNCE, R.string.disable_qs_bounce, R.string.disable_qs_bounce_desc),
     // 系统界面杂项（SystemUiActivity）

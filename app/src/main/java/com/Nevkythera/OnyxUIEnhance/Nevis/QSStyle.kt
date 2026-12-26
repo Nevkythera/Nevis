@@ -1,9 +1,17 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.TargetBasedAnimation
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -16,14 +24,20 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.key
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
@@ -33,12 +47,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -54,10 +71,12 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -68,22 +87,26 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import android.animation.ValueAnimator
 import android.graphics.PorterDuff
+import android.view.Choreographer
 import android.widget.ImageView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -98,11 +121,20 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.OptionWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIconButton
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SliderWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SwitchWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.AnimPreviewColors
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.animPreviewColors
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.entry
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.previewBlockTextStyle
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.previewLabelTextStyle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -195,6 +227,15 @@ data class QSStyleStrings(
     val extraTileIds: Map<String, String> = emptyMap(),
     /** SystemUI 真实存在的磁贴候选（含第三方入口）；空表示尚未同步成功。 */
     val availableTileIds: List<String> = emptyList(),
+    /** 编辑态「完成」按钮文案（控制中心内编辑态与设置页共用）。 */
+    val doneLabel: String = "完成",
+    /** 编辑态「恢复默认布局」按钮文案。 */
+    val resetLabel: String = "恢复默认布局",
+    /** 恢复默认布局二次确认弹窗文案。 */
+    val resetConfirmTitle: String = "恢复默认布局？",
+    val resetConfirmMessage: String = "将清除当前磁贴顺序，恢复默认 QS 磁贴排列",
+    val cancelLabel: String = "取消",
+    val confirmLabel: String = "确定",
 )
 
 /**
@@ -209,8 +250,20 @@ data class QSStyleColors(
     val onSecondary: Color,
     val outline: Color,
     val iconTint: Color,
-    /** 亮度/音量竖条未激活轨：与「莫奈取色优化」M3E 亮度条同源 secondaryContainer。 */
+    /** 亮度/音量未激活轨 & 未开启色块磁贴同款背景：50% 淡染色莫奈色（secondaryContainer × 中性色）。 */
     val sliderTrack: Color = outline,
+)
+
+/** 页内预览主题色 → 宿主 QS 编辑态配色，候选区/工具栏与设置页同源。 */
+private fun AnimPreviewColors.toQSStyleColors(): QSStyleColors = QSStyleColors(
+    container = container,
+    primary = primary,
+    onPrimary = onPrimary,
+    secondary = secondary,
+    onSecondary = onSecondary,
+    outline = outline,
+    iconTint = iconTint,
+    sliderTrack = outline,
 )
 
 /**
@@ -257,6 +310,13 @@ fun rememberQSStyleStrings(
         notPlayingLabel = stringResource(R.string.hyperos_qs_not_playing),
         playDescription = stringResource(R.string.hyperos_qs_play),
         addTilesLabel = stringResource(R.string.hyperos_qs_add_tiles),
+        doneLabel = stringResource(R.string.hyperos_qs_done),
+        resetLabel = stringResource(R.string.hyperos_qs_reset),
+        resetConfirmTitle = if (zh) "恢复默认布局？" else "Reset layout?",
+        resetConfirmMessage = if (zh) "将清除当前磁贴顺序，恢复默认 QS 磁贴排列"
+        else "This will clear the current tile order and restore the default QS layout",
+        cancelLabel = if (zh) "取消" else "Cancel",
+        confirmLabel = if (zh) "确定" else "OK",
         tileLabels = labels,
         tileIcons = icons,
         extraTileIds = extra,
@@ -266,6 +326,125 @@ fun rememberQSStyleStrings(
 
 /** 4 列网格；进入/退出动画统一为整体向下位移淡入（无逐层 lag）。 */
 private const val HYPEROS_QS_COLUMNS = 4
+/** 磁贴最大跨度（长×宽，行×列），最高 3×3。 */
+private const val QS_TILE_MAX_SPAN = 3
+
+/** 带跨行/跨列尺寸的磁贴布局条目；1×1 序列化时省略后缀，兼容旧布局字符串。 */
+private data class QsTileEntry(val spec: String, val rows: Int = 1, val cols: Int = 1)
+
+/** 编辑态点击增删时，磁贴在「已加入网格 ↔ 候选区」之间飞行的补间状态。 */
+private data class QsFlyCard(
+    val spec: String,
+    val from: androidx.compose.ui.geometry.Rect,
+    val to: androidx.compose.ui.geometry.Rect,
+    val progress: Animatable<Float, AnimationVector1D>,
+)
+
+private fun lerpF(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/**
+ * 编辑态磁贴位置/尺寸弹簧补间：sharedElement 只在可见性切换时驱动，
+ * 尺寸手柄拖拽期间同一 key 的 bounds 变化会瞬移；这里由四个 Animatable
+ * 在布局阶段驱动位置与尺寸，重排/缩放全程连贯且零逐帧重组。
+ */
+private class QsTileBoundsMotion(initial: Rect) {
+    val x = Animatable(initial.left)
+    val y = Animatable(initial.top)
+    val width = Animatable(initial.width)
+    val height = Animatable(initial.height)
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    fun animateTo(target: Rect, scope: CoroutineScope) {
+        scope.launch {
+            val spec = MotionScheme.expressive().fastSpatialSpec<Float>()
+            launch { x.animateTo(target.left, spec) }
+            launch { y.animateTo(target.top, spec) }
+            launch { width.animateTo(target.width, spec) }
+            launch { height.animateTo(target.height, spec) }
+        }
+    }
+
+    fun snapTo(target: Rect, scope: CoroutineScope) {
+        scope.launch {
+            x.snapTo(target.left)
+            y.snapTo(target.top)
+            width.snapTo(target.width)
+            height.snapTo(target.height)
+        }
+    }
+}
+
+/** 在布局阶段读取补间进度，替代固定 offset + size 的瞬移定位。 */
+private fun Modifier.qsAnimatedBounds(motion: QsTileBoundsMotion): Modifier =
+    layout { measurable, _ ->
+        val w = motion.width.value.roundToInt().coerceAtLeast(1)
+        val h = motion.height.value.roundToInt().coerceAtLeast(1)
+        val placeable = measurable.measure(Constraints.fixed(w, h))
+        layout(w, h) {
+            placeable.place(motion.x.value.roundToInt(), motion.y.value.roundToInt())
+        }
+    }
+
+private fun parseTileEntries(layout: String): List<QsTileEntry> {
+    val parsed = layout.split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { raw ->
+            val spec = raw.substringBefore(":").trim()
+            if (spec.isEmpty()) return@mapNotNull null
+            val suffix = raw.substringAfter(":", "").trim()
+            val parts = suffix.split("x", "X")
+            val rows = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(1, QS_TILE_MAX_SPAN) ?: 1
+            val cols = parts.getOrNull(1)?.toIntOrNull()
+                ?.coerceIn(1, minOf(QS_TILE_MAX_SPAN, HYPEROS_QS_COLUMNS)) ?: 1
+            // 内置 2×2 功能卡（亮度/音量、媒体）尺寸固定，不随后缀变形
+            if (spec in NevisConfig.QS_SPECIAL_SPECS) QsTileEntry(spec, 2, 2)
+            else QsTileEntry(spec, rows, cols)
+        }
+        .distinctBy { it.spec }
+    // 兼容旧布局字符串：缺失的内置 2×2 功能卡自动补齐到顶部
+    val specials = listOf(
+        QsTileEntry(NevisConfig.QS_SPECIAL_SLIDER, 2, 2),
+        QsTileEntry(NevisConfig.QS_SPECIAL_MEDIA, 2, 2),
+    ).filterNot { s -> parsed.any { it.spec == s.spec } }
+    return specials + parsed
+}
+
+private fun formatTileEntries(entries: List<QsTileEntry>): String = entries.joinToString(",") { e ->
+    if (e.rows == 1 && e.cols == 1) e.spec else "${e.spec}:${e.rows}x${e.cols}"
+}
+
+private data class PlacedTile(val entry: QsTileEntry, val row: Int, val col: Int)
+
+/**
+ * 4 列网格自动排版：按布局顺序依次寻找第一个可容纳 rows×cols 的连续空位（允许回填前方空洞），
+ * 与桌面图标网格一致；跨行/跨列磁贴不会覆盖已占用格位。
+ */
+private fun placeTiles(entries: List<QsTileEntry>): List<PlacedTile> {
+    val occupied = HashSet<Int>()
+    val placed = ArrayList<PlacedTile>(entries.size)
+    for (entry in entries) {
+        val rows = entry.rows.coerceIn(1, QS_TILE_MAX_SPAN)
+        val cols = entry.cols.coerceIn(1, minOf(QS_TILE_MAX_SPAN, HYPEROS_QS_COLUMNS))
+        var row = 0
+        while (true) {
+            val col = (0..(HYPEROS_QS_COLUMNS - cols)).firstOrNull { c ->
+                (0 until rows).all { dr ->
+                    (0 until cols).all { dc -> (row + dr) * HYPEROS_QS_COLUMNS + (c + dc) !in occupied }
+                }
+            }
+            if (col != null) {
+                for (dr in 0 until rows) {
+                    for (dc in 0 until cols) occupied.add((row + dr) * HYPEROS_QS_COLUMNS + (col + dc))
+                }
+                placed.add(PlacedTile(entry.copy(rows = rows, cols = cols), row, col))
+                break
+            }
+            row++
+        }
+    }
+    return placed
+}
 
 /** 自绘 QS 样式管理页（模板复用自定义过渡动画页：门控高亮开关 + 折叠预览配置区）。 */
 @Composable
@@ -283,10 +462,16 @@ private fun QSStylePage(
 ) {
     val masterEnabled by config.hyperosQsPanel
     val tileStyle by config.hyperosQsTileStyle
+    val m3eTileIcons by config.m3eQsTileIcon
+    val tilePressEffect by config.hyperosQsTilePressEffect
+    val tileCornerInactive by config.hyperosQsTileCornerInactive
+    val tileCornerActive by config.hyperosQsTileCornerActive
     val shadeAnimType by config.shadeCollapseAnimType
     val statusBarAlign by config.hyperosQsStatusBarAlign
     val statusBarOffset by config.hyperosQsStatusBarOffset
     val statusBarScale by config.hyperosQsStatusBarScale
+    val statusBarBatteryPercent by config.hyperosQsStatusBarBatteryPercent
+    val statusBarBatteryStyle by config.hyperosQsStatusBarBatteryStyle
     val masterSwitchLabel = if (masterEnabled) {
         stringResource(R.string.hyperos_qs_enable)
     } else {
@@ -365,6 +550,81 @@ private fun QSStylePage(
 
             Spacer(Modifier.height(12.dp))
 
+            // ===== QS 磁贴按压效果：dropdownmenu 选择，默认 Amalor 连通宽度按压（不含圆角按压变化）=====
+            SplicedColumnGroup(
+                title = stringResource(R.string.hyperos_qs_tile_press_effect),
+                highlightKey = highlightKey,
+            ) {
+                entry(NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT) {
+                    val pressOptions = listOf(
+                        stringResource(R.string.hyperos_qs_tile_press_amalor),
+                        stringResource(R.string.hyperos_qs_tile_press_none),
+                    )
+                    ChoiceWidget(
+                        title = stringResource(R.string.hyperos_qs_tile_press_effect),
+                        description = stringResource(R.string.hyperos_qs_tile_press_effect_desc),
+                        options = pressOptions,
+                        selectedIndex = if (tilePressEffect == NevisConfig.QS_TILE_PRESS_NONE) 1 else 0,
+                        onSelect = { idx ->
+                            config.setHyperosQsTilePressEffect(
+                                if (idx == 1) NevisConfig.QS_TILE_PRESS_NONE
+                                else NevisConfig.QS_TILE_PRESS_AMALOR
+                            )
+                        },
+                        reserveLeadingSlot = false,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ===== QS 磁贴圆角自定义：未启用 / 已启用各一个 0%~100% 入口（G2 连续圆角）=====
+            SplicedColumnGroup(
+                title = stringResource(R.string.hyperos_qs_tile_corner),
+                highlightKey = highlightKey,
+            ) {
+                entry(NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE) {
+                    SliderWidget(
+                        title = stringResource(R.string.hyperos_qs_tile_corner_inactive),
+                        description = stringResource(R.string.hyperos_qs_tile_corner_inactive_desc),
+                        value = tileCornerInactive.toFloat(),
+                        onValueChange = { config.setHyperosQsTileCornerInactive(it.toInt()) },
+                        valueRange = 0f..100f,
+                        valueText = "$tileCornerInactive%",
+                    )
+                }
+                entry(NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE) {
+                    SliderWidget(
+                        title = stringResource(R.string.hyperos_qs_tile_corner_active),
+                        description = stringResource(R.string.hyperos_qs_tile_corner_active_desc),
+                        value = tileCornerActive.toFloat(),
+                        onValueChange = { config.setHyperosQsTileCornerActive(it.toInt()) },
+                        valueRange = 0f..100f,
+                        valueText = "$tileCornerActive%",
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // ===== M3E 样式 QS 磁贴图标（默认开启，使用 overlay_icons.apk 的 AVD/Lottie 图标）=====
+            SplicedColumnGroup(
+                title = "",
+                highlightKey = highlightKey,
+            ) {
+                entry(NevisConfig.KEY_M3E_QS_TILE_ICON) {
+                    SwitchWidget(
+                        title = stringResource(R.string.m3e_qs_tile_icon),
+                        description = stringResource(R.string.m3e_qs_tile_icon_desc),
+                        reserveIconSpace = false,
+                        checked = m3eTileIcons,
+                        onCheckedChange = config::setM3eQsTileIcon,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
             // ===== 下拉 / 收起动画类型：dropdownmenu 卡片，按 ShadeAnimTypes 标记分发 =====
             SplicedColumnGroup(
                 title = stringResource(R.string.shade_anim_type),
@@ -374,9 +634,6 @@ private fun QSStylePage(
                     val animLabels = mapOf(
                         NevisConfig.ShadeAnimTypes.DEFAULT to stringResource(R.string.shade_anim_type_default),
                         NevisConfig.ShadeAnimTypes.HYPEROS to stringResource(R.string.shade_anim_type_hyperos),
-                        NevisConfig.ShadeAnimTypes.SPRING to stringResource(R.string.shade_anim_type_spring),
-                        NevisConfig.ShadeAnimTypes.EASE_OUT to stringResource(R.string.shade_anim_type_ease_out),
-                        NevisConfig.ShadeAnimTypes.CUSTOM to stringResource(R.string.shade_anim_type_custom),
                     )
                     val animOptions = NevisConfig.ShadeAnimTypes.ORDER.map { animLabels.getValue(it) }
                     val animSelectedIndex = NevisConfig.ShadeAnimTypes.ORDER.indexOf(shadeAnimType).coerceAtLeast(0)
@@ -411,6 +668,11 @@ private fun QSStylePage(
                                 editing = editing,
                                 strings = styleStrings,
                                 tileStyle = tileStyle,
+                                m3eTileIcons = m3eTileIcons,
+                                tilePressEffect = tilePressEffect,
+                                cornerInactivePercent = tileCornerInactive,
+                                cornerActivePercent = tileCornerActive,
+                                overlayResources = remember(appCtx) { loadOverlayIcons(appCtx) },
                             )
                         }
                     }
@@ -478,6 +740,61 @@ private fun QSStylePage(
                                 description = stringResource(R.string.hyperos_qs_status_bar_scale_desc),
                             )
                         }
+                        entry(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE) {
+                            val styleOptions = listOf(
+                                stringResource(R.string.hyperos_qs_battery_style_solid),
+                                stringResource(R.string.hyperos_qs_battery_style_outline),
+                            )
+                            ChoiceWidget(
+                                title = stringResource(R.string.hyperos_qs_status_bar_battery_style),
+                                description = stringResource(R.string.hyperos_qs_status_bar_battery_style_desc),
+                                options = styleOptions,
+                                selectedIndex = if (statusBarBatteryStyle == NevisConfig.QS_BATTERY_STYLE_OUTLINE) 1 else 0,
+                                onSelect = { idx ->
+                                    val style = if (idx == 1) {
+                                        NevisConfig.QS_BATTERY_STYLE_OUTLINE
+                                    } else NevisConfig.QS_BATTERY_STYLE_SOLID
+                                    config.setHyperosQsStatusBarBatteryStyle(style)
+                                    // 旧版描边样式不支持电池内百分比，自动切到右侧，避免配置与 UI 不一致
+                                    if (style == NevisConfig.QS_BATTERY_STYLE_OUTLINE &&
+                                        statusBarBatteryPercent == NevisConfig.QS_BATTERY_PERCENT_INSIDE
+                                    ) {
+                                        config.setHyperosQsStatusBarBatteryPercent(
+                                            NevisConfig.QS_BATTERY_PERCENT_OUTSIDE,
+                                        )
+                                    }
+                                },
+                                reserveLeadingSlot = false,
+                            )
+                        }
+                        entry(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT) {
+                            val isOutline = statusBarBatteryStyle == NevisConfig.QS_BATTERY_STYLE_OUTLINE
+                            val percentOptions = buildList {
+                                add(stringResource(R.string.hyperos_qs_battery_percent_hidden))
+                                if (!isOutline) add(stringResource(R.string.hyperos_qs_battery_percent_inside))
+                                add(stringResource(R.string.hyperos_qs_battery_percent_outside))
+                            }
+                            ChoiceWidget(
+                                title = stringResource(R.string.hyperos_qs_status_bar_battery_percent),
+                                description = stringResource(R.string.hyperos_qs_status_bar_battery_percent_desc),
+                                options = percentOptions,
+                                selectedIndex = when (statusBarBatteryPercent) {
+                                    NevisConfig.QS_BATTERY_PERCENT_HIDDEN -> 0
+                                    NevisConfig.QS_BATTERY_PERCENT_OUTSIDE -> percentOptions.lastIndex
+                                    else -> if (isOutline) percentOptions.lastIndex else 1
+                                },
+                                onSelect = { idx ->
+                                    config.setHyperosQsStatusBarBatteryPercent(
+                                        when {
+                                            idx == 0 -> NevisConfig.QS_BATTERY_PERCENT_HIDDEN
+                                            idx == percentOptions.lastIndex -> NevisConfig.QS_BATTERY_PERCENT_OUTSIDE
+                                            else -> NevisConfig.QS_BATTERY_PERCENT_INSIDE
+                                        }
+                                    )
+                                },
+                                reserveLeadingSlot = false,
+                            )
+                        }
                     }
 
                     // ===== 编辑 / 恢复默认 =====
@@ -516,9 +833,12 @@ private fun QSStylePage(
  * HyperOS 展开 / 收起动画参数（App 预览与 SystemUI Hook 共用）。
  *
  * 展开：ValueAnimator 走线性时间，逐层 [linear] 时间轴铺满 [EXPAND_MS]，
- * 每层位移/缩放独立套用 [EXPAND_INTERPOLATOR]（完整从快到慢），不透明度按进度线性渐变。
+ * 每层位移/缩放独立套用 [EXPAND_INTERPOLATOR]（快→慢），不透明度按进度线性渐变。
  * 收起：保持原有快速收敛链路（[COLLAPSE_INTERPOLATOR] + [LAYER_STAGGER_MS] / [LAYER_DURATION_MS]），
- * 与展开参数解耦，避免改动收起观感。
+ * 与展开参数解耦，收起观感已确认，不随展开调整。
+ *
+ * 注：`revealState` 是动画自身的时间进度，不是系统 shade 进度 p；
+ * p 只用于触发状态机判定方向，不参与逐层绘制。
  */
 object HyperOsShadeAnim {
     const val START_SCALE = 0.5f
@@ -544,12 +864,19 @@ object HyperOsShadeAnim {
  * @param expansion 非 null 时由外部原生展开进度驱动（SystemUI hook 实机场景），隐藏预览播放控件；
  *                  null 时为 Nevis 页内预览，由内部 Animatable 自驱动并展示播放/进度控件。
  */
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun QSStylePanel(
     layout: String,
     onLayoutChange: (String) -> Unit,
     strings: QSStyleStrings,
     editing: Boolean = false,
+    /** 宿主模式：长按空白处 / 状态栏占位切换编辑态的回调；null 表示页内预览（由设置页开关控制）。 */
+    onEditingChange: ((Boolean) -> Unit)? = null,
+    /** 宿主模式：编辑态「恢复默认布局」回调。 */
+    onResetLayout: (() -> Unit)? = null,
+    /** 宿主模式：磁贴拖拽重排开始/结束，供 View 层暂停滚动拦截。 */
+    onDragActiveChange: ((Boolean) -> Unit)? = null,
     expansion: Float? = null,
     /** 宿主模式：原生展开进度的 State。读取下推到 graphicsLayer lambda，避免整树重组。 */
     expansionState: State<Float>? = null,
@@ -562,6 +889,14 @@ fun QSStylePanel(
     onTileLongClick: ((String) -> Unit)? = null,
     /** 磁贴外观：block=色块（M3E 大色块，默认），outline=线框（无字外框）。 */
     tileStyle: String = NevisConfig.QS_TILE_STYLE_BLOCK,
+    /** M3E 样式 QS 磁贴图标（默认开启，仅作用于自绘 NevisQS 面板）。 */
+    m3eTileIcons: Boolean = true,
+    /** QS 磁贴按压效果：amalor=Amalor 连通宽度按压（默认），none=关闭。 */
+    tilePressEffect: String = NevisConfig.QS_TILE_PRESS_AMALOR,
+    /** QS 磁贴未启用态圆角百分比（0~100，G2 连续圆角）。 */
+    cornerInactivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
+    /** QS 磁贴启用态圆角百分比（0~100，G2 连续圆角）。 */
+    cornerActivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
     /** 宿主模式真实系统亮度 State（0..1）；读取下推到亮度条子组件，拖动不重组磁贴网格。 */
     brightnessState: State<Float>? = null,
     /** 宿主模式亮度拖动回调。 */
@@ -584,7 +919,7 @@ fun QSStylePanel(
     overlayResources: android.content.res.Resources? = null,
     /** HyperOS 展开动画进度 State（0..1）；null 表示不启用逐层控制（默认 type），读取下推到 graphicsLayer。 */
     revealState: State<Float?>? = null,
-    /** 当前动画方向（true=展开 / false=收起）；仅展开使用逐层完整 ease-out 时间轴，收起保持原链路。 */
+    /** 兼容保留：拉出/收起现已统一到同一线性时间轴与同一逐层映射，不再按方向分叉。 */
     revealExpanding: State<Boolean>? = null,
 ) {
     // 候选严格以 SystemUI 动态同步的真实入口为准；仅 App 内预览模式（无宿主同步）才用静态默认布局。
@@ -593,9 +928,14 @@ fun QSStylePanel(
             if (colors == null) HYPEROS_QS_TILE_BY_ID.keys.toList() else emptyList()
         }
     }
-    val tileIds = remember(layout, allowedIds) {
-        layout.split(",").map { it.trim() }.filter { it in allowedIds }.distinct()
+    val tileEntries = remember(layout, allowedIds, colors) {
+        val parsed = parseTileEntries(layout)
+        // 宿主模式编辑操作严格按 layout 顺序（与 tileStates 展示一致），
+        // 不因候选尚未探测完成而丢失 layout 中的项，避免拖拽 index 与实际网格错位。
+        if (colors != null) parsed else parsed.filter { it.spec in allowedIds }
     }
+    val tileIds = remember(tileEntries) { tileEntries.map { it.spec } }
+    val currentTileEntries by rememberUpdatedState(tileEntries)
     val currentTileIds by rememberUpdatedState(tileIds)
     val currentOnLayoutChange by rememberUpdatedState(onLayoutChange)
 
@@ -605,12 +945,34 @@ fun QSStylePanel(
     val brightnessLocal = remember { mutableFloatStateOf(0.62f) }
     val volumeLocal = remember { mutableFloatStateOf(0.5f) }
     var brightness by brightnessLocal
+    val scope = rememberCoroutineScope()
     var draggingId by remember { mutableStateOf<String?>(null) }
+    /** 桌面式拖拽：被拖磁贴相对手指的实时位移与放大；松手后弹簧归位，不触发逐帧重组。 */
+    val dragTranslation = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    /** 松手后的归位动画进行中：保留被拖磁贴的抬升图层直到位移收敛。 */
+    var settleSpec by remember { mutableStateOf<String?>(null) }
+    val dragScale by animateFloatAsState(
+        targetValue = if (draggingId != null || settleSpec != null) 1.18f else 1f,
+        animationSpec = MotionScheme.expressive().fastSpatialSpec<Float>(),
+        label = "qs_tile_drag_scale",
+    )
+    /** 编辑态长按原地松手后进入「尺寸调整待命」的磁贴：边框高亮 + 右下角伸长手柄。 */
+    var selectedSpec by remember { mutableStateOf<String?>(null) }
+    /** 恢复默认布局二次确认弹窗显示态。 */
+    var showResetConfirm by remember { mutableStateOf(false) }
+    LaunchedEffect(editing) {
+        if (!editing) {
+            showResetConfirm = false
+            selectedSpec = null
+            draggingId = null
+            settleSpec = null
+            scope.launch { dragTranslation.snapTo(Offset.Zero) }
+        }
+    }
     var localActiveIds by remember {
         mutableStateOf(HYPEROS_QS_TILE_CATALOG.filter { it.defaultOn }.map { it.id }.toSet())
     }
     val progress = remember { Animatable(1f) }
-    val scope = rememberCoroutineScope()
     var playing by remember { mutableStateOf(false) }
 
     // 循环播放「收起 → 展开」，中途反向连续；只在页内预览模式启动，实机由原生进度驱动。
@@ -648,12 +1010,23 @@ fun QSStylePanel(
     val tileCenters = remember { mutableStateMapOf<String, Offset>() }
     val recordTileCenter: (String, androidx.compose.ui.layout.LayoutCoordinates) -> Unit =
         { key, coords ->
-            val c = coords.boundsInRoot().center
-            if (tileCenters[key] != c) tileCenters[key] = c
+            // 编辑态关闭逐层 reveal 动画，不读 tileCenters；
+            // 此时跳过每帧 boundsInRoot() 遍历与 stateMap 写入，避免拖慢共享元素整理动画。
+            if (!editing) {
+                val c = coords.boundsInRoot().center
+                if (tileCenters[key] != c) tileCenters[key] = c
+            }
         }
     // 逐层时间轴需要最大层号（layer 0 = 亮度条/媒体，layer 1..N = 磁贴行），
     // 让展开的 stagger + 单层时长精确铺满 EXPAND_MS，不浪费 ease-out 慢尾段。
-    val sourceCount = tiles?.size ?: tileIds.size
+    // 磁贴图标按磁贴实际边长比例缩放：4 列网格、12dp 左右内边距、8dp 列间距，
+    // 竖屏（≈393dp）得 28dp 与原值一致；横屏屏宽更大，磁贴同步变大，图标放大到上限 48dp，
+    // 不再因写死 28dp 而在横屏显得过小。
+    val tileIconSize = run {
+        val widthDp = LocalContext.current.resources.configuration.screenWidthDp
+        ((widthDp - 48f) / HYPEROS_QS_COLUMNS * 0.33f).dp.coerceIn(28.dp, 48.dp)
+    }
+    val sourceCount = tiles?.size ?: tileIds.count { it !in NevisConfig.QS_SPECIAL_SPECS }
     val maxLayer = (sourceCount + HYPEROS_QS_COLUMNS - 1) / HYPEROS_QS_COLUMNS + 1
     val expandStagger = minOf(
         HyperOsShadeAnim.EXPAND_STAGGER_MS,
@@ -661,9 +1034,18 @@ fun QSStylePanel(
     )
     val expandLayerDuration = (HyperOsShadeAnim.EXPAND_MS - maxLayer * expandStagger)
         .coerceAtLeast(1f)
+    // 只有逐层动画真正在播（0 < r < 1）时才挂 graphicsLayer：
+    // 默认 type（null）与动画端点（0f/1f）完全不挂层，避免 18+ 个空/静止 RenderNode
+    // 常驻参与 shade 0→1 的逐帧合成。derivedStateOf 只在布尔结果翻转时重组，不随帧重组。
+    val useRevealLayers by remember(revealState) {
+        derivedStateOf { revealState?.value?.let { it > 0f && it < 1f } == true }
+    }
     val revealTile: (String, Int) -> Modifier = { key, layer ->
         val state = revealState
-        if (state == null) Modifier else Modifier.graphicsLayer {
+        // 编辑态关闭逐层动画偏移，保证拖拽落点与磁贴实际位置一致
+        if (editing || state == null || !useRevealLayers) Modifier else Modifier.graphicsLayer {
+            // 显式关闭图层裁剪，避免缩放/位移过程中磁贴圆角与图标被自身图层边界切掉
+            clip = false
             // null 表示默认下拉动画，不启用逐层控制；必须直接早退而不能按 0f 处理，
             // 否则 alpha=0 + 0.5× 缩放会让所有磁贴不可见（只看得到状态栏）。
             val rs = state.value ?: return@graphicsLayer
@@ -678,9 +1060,10 @@ fun QSStylePanel(
                     ).coerceIn(0f, 1f)
                 HyperOsShadeAnim.EXPAND_INTERPOLATOR.getInterpolation(linear) to linear
             } else {
-                // 收起：保持原链路不变（观感已确认）
+                // 收起：独立 ValueAnimator 沿 COLLAPSE_INTERPOLATOR 从 from→0，
+                // rs 即剩余归一化时间，按 COLLAPSE_MS 映射到原逐层 stagger/duration 时间轴
                 val local = (
-                    (rs * HyperOsShadeAnim.EXPAND_MS - layer * HyperOsShadeAnim.LAYER_STAGGER_MS) /
+                    (rs * HyperOsShadeAnim.COLLAPSE_MS - layer * HyperOsShadeAnim.LAYER_STAGGER_MS) /
                         HyperOsShadeAnim.LAYER_DURATION_MS
                     ).coerceIn(0f, 1f)
                 local to local
@@ -701,6 +1084,59 @@ fun QSStylePanel(
             transformOrigin = TransformOrigin.Center
         }
     }
+    // SharedTransitionLayout 提供编辑态「已加入 ↔ 候选」跨区域共享元素位移，
+    // 同时驱动面板其余磁贴的整理补位动画；非编辑态不挂 sharedElement，零额外开销。
+    SharedTransitionLayout {
+        // 点击增删的跨区域连贯位移动画：sharedElement 只在 AnimatedVisibility
+        // 自身可见性切换时驱动，编辑态「已加入 ↔ 候选」内容增删不会触发；
+        // 这里用独立的补间飞行卡片显式完成从起点矩形到终点矩形的平滑过渡。
+        var flyCard by remember { mutableStateOf<QsFlyCard?>(null) }
+        var pendingFly by remember { mutableStateOf<Pair<String, Rect>?>(null) }
+        var flyLayerOrigin by remember { mutableStateOf(Offset.Zero) }
+        val tileRects = remember { mutableStateMapOf<String, Rect>() }
+        val candidateRects = remember { mutableStateMapOf<String, Rect>() }
+        fun armFly(spec: String, from: Rect) {
+            if (from.width <= 0f || from.height <= 0f) return
+            pendingFly = spec to from
+            scope.launch {
+                delay(700)
+                if (pendingFly?.first == spec) pendingFly = null
+            }
+        }
+        fun startFlyTo(spec: String, to: Rect) {
+            val p = pendingFly ?: return
+            if (p.first != spec) return
+            pendingFly = null
+            scope.launch {
+                val anim = Animatable(0f)
+                flyCard = QsFlyCard(spec, p.second, to, anim)
+                anim.animateTo(1f, MotionScheme.expressive().fastSpatialSpec<Float>())
+                flyCard = null
+            }
+        }
+        // 目标容器完成布局后（新磁贴出现在网格 / 候选区），立即启动跨容器补间飞行
+        LaunchedEffect(
+            pendingFly?.first,
+            pendingFly?.first?.let { tileRects[it] },
+            pendingFly?.first?.let { candidateRects[it] },
+        ) {
+            val p = pendingFly ?: return@LaunchedEffect
+            val dest = if (p.first in currentTileIds) tileRects[p.first] else candidateRects[p.first]
+            if (dest != null && dest.width > 0f && dest.height > 0f) startFlyTo(p.first, dest)
+        }
+        AnimatedVisibility(
+            visible = true,
+            enter = EnterTransition.None,
+            exit = ExitTransition.None,
+        ) {
+            // RowScope / key 等内层 receiver 会遮蔽 AnimatedVisibilityScope，
+            // 先捕获共享元素所需的动画作用域。
+            val avScope: AnimatedVisibilityScope = this
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { flyLayerOrigin = it.positionInRoot() }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -708,6 +1144,12 @@ fun QSStylePanel(
             .background(bgColor)
             .then(hostMotion)
             .padding(horizontal = 12.dp, vertical = 10.dp)
+            // 宿主编辑态入口：长按面板空白处（未被磁贴/滑块消费的 down）切换编辑态。
+            // detectTapGestures 默认 requireUnconsumed=true，子控件消费 down 时不会误触发。
+            .pointerInput(editing, onEditingChange) {
+                val cb = onEditingChange ?: return@pointerInput
+                detectTapGestures(onLongPress = { cb(!editing) })
+            }
             .onGloballyPositioned {
                 if (panelOrigin != it.positionInRoot()) panelOrigin = it.positionInRoot()
                 val w = it.size.width.toFloat()
@@ -715,6 +1157,106 @@ fun QSStylePanel(
             },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // 控制中心内编辑态工具栏：完成 / 恢复默认布局（平滑展开/收起，驱动滚动容器内容过渡）
+        AnimatedVisibility(
+            visible = editing && onEditingChange != null,
+            enter = expandVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeIn(tween(160)),
+            exit = shrinkVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeOut(tween(140)),
+        ) {
+            if (onEditingChange != null) {
+                val ep = colors ?: pc!!.toQSStyleColors()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ep.primary)
+                            .clickable { onEditingChange.invoke(false) }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(strings.doneLabel, color = ep.onPrimary, style = previewLabelTextStyle())
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ep.secondary)
+                            .clickable { showResetConfirm = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    ) {
+                        Text(strings.resetLabel, color = ep.onSecondary, style = previewLabelTextStyle())
+                    }
+                }
+            }
+        }
+        // 恢复默认布局二次确认：紧贴工具栏展示，无需滚动即可见；
+        // 面板内模态卡片，不依赖系统 Dialog 窗口（SystemUI 宿主安全）。
+        AnimatedVisibility(
+            visible = showResetConfirm,
+            enter = expandVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeIn(tween(160)),
+            exit = shrinkVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeOut(tween(120)),
+        ) {
+            val ep = colors ?: pc!!.toQSStyleColors()
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(ep.secondary)
+                    .border(1.dp, ep.outline, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        strings.resetConfirmTitle,
+                        color = ep.iconTint,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        strings.resetConfirmMessage,
+                        color = ep.iconTint,
+                        style = previewLabelTextStyle(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ep.outline.copy(alpha = 0.35f))
+                                .clickable { showResetConfirm = false }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(strings.cancelLabel, color = ep.iconTint, style = previewLabelTextStyle())
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(ep.primary)
+                                .clickable {
+                                    showResetConfirm = false
+                                    if (onResetLayout != null) {
+                                        onResetLayout.invoke()
+                                    } else {
+                                        currentOnLayoutChange(NevisConfig.DEFAULT_HYPEROS_QS_TILE_LAYOUT)
+                                    }
+                                }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(strings.confirmLabel, color = ep.onPrimary, style = previewLabelTextStyle())
+                        }
+                    }
+                }
+            }
+        }
         // 顶部操作栏：仅页内预览展示播放逐层动画 + 展开进度滑杆；实机由原生进度驱动。
         if (expansionState == null && expansion == null) {
             val pv = pc ?: animPreviewColors()
@@ -758,141 +1300,403 @@ fun QSStylePanel(
 
         // 状态栏由宿主在滚动容器外单独挂载（QSStyleHooks），不受滚动容器滚动影响。
 
-        // 顶部两个 2×2 组件并排（各占 2 列 × 2 行，合计 4 列 × 2 行，置于 panel 最顶上）：
-        // 左 = 亮度 + 音量两根竖条放在同一个 2×2 组件内；右 = 2×2 样式媒体播放器。
-        Row(
-            // 顶部组件层级高于下方磁贴行，展开位移时不被磁贴遮挡
-            modifier = Modifier.fillMaxWidth().zIndex(100f),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            QSStyleDualSliderCard(
-                modifier = Modifier
-                    .weight(1f)
-                    .aspectRatio(1f)
-                    .then(revealTile("slider", 0))
-                    .onGloballyPositioned { recordTileCenter("slider", it) },
-                colors = colors,
-                pc = pc,
-                brightnessLabel = strings.brightnessLabel,
-                volumeLabel = strings.volumeLabel,
-                brightnessState = brightnessState ?: brightnessLocal,
-                volumeState = volumeState ?: volumeLocal,
-                onBrightnessChange = onBrightnessChange ?: { brightness = it },
-                onVolumeChange = onVolumeChange ?: {},
-                onSliderZones = onSliderZones,
-            )
-            QSStyleMediaSlot(
-                modifier = Modifier
-                    .weight(1f)
-                    .aspectRatio(1f)
-                    .then(revealTile("media", 0))
-                    .onGloballyPositioned { recordTileCenter("media", it) },
-                mediaState = mediaState,
-                colors = colors,
-                tileStyle = tileStyle,
-                notPlayingLabel = strings.notPlayingLabel,
-                onAction = onMediaAction,
-            )
-        }
-
-        // 4 列网格：长按拖拽重排，严格遵循 4 列，增删后自动补位。
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(editing) {
-                    if (!editing) return@pointerInput
-                    val spacingPx = 8.dp.toPx()
-                    fun indexAt(pos: Offset, size: IntSize, count: Int): Int {
-                        if (count <= 0 || size.width <= 0) return -1
-                        val cellW = (size.width - spacingPx * (HYPEROS_QS_COLUMNS - 1)) / HYPEROS_QS_COLUMNS
-                        val step = cellW + spacingPx
-                        val col = (pos.x / step).toInt().coerceIn(0, HYPEROS_QS_COLUMNS - 1)
-                        val maxRow = ((count - 1) / HYPEROS_QS_COLUMNS).coerceAtLeast(0)
-                        val row = (pos.y / step).toInt().coerceIn(0, maxRow)
-                        return (row * HYPEROS_QS_COLUMNS + col).coerceIn(0, count - 1)
-                    }
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = { pos ->
-                            val idx = indexAt(pos, size, currentTileIds.size)
-                            draggingId = currentTileIds.getOrNull(idx)
-                        },
-                        onDrag = { change, _ ->
-                            val id = draggingId ?: return@detectDragGesturesAfterLongPress
-                            val from = currentTileIds.indexOf(id)
-                            val to = indexAt(change.position, size, currentTileIds.size)
-                            if (from >= 0 && to >= 0 && to != from) {
-                                val reordered = currentTileIds.toMutableList().apply { add(to, removeAt(from)) }
-                                currentOnLayoutChange(reordered.joinToString(","))
-                            }
-                        },
-                        onDragEnd = { draggingId = null },
-                        onDragCancel = { draggingId = null },
-                    )
-                },
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            val gridItems: List<QSStyleTileData?> = if (tiles != null) {
-                // 宿主模式：完全使用从系统 QSTile 同步的 spec / label / 状态
-                tiles.chunked(HYPEROS_QS_COLUMNS).flatMap { row ->
-                    row + List(HYPEROS_QS_COLUMNS - row.size) { null }
+        // 4 列网格：亮度+音量双竖条与媒体播放器均为 2×2 内置卡，与普通磁贴一同参与
+        // placeTiles 排版、长按拖拽重排与共享元素整理动画；原地松手则选中并伸出右下角尺寸手柄。
+        val placed = remember(tileEntries) { placeTiles(tileEntries) }
+        val gridRowCount = (placed.maxOfOrNull { it.row + it.entry.rows } ?: 1).coerceAtLeast(1)
+        val currentPlaced by rememberUpdatedState(placed)
+        val currentEntries by rememberUpdatedState(tileEntries)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Amalor 连通宽度按压：仅 1×1 磁贴启用，多尺寸磁贴避免横向挤压变形。
+            val pressEnabled = tilePressEffect == NevisConfig.QS_TILE_PRESS_AMALOR
+            val densityPx = LocalDensity.current.density
+            val rowPress = remember { mutableStateMapOf<Int, QsTilePressRow>() }
+            DisposableEffect(pressEnabled) {
+                if (!pressEnabled) {
+                    rowPress.values.forEach { it.dispose() }
+                    rowPress.clear()
                 }
-            } else {
-                tileIds.chunked(HYPEROS_QS_COLUMNS).flatMap { row ->
-                    row.map { id ->
-                        QSStyleTileData(
-                            spec = id,
-                            label = strings.tileLabels[id] ?: id,
-                            active = id in localActiveIds,
-                        )
-                    } + List(HYPEROS_QS_COLUMNS - row.size) { null }
-                }
+                onDispose { rowPress.values.forEach { it.dispose() } }
             }
-            val gridRows = gridItems.chunked(HYPEROS_QS_COLUMNS)
-            gridRows.forEachIndexed { rowIndex, rowItems ->
-                // 末行不足 4 格时补空位，保证所有行严格 4 列对齐。
-                Row(
+            val spacing = 8.dp
+            val editPalette = colors ?: pc!!.toQSStyleColors()
+            val gridTouchSlop = android.view.ViewConfiguration.get(LocalContext.current)
+                .scaledTouchSlop.toFloat()
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val cell = (maxWidth - spacing * (HYPEROS_QS_COLUMNS - 1)) / HYPEROS_QS_COLUMNS
+                val step = cell + spacing
+                val gridHeight = cell * gridRowCount + spacing * (gridRowCount - 1)
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        // 上面的 QS 磁贴显示层级大于下面的：逐层展开位移时上方磁贴压住下方磁贴
-                        .zIndex((gridRows.size - rowIndex).toFloat()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowItems.forEachIndexed { col, data ->
-                        val key = data?.spec ?: "empty_${rowIndex}_$col"
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .then(revealTile(key, rowIndex + 1))
-                                .onGloballyPositioned { recordTileCenter(key, it) }
-                        ) {
-                            if (data != null) {
-                                HyperOsQsTile(
-                                    data = data,
-                                    glyph = HYPEROS_QS_TILE_BY_ID[data.spec]?.glyph,
-                                    previewIcon = strings.tileIcons[data.spec],
-                                    colors = colors,
-                                    tileStyle = tileStyle,
-                                    onBounds = onTileBounds?.let { cb -> { r -> cb(data.spec, r) } },
-                                    editing = editing,
-                                    dragging = draggingId == data.spec,
-                                    onRemove = {
-                                        currentOnLayoutChange(
-                                            currentTileIds.filterNot { it == data.spec }.joinToString(",")
+                        .height(gridHeight)
+                        // 编辑态网格唯一触摸仲裁：长按重排 / 尺寸手柄 / 点击增删 / 交还滚动
+                        // 全部在同一 pointerInput 内完成，杜绝父子 pointerInput 互抢与
+                        // ScrollView touchSlop 拦截先于 setEditingDrag(true) 的问题。
+                        .pointerInput(editing) {
+                            if (!editing) return@pointerInput
+                            val touchSlop = gridTouchSlop
+                            val longPressMs = 220L
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val initial = awaitPointerEvent(
+                                        androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                                    )
+                                    if (initial.type != PointerEventType.Press) continue
+                                    val down = initial.changes.firstOrNull { it.pressed } ?: continue
+                                    // 在 Initial pass 消费 DOWN，阻止外层「长按空白处切换编辑态」
+                                    // 误触发；网格内子项编辑态已交出触摸，候选区在网格之外不受影响。
+                                    down.consume()
+                                    val downPos = down.position
+                                    val spacingPx = spacing.toPx()
+                                    val stepPx = cell.toPx() + spacingPx
+                                    val cellPx = stepPx - spacingPx
+                                    val handlePx = 22.dp.toPx()
+                                    fun centerOf(spec: String?): Offset {
+                                        val hit = currentPlaced.firstOrNull { it.entry.spec == spec }
+                                            ?: return Offset.Zero
+                                        val w = hit.entry.cols * cellPx + spacingPx * (hit.entry.cols - 1)
+                                        val h = hit.entry.rows * cellPx + spacingPx * (hit.entry.rows - 1)
+                                        return Offset(hit.col * stepPx + w / 2f, hit.row * stepPx + h / 2f)
+                                    }
+                                    fun resizeHit(pos: Offset): Boolean {
+                                        val target = selectedSpec ?: return false
+                                        val hit = currentPlaced.firstOrNull { it.entry.spec == target }
+                                            ?: return false
+                                        val hx = hit.col * stepPx + cellPx * hit.entry.cols +
+                                            spacingPx * (hit.entry.cols - 1) - handlePx
+                                        val hy = hit.row * stepPx + cellPx * hit.entry.rows +
+                                            spacingPx * (hit.entry.rows - 1) - handlePx
+                                        return pos.x >= hx && pos.x <= hx + handlePx * 2.5f &&
+                                            pos.y >= hy && pos.y <= hy + handlePx * 2.5f
+                                    }
+                                    /** 命中 pos 所在格位的磁贴；多尺寸磁贴按实际占位矩形判断。 */
+                                    fun specAtPos(pos: Offset): String? {
+                                        if (size.width <= 0) return null
+                                        return currentPlaced.firstOrNull { p ->
+                                            val l = p.col * stepPx
+                                            val t = p.row * stepPx
+                                            val r = l + p.entry.cols * cellPx + spacingPx * (p.entry.cols - 1)
+                                            val b = t + p.entry.rows * cellPx + spacingPx * (p.entry.rows - 1)
+                                            pos.x >= l && pos.x <= r && pos.y >= t && pos.y <= b
+                                        }?.entry?.spec
+                                    }
+                                    fun rectOf(spec: String?): Rect {
+                                        val hit = currentPlaced.firstOrNull { it.entry.spec == spec }
+                                            ?: return Rect.Zero
+                                        val l = hit.col * stepPx
+                                        val t = hit.row * stepPx
+                                        return Rect(
+                                            l, t,
+                                            l + hit.entry.cols * cellPx + spacingPx * (hit.entry.cols - 1),
+                                            t + hit.entry.rows * cellPx + spacingPx * (hit.entry.rows - 1),
                                         )
-                                    },
-                                    onClick = {
-                                        if (tiles != null) {
-                                            onTileClick?.invoke(data.spec)
-                                        } else {
-                                            localActiveIds = if (data.spec in localActiveIds) {
-                                                localActiveIds - data.spec
-                                            } else localActiveIds + data.spec
+                                    }
+                                    // 命中右下角尺寸手柄：无需长按，立即独占手势并通知 ScrollView 停止拦截
+                                    var handleMode = resizeHit(downPos)
+                                    // 锁定手柄拖拽起点的左上角；尺寸变化引起的重排不能挪动锚点，
+                                    // 否则向上/向左缩小会被绝对坐标错位吞掉（只能放大不能缩小）。
+                                    val anchorHit = if (handleMode) {
+                                        currentPlaced.firstOrNull { it.entry.spec == selectedSpec }
+                                    } else null
+                                    val anchorCol = anchorHit?.col ?: 0
+                                    val anchorRow = anchorHit?.row ?: 0
+                                    var armed = handleMode
+                                    var draggedSpec: String? = null
+                                    var grabOffset = Offset.Zero
+                                    var moved = false
+                                    if (armed) onDragActiveChange?.invoke(true)
+                                    var finished = false
+                                    var lastKnownPos = downPos
+                                    // 独立定时器触发长按：手指静止时不会再有 MOVE 事件，
+                                    // 仅靠事件循环判断时间会导致长按永不触发、抬手被当成点击。
+                                    val longPressJob = scope.launch {
+                                        delay(longPressMs)
+                                        if (finished || armed || handleMode) return@launch
+                                        if ((lastKnownPos - downPos).getDistance() > touchSlop) return@launch
+                                        val spec = specAtPos(downPos)
+                                        if (spec != null) {
+                                            armed = true
+                                            draggedSpec = spec
+                                            draggingId = spec
+                                            // 记住手指相对磁贴中心的抓握点：浮起瞬间不跳，
+                                            // 重排后仍保持抓握点不变，彻底消除长按后的偏移。
+                                            grabOffset = downPos - centerOf(spec)
+                                            dragTranslation.snapTo(Offset.Zero)
+                                            onDragActiveChange?.invoke(true)
                                         }
-                                    },
-                                    onLongClick = {
-                                        if (tiles != null) onTileLongClick?.invoke(data.spec)
-                                    },
-                                )
+                                    }
+                                    try {
+                                    while (!finished) {
+                                        val ev = awaitPointerEvent()
+                                        val change = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        lastKnownPos = change.position
+                                        if (!change.pressed) {
+                                            if (armed) {
+                                                change.consume()
+                                                onDragActiveChange?.invoke(false)
+                                                val released = draggedSpec
+                                                draggingId = null
+                                                if (released != null) {
+                                                    settleSpec = released
+                                                    if (!handleMode) {
+                                                        // 长按浮起后原地松手 → 选中并显示伸长手柄；
+                                                        // 拖动松手 → 取消待命态，由共享元素弹簧完成落位。
+                                                        selectedSpec = if (moved) null else released
+                                                    }
+                                                    scope.launch {
+                                                        dragTranslation.animateTo(
+                                                            Offset.Zero,
+                                                            MotionScheme.expressive().fastSpatialSpec<Offset>(),
+                                                        )
+                                                        settleSpec = null
+                                                    }
+                                                }
+                                            } else if ((change.position - downPos).getDistance() < touchSlop) {
+                                                // 编辑态普通点击：统一处理增删 / 选中
+                                                val spec = specAtPos(downPos)
+                                                if (spec != null && spec !in NevisConfig.QS_SPECIAL_SPECS) {
+                                                    change.consume()
+                                                    if (selectedSpec != null) {
+                                                        selectedSpec = if (selectedSpec == spec) null else spec
+                                                    } else {
+                                                        armFly(spec, rectOf(spec))
+                                                        currentOnLayoutChange(
+                                                            formatTileEntries(currentTileEntries.filterNot { it.spec == spec })
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            finished = true
+                                            break
+                                        }
+                                        if (!armed) {
+                                            if ((change.position - downPos).getDistance() > touchSlop) {
+                                                // 长按前已滑动 → 交还 ScrollView 原生滚动，不消费
+                                                finished = true
+                                                break
+                                            }
+                                            continue
+                                        }
+                                        change.consume()
+                                        if (handleMode) {
+                                            val target = selectedSpec ?: continue
+                                            val originX = anchorCol * stepPx
+                                            val originY = anchorRow * stepPx
+                                            val maxCols = minOf(
+                                                QS_TILE_MAX_SPAN,
+                                                HYPEROS_QS_COLUMNS - anchorCol,
+                                            )
+                                            val wantCols = ((change.position.x - originX + spacingPx * 0.5f) / stepPx)
+                                                .toInt().coerceIn(1, maxCols)
+                                            val wantRows = ((change.position.y - originY + spacingPx * 0.5f) / stepPx)
+                                                .toInt().coerceIn(1, QS_TILE_MAX_SPAN)
+                                            val entries = currentEntries
+                                            val idx = entries.indexOfFirst { it.spec == target }
+                                            if (target !in NevisConfig.QS_SPECIAL_SPECS &&
+                                                idx >= 0 &&
+                                                (entries[idx].rows != wantRows || entries[idx].cols != wantCols)
+                                            ) {
+                                                val updated = entries.toMutableList().also {
+                                                    it[idx] = it[idx].copy(rows = wantRows, cols = wantCols)
+                                                }
+                                                currentOnLayoutChange(formatTileEntries(updated))
+                                            }
+                                        } else {
+                                            val id = draggedSpec ?: continue
+                                            if ((change.position - downPos).getDistance() > touchSlop) moved = true
+                                            // 浮起磁贴中心实时对齐手指减去抓握点，不因重排跳变
+                                            val targetOffset = change.position - grabOffset - centerOf(id)
+                                            scope.launch { dragTranslation.snapTo(targetOffset) }
+                                            val targetSpec = specAtPos(change.position)
+                                            val entries = currentEntries
+                                            val from = entries.indexOfFirst { it.spec == id }
+                                            val to = entries.indexOfFirst { it.spec == targetSpec }
+                                            if (moved && from >= 0 && to >= 0 && from != to) {
+                                                val reordered = entries.toMutableList().apply { add(to, removeAt(from)) }
+                                                currentOnLayoutChange(formatTileEntries(reordered))
+                                            }
+                                        }
+                                    }
+                                    } finally {
+                                        longPressJob.cancel()
+                                    }
+                                }
+                            }
+                        },
+                ) {
+                    val liftedSpec = draggingId ?: settleSpec
+                    placed.forEach { p ->
+                        val entry = p.entry
+                        val spec = entry.spec
+                        val isSpecial = spec in NevisConfig.QS_SPECIAL_SPECS
+                        val data: QSStyleTileData? = if (isSpecial) {
+                            // 内置 2×2 功能卡不是系统 QSTile：构造虚拟项让共享元素/拖拽绑定生效
+                            QSStyleTileData(spec = spec, label = "", active = false)
+                        } else if (tiles != null) {
+                            tiles.firstOrNull { it.spec == spec }
+                        } else {
+                            QSStyleTileData(
+                                spec = spec,
+                                label = strings.tileLabels[spec] ?: spec,
+                                active = spec in localActiveIds,
+                            )
+                        }
+                        val tileW = cell * entry.cols + spacing * (entry.cols - 1)
+                        val tileH = cell * entry.rows + spacing * (entry.rows - 1)
+                        key(spec) {
+                            val isDragged = editing && data != null && spec == liftedSpec
+                            // 内置 2×2 卡尺寸固定，不进入尺寸调整待命态
+                            val isSelected = editing && !isSpecial && data != null && spec == selectedSpec
+                            val pxDensity = LocalDensity.current.density
+                            val targetRect = Rect(
+                                p.col * step.value * pxDensity,
+                                p.row * step.value * pxDensity,
+                                p.col * step.value * pxDensity + tileW.value * pxDensity,
+                                p.row * step.value * pxDensity + tileH.value * pxDensity,
+                            )
+                            val boundsMotion = if (editing) {
+                                remember(spec) { QsTileBoundsMotion(targetRect) }
+                            } else null
+                            // 编辑态由 qsAnimatedBounds 在布局阶段补间位置与尺寸；
+                            // 拖拽中直接 snap，避免与手指跟随位移叠加产生双动画。
+                            LaunchedEffect(editing, targetRect, isDragged) {
+                                if (!editing || isDragged) {
+                                    boundsMotion?.snapTo(targetRect, scope)
+                                } else {
+                                    boundsMotion?.animateTo(targetRect, scope)
+                                }
+                            }
+                            val dragMotion = if (isDragged) {
+                                Modifier
+                                    .zIndex(80f)
+                                    .graphicsLayer {
+                                        scaleX = dragScale
+                                        scaleY = dragScale
+                                        translationX = dragTranslation.value.x
+                                        translationY = dragTranslation.value.y
+                                        shadowElevation = 18.dp.toPx()
+                                        clip = false
+                                    }
+                            } else Modifier
+                            val press = if (pressEnabled && entry.rows == 1 && entry.cols == 1) {
+                                rowPress.getOrPut(p.row) { QsTilePressRow(densityPx) }
+                            } else null
+                            val baseLayout = if (editing && boundsMotion != null) {
+                                Modifier.qsAnimatedBounds(boundsMotion)
+                            } else {
+                                Modifier.offset(x = step * p.col, y = step * p.row).size(tileW, tileH)
+                            }
+                            Box(
+                                baseLayout
+                                    .zIndex(if (isSelected) 60f else (gridRowCount - p.row).toFloat())
+                                    .then(revealTile(spec, p.row + 1))
+                                    .then(dragMotion)
+                                    // 飞行补间期间隐藏实体，由顶层 flyCard 独显，避免双影
+                                    .graphicsLayer { alpha = if (flyCard?.spec == spec) 0f else 1f }
+                                    .onGloballyPositioned { coords ->
+                                        // 编辑态共享元素每帧都会触发布局回调；逐层动画与按压宽度
+                                        // 均不参与编辑态，跳过坐标遍历与状态写入，保证整理动画流畅。
+                                        if (!editing) {
+                                            recordTileCenter(spec, coords)
+                                            press?.setWidth(p.col, coords.size.width.toFloat())
+                                        } else if (pendingFly != null) {
+                                            // 仅在跨容器飞行待命/进行中记录坐标，
+                                            // 避免布局补间每帧写 state 触发整网格重组。
+                                            val r = Rect(
+                                                coords.positionInRoot() - flyLayerOrigin,
+                                                Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                            )
+                                            if (tileRects[spec] != r) tileRects[spec] = r
+                                        }
+                                    }
+                            ) {
+                                if (isSpecial) {
+                                    // 内置 2×2 功能卡：作为网格成员随拖拽重排，编辑态下交出自身触摸，
+                                    // 由父级长按拖拽独占仲裁；非编辑态恢复滑块/媒体按钮交互。
+                                    if (spec == NevisConfig.QS_SPECIAL_SLIDER) {
+                                        QSStyleDualSliderCard(
+                                            modifier = Modifier.fillMaxSize(),
+                                            colors = colors,
+                                            pc = pc,
+                                            brightnessLabel = strings.brightnessLabel,
+                                            volumeLabel = strings.volumeLabel,
+                                            brightnessState = brightnessState ?: brightnessLocal,
+                                            volumeState = volumeState ?: volumeLocal,
+                                            onBrightnessChange = onBrightnessChange ?: { brightness = it },
+                                            onVolumeChange = onVolumeChange ?: {},
+                                            onSliderZones = onSliderZones,
+                                            editing = editing,
+                                        )
+                                    } else {
+                                        QSStyleMediaSlot(
+                                            modifier = Modifier.fillMaxSize(),
+                                            mediaState = mediaState,
+                                            colors = colors,
+                                            tileStyle = tileStyle,
+                                            notPlayingLabel = strings.notPlayingLabel,
+                                            onAction = onMediaAction,
+                                            editing = editing,
+                                        )
+                                    }
+                                } else if (data != null) {
+                                    HyperOsQsTile(
+                                        data = data,
+                                        glyph = HYPEROS_QS_TILE_BY_ID[spec]?.glyph,
+                                        previewIcon = strings.tileIcons[spec],
+                                        colors = colors,
+                                        tileStyle = tileStyle,
+                                        m3eTileIcons = m3eTileIcons,
+                                        overlayResources = overlayResources,
+                                        iconSize = tileIconSize,
+                                        rows = entry.rows,
+                                        cols = entry.cols,
+                                        selected = isSelected,
+                                        pressRow = press,
+                                        pressCol = p.col,
+                                        cornerInactivePercent = cornerInactivePercent,
+                                        cornerActivePercent = cornerActivePercent,
+                                        onBounds = if (editing) null else onTileBounds?.let { cb -> { r -> cb(spec, r) } },
+                                        dragging = draggingId == spec,
+                                        // 编辑态已加入磁贴交出自身点击消费，由网格统一仲裁长按拖拽 /
+                                        // 尺寸手柄 / 点击增删，避免 combinedClickable 抢先消费 DOWN。
+                                        clickEnabled = !editing,
+                                        onClick = {
+                                            press?.click(p.col)
+                                            if (tiles != null) {
+                                                onTileClick?.invoke(spec)
+                                            } else {
+                                                localActiveIds = if (spec in localActiveIds) {
+                                                    localActiveIds - spec
+                                                } else localActiveIds + spec
+                                            }
+                                        },
+                                        onLongClick = {
+                                            if (!editing && tiles != null) onTileLongClick?.invoke(spec)
+                                        },
+                                    )
+                                }
+                                // 右下角高亮伸长手柄：长按浮起后原地松手选中时出现；
+                                // 拖拽由外层不随动的网格容器统一仲裁，避免手柄随磁贴移动造成坐标抖动。
+                                if (isSelected) {
+                                    val handleSize = 22.dp
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .size(handleSize)
+                                            .clip(RoundedCornerShape(topStart = 10.dp, bottomEnd = 10.dp))
+                                            .background(editPalette.primary),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Canvas(Modifier.size(14.dp)) {
+                                            val c = editPalette.onPrimary
+                                            val sw = 1.8.dp.toPx()
+                                            drawLine(c, Offset(2.dp.toPx(), 12.dp.toPx()), Offset(12.dp.toPx(), 2.dp.toPx()), sw)
+                                            drawLine(c, Offset(7.dp.toPx(), 12.dp.toPx()), Offset(12.dp.toPx(), 7.dp.toPx()), sw)
+                                            drawLine(c, Offset(2.dp.toPx(), 7.dp.toPx()), Offset(7.dp.toPx(), 2.dp.toPx()), sw)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -900,8 +1704,18 @@ fun QSStylePanel(
             }
         }
 
-        // 编辑态：展示尚未加入的磁贴，点击即追加到末尾（自动补位）
-        if (editing && pc != null) {
+        // 编辑态：展示尚未加入的磁贴，点击即追加到末尾（自动补位）。
+        // 候选项与上方已加入磁贴统一使用 HyperOsQsTile（4 列正方形 QS 磁贴）：
+        // 同样的 M3E 图标、G2 连续圆角、莫奈配色与按压/切换外观，仅去掉 × 删除按钮。
+        // 进出编辑态时用纵向展开/收缩动画平滑改变滚动容器内容高度。
+        AnimatedVisibility(
+            visible = editing,
+            enter = expandVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeIn(tween(180)),
+            exit = shrinkVertically(animationSpec = MotionScheme.expressive().fastSpatialSpec<IntSize>()) +
+                fadeOut(tween(140)),
+        ) {
+            val editPalette = colors ?: pc!!.toQSStyleColors()
             // 只列出 SystemUI 真实存在的 QSTile 入口（含第三方 custom(...)），
             // 不再混入 ROM 未提供的静态目录项。
             val available = strings.availableTileIds.filterNot { it in tileIds }
@@ -910,57 +1724,477 @@ fun QSStylePanel(
                     Text(
                         strings.addTilesLabel,
                         style = previewLabelTextStyle(),
-                        color = pc.iconTint,
+                        color = editPalette.iconTint,
                     )
-                    available.chunked(3).forEach { group ->
+                    available.chunked(HYPEROS_QS_COLUMNS).forEach { group ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             group.forEach { spec ->
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(pc.secondary)
-                                        .clickable {
-                                            currentOnLayoutChange(
-                                                (currentTileIds + spec).joinToString(",")
+                                key(spec) {
+                                    // 与已加入区共用 qs_edit_<spec> 共享元素：点击候选磁贴加入时，
+                                    // 从候选位置连贯飞到已加入磁贴末尾；其余磁贴同步做整理补位动画。
+                                    Box(
+                                        Modifier
+                                            .weight(1f)
+                                            .aspectRatio(1f)
+                                            .sharedElement(
+                                                rememberSharedContentState(key = "qs_edit_$spec"),
+                                                animatedVisibilityScope = avScope,
+                                                boundsTransform = { _, _ ->
+                                                    MotionScheme.expressive().fastSpatialSpec()
+                                                },
                                             )
-                                        }
-                                        .padding(horizontal = 6.dp, vertical = 7.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            .graphicsLayer { alpha = if (flyCard?.spec == spec) 0f else 1f }
+                                            .onGloballyPositioned { coords ->
+                                                val r = Rect(
+                                                    coords.positionInRoot() - flyLayerOrigin,
+                                                    Size(coords.size.width.toFloat(), coords.size.height.toFloat()),
+                                                )
+                                                if (candidateRects[spec] != r) candidateRects[spec] = r
+                                            }
                                     ) {
-                                        val icon = strings.tileIcons[spec]
-                                        if (icon != null && icon.width > 1 && icon.height > 1) {
-                                            Image(
-                                                bitmap = icon.asImageBitmap(),
-                                                contentDescription = null,
-                                                colorFilter = ColorFilter.tint(pc.onSecondary),
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                        Text(
-                                            strings.tileLabels[spec] ?: spec,
-                                            style = previewLabelTextStyle(),
-                                            color = pc.onSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                        HyperOsQsTile(
+                                            data = QSStyleTileData(
+                                                spec = spec,
+                                                label = strings.tileLabels[spec] ?: spec,
+                                                active = false,
+                                            ),
+                                            glyph = HYPEROS_QS_TILE_BY_ID[spec]?.glyph,
+                                            previewIcon = strings.tileIcons[spec],
+                                            colors = colors,
+                                            tileStyle = tileStyle,
+                                            m3eTileIcons = m3eTileIcons,
+                                            overlayResources = overlayResources,
+                                            iconSize = tileIconSize,
+                                            cornerInactivePercent = cornerInactivePercent,
+                                            cornerActivePercent = cornerActivePercent,
+                                            dragging = false,
+                                            onClick = {
+                                                armFly(spec, candidateRects[spec] ?: Rect.Zero)
+                                                currentOnLayoutChange(
+                                                    formatTileEntries(currentTileEntries + QsTileEntry(spec))
+                                                )
+                                            },
+                                            onLongClick = {},
                                         )
                                     }
                                 }
                             }
-                            repeat(3 - group.size) { Spacer(Modifier.weight(1f)) }
+                            repeat(HYPEROS_QS_COLUMNS - group.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
                         }
                     }
                 }
             }
         }
+        // 点击增删跨容器飞行卡片：起点矩形 → 目标矩形，缩放与位移同帧插值；
+        // 读取 Animatable 下推到 graphicsLayer，飞行期间零重组，结束后自然移除。
+        flyCard?.let { fc ->
+            val fp = colors ?: pc!!.toQSStyleColors()
+            val fw = fc.from.width
+            val fh = fc.from.height
+            if (fw > 0f && fh > 0f) {
+                val density = LocalDensity.current.density
+                Box(
+                    Modifier
+                        .offset { IntOffset(fc.from.left.roundToInt(), fc.from.top.roundToInt()) }
+                        .size((fw / density).dp, (fh / density).dp)
+                        .graphicsLayer {
+                            val t = fc.progress.value
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            scaleX = lerpF(1f, (fc.to.width / fw).coerceIn(0.2f, 5f), t)
+                            scaleY = lerpF(1f, (fc.to.height / fh).coerceIn(0.2f, 5f), t)
+                            translationX = lerpF(0f, fc.to.left - fc.from.left, t)
+                            translationY = lerpF(0f, fc.to.top - fc.from.top, t)
+                            alpha = 0.94f
+                        }
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(fp.primary)
+                        .border(1.dp, fp.onPrimary.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        strings.tileLabels[fc.spec] ?: fc.spec,
+                        color = fp.onPrimary,
+                        style = previewLabelTextStyle(),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
     }
+    }
+}
+}
+}
+
+// ==================== G2 连续圆角（Kyant0/Capsule G2Continuity 算法移植，无外部依赖） ====================
+
+private data class G2Point(val x: Double, val y: Double) {
+    operator fun plus(o: G2Point) = G2Point(x + o.x, y + o.y)
+    operator fun minus(o: G2Point) = G2Point(x - o.x, y - o.y)
+    operator fun times(k: Double) = G2Point(x * k, y * k)
+}
+
+private data class G2Cubic(
+    val p0: G2Point,
+    val p1: G2Point,
+    val p2: G2Point,
+    val p3: G2Point,
+)
+
+/**
+ * 直线 → 三次贝塞尔 → 圆弧 → 三次贝塞尔 → 直线 的 G2 连续过渡段控制点。
+ * 与 G2ContinuityProfile.createBaseBezier / generateG2ContinuousBezierWithZeroStartCurvature 等价：
+ * 起点曲率为 0（与直边 G2 连续），终点曲率与圆弧曲率匹配。
+ */
+private fun g2CornerBezier(
+    extendedFraction: Double,
+    arcFraction: Double,
+    bezierCurvatureScale: Double,
+    arcCurvatureScale: Double,
+): G2Cubic {
+    val arcRadians = PI * 0.5 * arcFraction
+    val bezierRadians = (PI * 0.5 - arcRadians) * 0.5
+    val sin = sin(bezierRadians)
+    val cos = cos(bezierRadians)
+    val start = G2Point(-extendedFraction, 0.0)
+    // 100% 圆角（Capsule profile）的单位曲率解析分支：与 G2ContinuityProfile 同源
+    if (bezierCurvatureScale == 1.0 && arcCurvatureScale == 1.0) {
+        val halfTan = sin / (1.0 + cos)
+        return G2Cubic(
+            start,
+            G2Point((1.0 - 1.5 / (1.0 + cos)) * halfTan, 0.0),
+            G2Point(halfTan, 0.0),
+            G2Point(sin, 1.0 - cos),
+        )
+    }
+    val radiusScale = 1.0 / arcCurvatureScale
+    val invSqrt2 = 1.0 / sqrt(2.0)
+    val arcCenter = G2Point(0.0, 1.0) + G2Point(invSqrt2, -invSqrt2) * (1.0 - radiusScale)
+    val arcStart = arcCenter + G2Point(sin, -cos) * radiusScale
+
+    val startTan = G2Point(1.0, 0.0)
+    val endTan = G2Point(cos, sin)
+    val a2 = 1.5 * bezierCurvatureScale
+    val b = startTan.x * endTan.y - startTan.y * endTan.x
+    val dx = arcStart.x - start.x
+    val dy = arcStart.y - start.y
+    val c1 = -dy * startTan.x + dx * startTan.y
+    val c2 = dy * endTan.x - dx * endTan.y
+    val lambda0 = -c2 / b - a2 * c1 * c1 / b / b / b
+    val lambda3 = -c1 / b
+    val p1 = start + G2Point(
+        (lambda0 * startTan.x).coerceAtLeast(0.0),
+        (lambda0 * startTan.y).coerceAtLeast(0.0),
+    )
+    val p2 = arcStart - G2Point(
+        (lambda3 * endTan.x).coerceAtLeast(0.0),
+        (lambda3 * endTan.y).coerceAtLeast(0.0),
+    )
+    return G2Cubic(start, p1, p2, arcStart)
+}
+
+/**
+ * 生成四角同半径的 G2 连续圆角矩形路径（0% 直角 → 100% 全圆/胶囊）。
+ * 直边与圆角间曲率从 0 连续爬升至峰值再回落，消除普通圆弧（G1）的曲率阶跃。
+ */
+private fun appendG2RoundedRect(
+    path: android.graphics.Path,
+    width: Float,
+    height: Float,
+    radius: Float,
+) {
+    path.reset()
+    if (width <= 0f || height <= 0f) return
+    if (radius <= 0.01f) {
+        path.addRect(0f, 0f, width, height, android.graphics.Path.Direction.CW)
+        return
+    }
+    val r = minOf(radius, width * 0.5f, height * 0.5f).toDouble()
+    val w = width.toDouble()
+    val h = height.toDouble()
+    val cx = w * 0.5
+    val cy = h * 0.5
+    // Capsule G2ContinuityProfile.RoundedRectangle / Capsule 固定几何参数
+    val rectExt = 0.5286651
+    val rectArc = 5.0 / 9.0
+    val rectK = 1.0732051
+    val capExt = rectExt * 0.75
+    val ratioV = ((cy / r - 1.0) / rectExt).coerceIn(0.0, 1.0)
+    val ratioH = ((cx / r - 1.0) / rectExt).coerceIn(0.0, 1.0)
+    val ratio = minOf(ratioV, ratioH)
+    val extFrac = capExt + (rectExt - capExt) * ratio
+    val extFracV = extFrac * ratioV
+    val extFracH = extFrac * ratioH
+    val offsetV = -r * extFracV
+    val offsetH = -r * extFracH
+    val bezKScaleV = 1.0 + (rectK - 1.0) * ratioV
+    val bezKScaleH = 1.0 + (rectK - 1.0) * ratioH
+    val arcFrac = rectArc * ratio
+    val arcKScale = 1.0 + (rectK - 1.0) * ratio
+    val bezV = g2CornerBezier(extFracV, arcFrac, bezKScaleV, arcKScale)
+    val bezH = g2CornerBezier(extFracH, arcFrac, bezKScaleH, arcKScale)
+    val rArc = (r / arcKScale).toFloat()
+    val shift = r * (1.0 - 1.0 / arcKScale)
+    val arcSweep = (90.0 * arcFrac).toFloat()
+    val halfGap = 45.0 * (1.0 - arcFrac)
+
+    fun scopedArc(acx: Double, acy: Double, startDeg: Double) {
+        val mid = Math.toRadians(startDeg + arcSweep * 0.5)
+        val x = (acx + cos(mid) * shift).toFloat()
+        val y = (acy + sin(mid) * shift).toFloat()
+        path.arcTo(x - rArc, y - rArc, x + rArc, y + rArc, startDeg.toFloat(), arcSweep, false)
+    }
+
+    var x = 0.0
+    var y = r
+    path.moveTo(x.toFloat(), (y - offsetV).toFloat())
+    // TL：左竖边 → 贝塞尔 → 圆弧 → 贝塞尔 → 顶边
+    path.cubicTo(
+        (x + bezV.p1.y * r).toFloat(), (y - bezV.p1.x * r).toFloat(),
+        (x + bezV.p2.y * r).toFloat(), (y - bezV.p2.x * r).toFloat(),
+        (x + bezV.p3.y * r).toFloat(), (y - bezV.p3.x * r).toFloat(),
+    )
+    scopedArc(r, r, 180.0 + halfGap)
+    x = r
+    y = 0.0
+    path.cubicTo(
+        (x - bezH.p2.x * r).toFloat(), (y + bezH.p2.y * r).toFloat(),
+        (x - bezH.p1.x * r).toFloat(), (y + bezH.p1.y * r).toFloat(),
+        (x - (bezH.p0.x * r).coerceAtLeast(offsetH)).toFloat(), (y + bezH.p0.y * r).toFloat(),
+    )
+    // 顶边直线 → TR
+    x = w - r
+    y = 0.0
+    path.lineTo((x + offsetH).toFloat(), y.toFloat())
+    path.cubicTo(
+        (x + bezH.p1.x * r).toFloat(), (y + bezH.p1.y * r).toFloat(),
+        (x + bezH.p2.x * r).toFloat(), (y + bezH.p2.y * r).toFloat(),
+        (x + bezH.p3.x * r).toFloat(), (y + bezH.p3.y * r).toFloat(),
+    )
+    scopedArc(w - r, r, -90.0 + halfGap)
+    x = w
+    y = r
+    path.cubicTo(
+        (x - bezV.p2.y * r).toFloat(), (y - bezV.p2.x * r).toFloat(),
+        (x - bezV.p1.y * r).toFloat(), (y - bezV.p1.x * r).toFloat(),
+        (x - bezV.p0.y * r).toFloat(), (y - (bezV.p0.x * r).coerceAtLeast(offsetV)).toFloat(),
+    )
+    // 右竖边直线 → BR
+    x = w
+    y = h - r
+    path.lineTo(x.toFloat(), (y + offsetV).toFloat())
+    path.cubicTo(
+        (x - bezV.p1.y * r).toFloat(), (y + bezV.p1.x * r).toFloat(),
+        (x - bezV.p2.y * r).toFloat(), (y + bezV.p2.x * r).toFloat(),
+        (x - bezV.p3.y * r).toFloat(), (y + bezV.p3.x * r).toFloat(),
+    )
+    scopedArc(w - r, h - r, halfGap)
+    x = w - r
+    y = h
+    path.cubicTo(
+        (x + bezH.p2.x * r).toFloat(), (y - bezH.p2.y * r).toFloat(),
+        (x + bezH.p1.x * r).toFloat(), (y - bezH.p1.y * r).toFloat(),
+        (x + (bezH.p0.x * r).coerceAtLeast(offsetH)).toFloat(), (y - bezH.p0.y * r).toFloat(),
+    )
+    // 底边直线 → BL
+    x = r
+    y = h
+    path.lineTo((x - offsetH).toFloat(), y.toFloat())
+    path.cubicTo(
+        (x - bezH.p1.x * r).toFloat(), (y - bezH.p1.y * r).toFloat(),
+        (x - bezH.p2.x * r).toFloat(), (y - bezH.p2.y * r).toFloat(),
+        (x - bezH.p3.x * r).toFloat(), (y - bezH.p3.y * r).toFloat(),
+    )
+    scopedArc(r, h - r, 90.0 + halfGap)
+    x = 0.0
+    y = h - r
+    path.cubicTo(
+        (x + bezV.p2.y * r).toFloat(), (y + bezV.p2.x * r).toFloat(),
+        (x + bezV.p1.y * r).toFloat(), (y + bezV.p1.x * r).toFloat(),
+        (x + bezV.p0.y * r).toFloat(), (y + (bezV.p0.x * r).coerceAtLeast(offsetV)).toFloat(),
+    )
+    path.close()
+}
+
+/** Amalor QsShapeSpring 同款空间弹簧：M3 Expressive fastSpatialSpec + 初速度延续。 */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private class AmalorSpatialSpring(initial: Float) {
+    private val spec = MotionScheme.expressive().fastSpatialSpec<Float>()
+    var value = initial
+        private set
+    var velocity = 0f
+        private set
+    var target = initial
+        private set
+    private var animation: TargetBasedAnimation<Float, AnimationVector1D>? = null
+    private var started = 0L
+    private var durationScale = 1f
+    val isRunning: Boolean get() = animation != null
+
+    fun retarget(next: Float, now: Long, scale: Float) {
+        if (!scale.isFinite() || scale <= 0f) { snapTo(next); return }
+        if (next == target) return
+        sample(now)
+        target = next
+        started = now
+        durationScale = scale
+        animation = TargetBasedAnimation(
+            spec, Float.VectorConverter, value, next,
+            initialVelocityVector = AnimationVector1D(velocity),
+        )
+    }
+
+    fun sample(now: Long) {
+        val motion = animation ?: return
+        val time = ((now - started).coerceAtLeast(0L) / durationScale.toDouble()).toLong()
+        value = motion.getValueFromNanos(time)
+        velocity = motion.getVelocityVectorFromNanos(time).value
+        if (motion.isFinishedFromNanos(time)) snapTo(target)
+    }
+
+    fun snapTo(next: Float) {
+        value = next
+        target = next
+        velocity = 0f
+        animation = null
+    }
+}
+
+/**
+ * Amalor QsClickPulse / QsClickMotionRules 的 Compose 移植：连通宽度按压反馈。
+ * 点击某列时该列按 22.5% 宽扩张（原 Amalor 15% 幅度加大 1/2；容量受相邻列
+ * min(24dp, 22.5%宽) 限制），同行相邻列等量收缩，整行总宽恒定；
+ * 达到 75% 目标后释放回弹。按压圆角变化按需求暂不搬。
+ * 用 Choreographer 帧回调推动弹簧并写 graphicsLayer 状态，零布局、零重组。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private class QsTilePressRow(private val density: Float) {
+    private val columns = HYPEROS_QS_COLUMNS
+    private val scaleStates = Array(columns) { mutableFloatStateOf(1f) }
+    private val shiftStates = Array(columns) { mutableFloatStateOf(0f) }
+    val running = mutableStateOf(false)
+    private val springs = Array(columns) { AmalorSpatialSpring(0f) }
+    private val deltas = FloatArray(columns)
+    private val widths = FloatArray(columns)
+    private var clicked = -1
+    private var targetDelta = 0f
+    private var releasing = true
+    private var durationScale = 1f
+    private var pending = false
+    private val choreographer = Choreographer.getInstance()
+    private val frame = Choreographer.FrameCallback { now ->
+        pending = false
+        runCatching { sample(now) }
+    }
+
+    fun setWidth(col: Int, width: Float) {
+        if (col in widths.indices) widths[col] = width
+    }
+
+    fun scaleAt(col: Int): Float = scaleStates[col].floatValue
+    fun shiftAt(col: Int): Float = shiftStates[col].floatValue
+
+    fun click(col: Int) {
+        if (col !in 0 until columns || !ValueAnimator.areAnimatorsEnabled() ||
+            widths.any { it < 0f }
+        ) return
+        val now = System.nanoTime()
+        sampleValues(now)
+        val targets = connectedDeltas(col)
+        if (targets[col] == 0f) { reset(); return }
+        clicked = col
+        targetDelta = targets[col]
+        durationScale = ValueAnimator.getDurationScale()
+        releasing = false
+        for (i in springs.indices) springs[i].retarget(targets[i], now, durationScale)
+        running.value = true
+        schedule()
+    }
+
+    /** 与 Amalor QsClickMotionRules.deltas 同口径，扩张幅度整体加大 1/2；空列（宽 0）不参与扩张。 */
+    private fun connectedDeltas(clicked: Int): FloatArray {
+        val result = FloatArray(columns)
+        if (clicked !in widths.indices || widths[clicked] <= 0f || density <= 0f) return result
+        fun capacity(index: Int) = if (index !in widths.indices || widths[index] <= 0f) {
+            0f
+        } else minOf(24f * density, widths[index] * 0.225f)
+        val growth = widths[clicked] * 0.225f
+        when (clicked) {
+            0 -> minOf(growth, capacity(1)).let { result[0] = it; result[1] = -it }
+            columns - 1 -> minOf(growth, capacity(clicked - 1)).let {
+                result[clicked] = it
+                result[clicked - 1] = -it
+            }
+            else -> {
+                val half = minOf(growth / 2f, capacity(clicked - 1), capacity(clicked + 1))
+                result[clicked] = half * 2f
+                result[clicked - 1] = -half
+                result[clicked + 1] = -half
+            }
+        }
+        return result
+    }
+
+    private fun sample(now: Long) {
+        sampleValues(now)
+        if (!releasing && clicked >= 0 &&
+            (springs[clicked].value / targetDelta >= 0.75f || springs.none { it.isRunning })
+        ) {
+            releasing = true
+            for (spring in springs) spring.retarget(0f, now, durationScale)
+        }
+        if (releasing && springs.none { it.isRunning }) { reset(); return }
+        var shift = 0f
+        for (i in 0 until columns) {
+            val w = widths[i]
+            val d = deltas[i]
+            scaleStates[i].floatValue = if (w > 0f) (w + d) / w else 1f
+            shiftStates[i].floatValue = shift
+            shift += d
+        }
+        schedule()
+    }
+
+    private fun sampleValues(now: Long) {
+        var limit = 1f
+        for (i in springs.indices) {
+            springs[i].sample(now)
+            val v = springs[i].value
+            if (!v.isFinite()) { reset(); return }
+            deltas[i] = v
+            if (v != 0f && widths[i] > 0f) limit = minOf(limit, widths[i] * 0.375f / abs(v))
+        }
+        if (limit < 1f) for (i in deltas.indices) deltas[i] *= limit
+    }
+
+    private fun schedule() {
+        if (!pending && running.value) {
+            pending = true
+            choreographer.postFrameCallback(frame)
+        }
+    }
+
+    private fun reset() {
+        if (pending) choreographer.removeFrameCallback(frame)
+        pending = false
+        for (spring in springs) spring.snapTo(0f)
+        deltas.fill(0f)
+        for (i in 0 until columns) {
+            scaleStates[i].floatValue = 1f
+            shiftStates[i].floatValue = 0f
+        }
+        clicked = -1
+        targetDelta = 0f
+        releasing = true
+        running.value = false
+    }
+
+    fun dispose() = reset()
 }
 
 /**
@@ -971,7 +2205,7 @@ fun QSStylePanel(
  *   外框/图标取 QsPalette 的 primary / outline / onSurface。
  * 点击/长按在宿主模式走 ROM 原生 QSTile 通道。
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun HyperOsQsTile(
     data: QSStyleTileData,
@@ -980,10 +2214,25 @@ private fun HyperOsQsTile(
     previewIcon: android.graphics.Bitmap? = null,
     colors: QSStyleColors?,
     tileStyle: String = NevisConfig.QS_TILE_STYLE_BLOCK,
+    m3eTileIcons: Boolean = false,
+    overlayResources: android.content.res.Resources? = null,
+    /** 图标尺寸随磁贴边长自适应，横屏下不再固定 28dp。 */
+    iconSize: androidx.compose.ui.unit.Dp = 28.dp,
+    /** 跨行 / 跨列尺寸（长×宽 = 行×列），1×1 为默认正方形磁贴。 */
+    rows: Int = 1,
+    cols: Int = 1,
+    /** 编辑态尺寸调整待命：边框高亮提示可拖动右下角手柄伸长。 */
+    selected: Boolean = false,
+    /** Amalor 连通宽度按压控制器与当前列号；null 表示关闭按压效果。 */
+    pressRow: QsTilePressRow? = null,
+    pressCol: Int = 0,
+    /** 未启用 / 启用态圆角百分比（0~100，相对磁贴半边长，G2 连续圆角）。 */
+    cornerInactivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
+    cornerActivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
     onBounds: ((android.graphics.Rect) -> Unit)? = null,
-    editing: Boolean,
     dragging: Boolean,
-    onRemove: () -> Unit,
+    /** 编辑态已加入磁贴传 false，把 DOWN 交给网格统一仲裁；候选磁贴保持 true。 */
+    clickEnabled: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
 ) {
@@ -992,7 +2241,8 @@ private fun HyperOsQsTile(
     val isOutline = tileStyle == NevisConfig.QS_TILE_STYLE_OUTLINE
 
     val accent = colors?.primary ?: pc!!.primary
-    val inactiveBg = colors?.secondary ?: pc!!.secondary
+    // 未开启「色块」背景：与亮度条/音量条未激活轨同款 50% 淡染色莫奈色
+    val inactiveBg = colors?.sliderTrack ?: pc!!.secondary
     val activeFg = colors?.onPrimary ?: pc!!.onPrimary
 
     // 开启/关闭颜色渐变动画（220ms）：只保留一个 Float 动画进度，
@@ -1004,18 +2254,28 @@ private fun HyperOsQsTile(
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "qs_tile_active",
     )
+    // 圆角状态连续变换动画：Amalor QsShapeSpring 同款 M3 Expressive fastSpatialSpec 弹簧，
+    // 在「未启用圆角」与「启用圆角」之间带初速度连续过渡，允许轻微过冲并钳制在 0~100%。
+    // 与颜色进度一样只在 Draw 阶段读值，零重组。
+    // 两端圆角一致时目标恒为 0f：不启动第二套弹簧，省掉默认配置下所有磁贴的逐帧状态更新
+    val cornerAnimated = cornerInactivePercent != cornerActivePercent
+    val cornerProgress = animateFloatAsState(
+        targetValue = if (cornerAnimated && active) 1f else 0f,
+        animationSpec = MotionScheme.expressive().fastSpatialSpec<Float>(),
+        label = "qs_tile_corner",
+    )
     val outline = colors?.outline ?: pc!!.outline
     val iconTint = colors?.iconTint ?: pc!!.iconTint
     val tilePaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    val tilePath = remember { android.graphics.Path() }
     val surface = Modifier.drawBehind {
         val p = progress.value
-        val corner = 20.dp.toPx()
-        val path = android.graphics.Path().apply {
-            addRoundRect(
-                0f, 0f, size.width, size.height, corner, corner,
-                android.graphics.Path.Direction.CW,
-            )
-        }
+        val cornerFraction = (
+            cornerInactivePercent +
+                (cornerActivePercent - cornerInactivePercent) * cornerProgress.value
+            ).coerceIn(0f, 100f) / 100f
+        val radiusPx = minOf(size.width, size.height) * 0.5f * cornerFraction
+        appendG2RoundedRect(tilePath, size.width, size.height, radiusPx)
         if (isOutline) {
             tilePaint.style = android.graphics.Paint.Style.STROKE
             tilePaint.strokeWidth = (1f + p) * density
@@ -1024,76 +2284,209 @@ private fun HyperOsQsTile(
             tilePaint.style = android.graphics.Paint.Style.FILL
             tilePaint.color = lerpColor(inactiveBg, accent, p).toArgb()
         }
-        drawIntoCanvas { it.nativeCanvas.drawPath(path, tilePaint) }
+        drawIntoCanvas { it.nativeCanvas.drawPath(tilePath, tilePaint) }
+        if (selected) {
+            // 尺寸调整待命态：沿 G2 连续圆角描高亮边框，提示可拖动右下角手柄伸长
+            tilePaint.style = android.graphics.Paint.Style.STROKE
+            tilePaint.strokeWidth = 2.5.dp.toPx()
+            tilePaint.color = accent.toArgb()
+            drawIntoCanvas { it.nativeCanvas.drawPath(tilePath, tilePaint) }
+        }
     }
 
-    val localView = LocalView.current
-    // 正常态不创建 graphicsLayer（每个都是独立合成层）；仅拖拽抬升/禁用时按需加
-    val tileMotion = if (dragging) {
-        Modifier.graphicsLayer { scaleX = 1.06f; scaleY = 1.06f }
+    // 按压脉冲仅在运行期间挂 graphicsLayer；静止态零额外合成层。
+    // 逐帧只改 scaleX / translationX 状态，不触发组合重组。
+    val pressing by remember(pressRow) {
+        derivedStateOf { pressRow?.running?.value == true }
+    }
+    val tileMotion = if (pressRow != null && pressing) {
+        Modifier.graphicsLayer {
+            transformOrigin = TransformOrigin(0f, 0.5f)
+            scaleX = pressRow.scaleAt(pressCol)
+            translationX = pressRow.shiftAt(pressCol)
+        }
+    } else if (dragging) {
+        // 放大与跟手由外层 dragMotion 统一驱动，此处不重复缩放
+        Modifier
     } else if (data.disabled) {
         Modifier.graphicsLayer { alpha = 0.45f }
     } else Modifier
+    // Amalor 图标反向缩放：保持图标像素不被按压的横向变形拉伸
+    val iconPressModifier = if (pressRow != null && pressing) {
+        Modifier.graphicsLayer {
+            transformOrigin = TransformOrigin.Center
+            scaleX = 1f / pressRow.scaleAt(pressCol).coerceAtLeast(0.1f)
+        }
+    } else Modifier
+    // 多尺寸排版口径（长×宽 = 行×列）：
+    //  - 1×1：保持原样，图标居中无文字
+    //  - 1×2 / 1×3 / 2×3（列 > 行）：左边放图标，右边格放文字
+    //  - 2×1 / 3×1 / 3×2 / 2×2 / 3×3（行 ≥ 列）：上面放图标，下面放文字
+    val showLabel = rows > 1 || cols > 1
+    val horizontalLayout = cols > rows
+    // ★ 颜色插值只在 Draw 阶段读 progress： graphicsLayer.colorFilter 在绘制时执行，
+    // 绝不能在组合层写 lerpColor(..., progress.value) —— 那会让每个磁贴在 220ms
+    // 状态渐变期间每帧全量重组（图标 remember / Text / clickable 全部重建），
+    // 与按压弹簧和共享元素整理动画叠加后表现为严重卡顿。
+    val labelModifier = Modifier.graphicsLayer {
+        colorFilter = ColorFilter.tint(lerpColor(iconTint, activeFg, progress.value))
+    }
+    val contentIconSize = if (showLabel) (iconSize.value * 0.8f).dp else iconSize
+    val iconContent: @Composable () -> Unit = {
+        Box(modifier = iconPressModifier, contentAlignment = Alignment.Center) {
+            if (isOutline) {
+                TileIcon(
+                    data, glyph, previewIcon,
+                    tintOf = { lerpColor(iconTint, accent, progress.value) },
+                    size = contentIconSize,
+                    m3eNames = M3E_QS_ICON_NAMES[data.spec],
+                    active = active,
+                    m3eTileIcons = m3eTileIcons,
+                    overlayResources = overlayResources,
+                )
+            } else {
+                // 色块：仅保留色块背景，去文字与圆形底板，图标居中。
+                // ★ 系统 QSTile 图标 Drawable 原色偏暗，不染色时在当前色块上不可见；
+                //   按激活态套莫奈前景色，与线框样式同源取色。
+                TileIcon(
+                    data = data,
+                    glyph = glyph,
+                    previewIcon = previewIcon,
+                    tintOf = { lerpColor(iconTint, activeFg, progress.value) },
+                    size = contentIconSize,
+                    m3eNames = M3E_QS_ICON_NAMES[data.spec],
+                    active = active,
+                    m3eTileIcons = m3eTileIcons,
+                    overlayResources = overlayResources,
+                )
+            }
+        }
+    }
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
+            .fillMaxSize()
             .then(tileMotion)
             .then(surface)
             .let { m ->
                 if (onBounds == null) m
                 else m.onGloballyPositioned { coords ->
+                    // 只缓存相对 Compose 窗口的布局坐标；屏幕偏移（滚动 / 展开平移）
+                    // 改由 Hook 侧在打开详情时实时叠加 ComposeView.getLocationOnScreen()，
+                    // 避免滚动后缓存的屏幕矩形过期导致详情动画起点错位。
                     val b = coords.boundsInWindow()
-                    val loc = IntArray(2).also { localView.getLocationOnScreen(it) }
                     onBounds(
                         android.graphics.Rect(
-                            (b.left + loc[0]).toInt(), (b.top + loc[1]).toInt(),
-                            (b.right + loc[0]).toInt(), (b.bottom + loc[1]).toInt(),
+                            b.left.toInt(), b.top.toInt(),
+                            b.right.toInt(), b.bottom.toInt(),
                         )
                     )
                 }
             }
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            // 去掉按压时盖在色块上的 indication scrim/涟漪，保持磁贴材质原样
+            .combinedClickable(
+                enabled = clickEnabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
             .padding(6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        if (isOutline) {
-            TileIcon(
-                data, glyph, previewIcon,
-                tintOf = { lerpColor(iconTint, accent, progress.value) },
-                size = 28.dp,
-            )
-        } else {
-            // 色块：仅保留色块背景，去文字与圆形底板，图标居中。
-            // ★ 系统 QSTile 图标 Drawable 原色偏暗，不染色时在当前色块上不可见；
-            //   按激活态套莫奈前景色，与线框样式同源取色。
-            TileIcon(
-                data = data,
-                glyph = glyph,
-                previewIcon = previewIcon,
-                tintOf = { lerpColor(iconTint, activeFg, progress.value) },
-                size = 28.dp,
-            )
-        }
-
-        if (editing) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color(0x99000000))
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center,
+        if (!showLabel) {
+            iconContent()
+        } else if (horizontalLayout) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { iconContent() }
                 Text(
-                    "×",
+                    data.label,
+                    modifier = Modifier.weight(1.25f).then(labelModifier),
                     color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { iconContent() }
+                Text(
+                    data.label,
+                    modifier = labelModifier,
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
                 )
             }
         }
+    }
+}
+
+/**
+ * M3E 样式 QS 磁贴图标资源映射（spec → active/inactive drawable 名）。
+ * 资源来自内置 overlay_icons.apk（com.android.systemui.overlay），按静态图标显示、不播放动画。
+ * 未列出的 spec 回退到系统 QSTile 原图标。
+ */
+private val M3E_QS_ICON_NAMES: Map<String, Pair<String, String>> = mapOf(
+    "wifi" to ("status_bar_qs_wifi_active" to "status_bar_qs_wifi_inactive"),
+    "cell" to ("status_bar_qs_data_active" to "status_bar_qs_data_inactive"),
+    "bt" to ("status_bar_qs_bluetooth_active" to "status_bar_qs_bluetooth_inactive"),
+    "flashlight" to ("status_bar_qs_flashlight_active" to "status_bar_qs_flashlight_inactive"),
+    "hotspot" to ("status_bar_qs_hotspot_active" to "status_bar_qs_hotspot_inactive"),
+    "location" to ("status_bar_qs_location_active" to "status_bar_qs_location_inactive"),
+    "rotation" to ("status_bar_qs_rotation_active" to "status_bar_qs_rotation_inactive"),
+    "airplane" to ("status_bar_qs_airplane_active" to "status_bar_qs_airplane_inactive"),
+    "screenrecord" to ("status_bar_qs_screenrecord_full_record" to "status_bar_qs_screenrecord_disable"),
+    "dark" to ("darkmode_on_status_bar" to "darkmode_off_status_bar"),
+    "dnd" to ("status_bar_qs_dnd_active" to "status_bar_qs_dnd_inactive"),
+    "nfc" to ("status_bar_qs_nfc_active" to "status_bar_qs_nfc_inactive"),
+    "battery" to ("status_bar_qs_super_power_save_active" to "status_bar_qs_super_power_save_inactive"),
+    "saver" to ("status_bar_qs_super_power_save_active" to "status_bar_qs_super_power_save_inactive"),
+    "camera" to ("status_bar_qs_camera_allowed" to "status_bar_qs_camera_blocked"),
+    "mic" to ("status_bar_qs_mic_allowed" to "status_bar_qs_mic_blocked"),
+)
+
+/** App 预览页复用内置 overlay_icons.apk 加载 M3E 图标资源。 */
+private fun loadOverlayIcons(context: android.content.Context): android.content.res.Resources? = runCatching {
+    val out = java.io.File(context.cacheDir, "nevis_overlay_icons.apk")
+    context.assets.open("overlay_icons.apk").use { input ->
+        java.io.FileOutputStream(out).use { fo -> input.copyTo(fo) }
+    }
+    val am = android.content.res.AssetManager::class.java.newInstance()
+    android.content.res.AssetManager::class.java
+        .getMethod("addAssetPath", String::class.java)
+        .invoke(am, out.absolutePath)
+    android.content.res.Resources(
+        am, context.resources.displayMetrics, context.resources.configuration,
+    )
+}.getOrNull()
+
+/** M3E 矢量磁贴图标：按 Amalor 同口径用 SRC_IN 莫奈角色色染色，静态显示、不播放动画。 */
+@Composable
+private fun M3eQsTileIcon(
+    drawable: android.graphics.drawable.Drawable,
+    tintOf: (() -> Color)?,
+    size: androidx.compose.ui.unit.Dp,
+) {
+    // 直接在 Compose Canvas 绘制，不再为每磁贴挂一个 AndroidView(ImageView)：
+    // 省掉 18 个 View 的测量/布局与 tint bridge，且 tintOf 在 Draw 阶段读取，
+    // 220ms 激活渐变可逐帧平滑染色且不触发任何重组。
+    // overlayDrawable 已拷贝并 mutate，安全设置 bounds / colorFilter。
+    Canvas(modifier = Modifier.size(size)) {
+        val argb = tintOf?.invoke()?.toArgb()
+        drawProportionalDrawable(drawable, argb)
     }
 }
 
@@ -1105,7 +2498,22 @@ private fun TileIcon(
     previewIcon: android.graphics.Bitmap?,
     tintOf: (() -> Color)?,
     size: androidx.compose.ui.unit.Dp,
+    m3eNames: Pair<String, String>? = null,
+    active: Boolean = false,
+    m3eTileIcons: Boolean = false,
+    overlayResources: android.content.res.Resources? = null,
 ) {
+    val m3eName = if (m3eTileIcons && m3eNames != null && overlayResources != null) {
+        if (active) m3eNames.first else m3eNames.second
+    } else null
+    // remember 必须无条件调用：开关切换时可安全重建 M3E Drawable，不破坏 composition 槽位
+    val m3eDrawable = remember(overlayResources, m3eName) {
+        if (m3eName != null) overlayDrawable(overlayResources, m3eName) else null
+    }
+    if (m3eDrawable != null) {
+        M3eQsTileIcon(m3eDrawable, tintOf, size)
+        return
+    }
     val drw = data.icon
     // 1×1 是 SystemUI 图标获取失败时的透明占位，不能挡住文字 fallback
     val bmp = previewIcon?.takeIf { it.width > 1 && it.height > 1 }
@@ -1118,25 +2526,26 @@ private fun TileIcon(
             }.getOrDefault(drw)
         }
         Canvas(modifier = Modifier.size(size)) {
-            // Draw 阶段才读取进度色：只触发重绘，不触发 Compose 重组
+            // Draw 阶段才读取进度色：只触发重绘，不触发 Compose 重组；
+            // 按固有比例等比居中，非正方形第三方图标（如热点/WiFi）不会被压扁
             val argb = tintOf?.invoke()?.toArgb()
-            if (argb != null) drawable.setColorFilter(argb, PorterDuff.Mode.SRC_IN)
-            else drawable.clearColorFilter()
-            drawable.setBounds(0, 0, this.size.width.toInt(), this.size.height.toInt())
-            drawIntoCanvas { canvas -> drawable.draw(canvas.nativeCanvas) }
+            drawProportionalDrawable(drawable, argb)
         }
     } else if (bmp != null) {
-        val tint = tintOf?.invoke()
         Image(
             bitmap = bmp.asImageBitmap(),
             contentDescription = null,
-            colorFilter = tint?.let { ColorFilter.tint(it) },
-            modifier = Modifier.size(size),
+            modifier = Modifier.size(size).graphicsLayer {
+                colorFilter = tintOf?.invoke()?.let { ColorFilter.tint(it) }
+            },
         )
     } else {
         Text(
             glyph ?: data.label.take(1).ifEmpty { "?" },
-            color = tintOf?.invoke() ?: Color.White,
+            color = Color.White,
+            modifier = Modifier.graphicsLayer {
+                colorFilter = ColorFilter.tint(tintOf?.invoke() ?: Color.White)
+            },
             fontSize = if (size >= 28.dp) 20.sp else 14.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -1172,6 +2581,8 @@ private fun QSStyleDualSliderCard(
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onSliderZones: ((List<androidx.compose.ui.geometry.Rect>) -> Unit)? = null,
+    /** 编辑态禁用滑块触摸消费，把长按拖拽交还网格父级。 */
+    editing: Boolean = false,
 ) {
     // 轨道矩形只写 View 层 @Volatile 缓存，不经 Compose State / LaunchedEffect，
     // 避免布局微动时触发整张双竖条卡片重组。
@@ -1185,7 +2596,7 @@ private fun QSStyleDualSliderCard(
     }
     val fg = colors?.iconTint ?: pc!!.iconTint
     val accent = colors?.primary ?: pc!!.primary
-    // 与「莫奈取色优化」M3E 亮度条同源：未激活轨 secondaryContainer，激活段 primary
+    // 未激活轨与未开启「色块」磁贴同款 50% 淡染色莫奈色，激活段 primary
     val track = colors?.sliderTrack ?: pc!!.secondary
     val onAccent = colors?.onPrimary ?: pc!!.onPrimary
     Row(
@@ -1203,6 +2614,7 @@ private fun QSStyleDualSliderCard(
             onAccent = onAccent,
             onChange = onBrightnessChange,
             onZone = { zones[0] = it; reportZones() },
+            interactive = !editing,
         )
         AmalorVerticalSlider(
             modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -1215,6 +2627,7 @@ private fun QSStyleDualSliderCard(
             onAccent = onAccent,
             onChange = onVolumeChange,
             onZone = { zones[1] = it; reportZones() },
+            interactive = !editing,
         )
     }
 }
@@ -1235,6 +2648,7 @@ private fun AmalorVerticalSlider(
     onAccent: Color,
     onChange: (Float) -> Unit,
     onZone: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    interactive: Boolean = true,
 ) {
     val density = LocalDensity.current.density
     val context = LocalContext.current
@@ -1275,7 +2689,8 @@ private fun AmalorVerticalSlider(
                         onZone?.invoke(rect)
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(interactive) {
+                    if (!interactive) return@pointerInput
                     val slop = touchSlop
                     var downY = 0f
                     var startValue = 0f
@@ -1583,6 +2998,8 @@ private fun QSStyleMediaSlot(
     tileStyle: String,
     notPlayingLabel: String,
     onAction: ((String) -> Unit)?,
+    /** 编辑态禁用三键点击消费，使长按拖拽可覆盖整张 2×2 媒体卡。 */
+    editing: Boolean = false,
 ) {
     val pc = if (colors == null) animPreviewColors() else null
     val media = mediaState?.value
@@ -1620,18 +3037,22 @@ private fun QSStyleMediaSlot(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        // 三键平分卡片宽度，中间播放/暂停键严格居中（此前 wrapContent + spacedBy
+        // 依赖父级居中，图标视觉重心略偏时中间键看起来靠右）
         Row(
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MediaActionButton(MediaIconPaths.PREV, fg, null) { onAction?.invoke("prev") }
+            MediaActionButton(MediaIconPaths.PREV, fg, null, !editing) { onAction?.invoke("prev") }
             val playing = media?.playing == true
             MediaActionButton(
                 if (playing) MediaIconPaths.PAUSE else MediaIconPaths.PLAY,
                 if (playing) onAccent else fg,
                 if (playing) accent else null,
+                !editing,
             ) { onAction?.invoke(if (playing) "pause" else "play") }
-            MediaActionButton(MediaIconPaths.NEXT, fg, null) { onAction?.invoke("next") }
+            MediaActionButton(MediaIconPaths.NEXT, fg, null, !editing) { onAction?.invoke("next") }
         }
     }
 }
@@ -1641,6 +3062,7 @@ private fun MediaActionButton(
     iconData: String,
     tint: Color,
     bg: Color?,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
@@ -1649,7 +3071,7 @@ private fun MediaActionButton(
             .size(32.dp)
             .clip(CircleShape)
             .then(if (bg != null) Modifier.background(bg) else Modifier)
-            .clickable(onClick = onClick),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(18.dp)) {
@@ -1674,6 +3096,8 @@ data class QSStyleStatusIcon(
     /** 信号强度 0..4 / 电量 0..100。 */
     val level: Int = 0,
     val charging: Boolean = false,
+    /** 已连接蓝牙媒体设备电量 0..100；-1 表示不支持或不可用，此时蓝牙位显示普通图标。 */
+    val btBatteryLevel: Int = -1,
     /** 移动网络类型（LTE / 5G / H+ / E / 3G / 2G），仅 mobile 图标填充。 */
     val networkType: String = "",
     /** overlay 未覆盖该 slot 时回落到系统原图标。 */
@@ -1681,6 +3105,25 @@ data class QSStyleStatusIcon(
 )
 
 private const val QS_OVERLAY_PKG = "com.android.systemui.overlay"
+
+/**
+ * 蓝牙媒体设备电量 → overlay 中 ROM 原生的 10 档蓝牙电量图标。
+ * 图标右侧竖条按 10% 一格填充（与 ROM PhoneStatusBarPolicy 的电量分档一致）；
+ * 返回 null 表示设备不支持电量上报，继续用普通蓝牙图标。
+ */
+private fun bluetoothBatteryIconName(level: Int): String? = when {
+    level < 0 -> null
+    level >= 100 -> "stat_bt_battery_black_9"
+    level >= 90 -> "stat_bt_battery_black_8"
+    level >= 80 -> "stat_bt_battery_black_7"
+    level >= 70 -> "stat_bt_battery_black_6"
+    level >= 60 -> "stat_bt_battery_black_5"
+    level >= 50 -> "stat_bt_battery_black_4"
+    level >= 40 -> "stat_bt_battery_black_3"
+    level >= 30 -> "stat_bt_battery_low_1"
+    level >= 20 -> "stat_bt_battery_low_2"
+    else -> "stat_bt_battery_black_0"
+}
 
 /** 系统 slot/类型 → overlay 图标资源名；返回 null 表示回落到系统原 Drawable。 */
 private fun overlayIconName(item: QSStyleStatusIcon): String? {
@@ -1691,7 +3134,8 @@ private fun overlayIconName(item: QSStyleStatusIcon): String? {
         "battery" -> "stat_battery_horizontal_frame"
         else -> when {
             s.contains("alarm") -> "stat_sys_alarm"
-            s.contains("bluetooth") -> "stat_sys_data_bluetooth"
+            s.contains("bluetooth") ->
+                bluetoothBatteryIconName(item.btBatteryLevel) ?: "stat_sys_data_bluetooth"
             s.contains("location") -> "stat_sys_location"
             s.contains("dnd") || s.contains("zen") -> "stat_sys_dnd"
             s.contains("airplane") -> "stat_sys_airplane_mode"
@@ -1708,6 +3152,20 @@ private fun overlayIconName(item: QSStyleStatusIcon): String? {
     }
 }
 
+/** overlay 状态栏图标的设计宽高比（与 vector viewport 一致），避免依赖 Drawable.intrinsic 造成拉伸。 */
+private fun overlayIconAspect(name: String): Pair<Int, Int>? = when (name) {
+    "stat_sys_alarm", "stat_sys_dnd", "stat_sys_location", "stat_sys_airplane_mode",
+    "stat_sys_data_saver", "stat_sys_headset", "stat_sys_high_performance", "stat_sys_sos",
+    "stat_bt_battery_black_0", "stat_bt_battery_black_3", "stat_bt_battery_black_4",
+    "stat_bt_battery_black_5", "stat_bt_battery_black_6", "stat_bt_battery_black_7",
+    "stat_bt_battery_black_8", "stat_bt_battery_black_9",
+    "stat_bt_battery_low_1", "stat_bt_battery_low_2" -> 18 to 16
+    "stat_sys_ringer_silent", "stat_sys_vpn_ic" -> 20 to 16
+    "stat_sys_ringer_vibrate" -> 19 to 18
+    "stat_sys_data_bluetooth", "stat_sys_nfc" -> 16 to 16
+    else -> null
+}
+
 private fun overlayDrawable(
     res: android.content.res.Resources?,
     name: String,
@@ -1717,6 +3175,40 @@ private fun overlayDrawable(
     if (id == 0) return null
     val d = runCatching { res.getDrawable(id) }.getOrNull() ?: return null
     return runCatching { d.constantState?.newDrawable()?.mutate() ?: d.mutate() }.getOrDefault(d)
+}
+
+/**
+ * 按 Drawable 固有宽高比居中绘制，绝不非等比拉伸。
+ * overlay 的 WiFi / 移动信号等图标是宽扁比例，直接 setBounds 到固定矩形会被左右挤压；
+ * 通用图标、状态栏图标、QS 磁贴图标统一走此函数。
+ * [aspect] 用于 LayerDrawable 等没有固有宽高的复合资源，显式指定与其外框一致的宽高比。
+ */
+private fun DrawScope.drawProportionalDrawable(
+    drw: android.graphics.drawable.Drawable,
+    tintArgb: Int? = null,
+    maxWidth: Float = size.width,
+    maxHeight: Float = size.height,
+    fill: Boolean = false,
+    aspect: Pair<Int, Int>? = null,
+) {
+    val iw = aspect?.first ?: drw.intrinsicWidth
+    val ih = aspect?.second ?: drw.intrinsicHeight
+    val proportional = !fill && iw > 0 && ih > 0
+    val scale = if (proportional) minOf(maxWidth / iw, maxHeight / ih) else 1f
+    val fallbackSide = minOf(maxWidth, maxHeight)
+    // 无固有宽高（如系统 StateList/LayerDrawable fallback）且非 fill 时按正方形居中，
+    // 绝不把图标非等比拉满 17×16dp 矩形造成勿扰等图标变形。
+    val dw = if (proportional) iw * scale else if (fill) maxWidth else fallbackSide
+    val dh = if (proportional) ih * scale else if (fill) maxHeight else fallbackSide
+    val left = (size.width - dw) / 2f
+    val top = (size.height - dh) / 2f
+    if (tintArgb != null) drw.setColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
+    else drw.clearColorFilter()
+    drw.setBounds(
+        left.roundToInt(), top.roundToInt(),
+        (left + dw).roundToInt(), (top + dh).roundToInt(),
+    )
+    drawIntoCanvas { c -> drw.draw(c.nativeCanvas) }
 }
 
 /**
@@ -1748,6 +3240,8 @@ internal fun QSStyleStatusBar(
     align: String = NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT,
     offsetPercent: Int = 0,
     scale: Float = 1f,
+    batteryPercent: String = NevisConfig.QS_BATTERY_PERCENT_INSIDE,
+    batteryStyle: String = NevisConfig.QS_BATTERY_STYLE_SOLID,
     modifier: Modifier = Modifier,
 ) {
     val raw = statusIcons?.value ?: return
@@ -1759,19 +3253,35 @@ internal fun QSStyleStatusBar(
     val tintArgb = tint.toArgb()
     val context = LocalContext.current
     val roundedFamily = remember(context) { FontFamily(loadGoogleSansRounded(context)) }
-    // 与图标 Canvas 的 16.dp 高度严格对齐：行高 = 16dp，字号约为行高的 82%
-    val iconLineHeight = with(LocalDensity.current) { (16.dp.value / fontScale).sp }
+    val batteryTypeface = remember(context) { loadGoogleSansRounded(context) }
+    val batteryPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    // 缩放系数：直接烘焙进所有尺寸、字号与绘制 bounds，不使用 Row.graphicsLayer 放大
+    // （graphicsLayer 会先按 17×16dp 光栅化再位图拉伸，scale>1 时图标明显发糊）
+    val s = scale.coerceIn(0.5f, 2f)
+    // 与图标 Canvas 的 16.dp*s 高度严格对齐：行高 = 16dp*s，字号约为行高的 82%
+    val iconLineHeight = with(LocalDensity.current) { (16.dp.value * s / fontScale).sp }
+    // 电池外百分比：与电池内数字（7.5dp*s 实测字号）同款圆润字体，略大一点（8.5dp*s），
+    // 行高贴合字形，不再沿用 16dp 图标行高导致百分比明显过大
+    val batteryOutsideTextSize = with(LocalDensity.current) { (8.5.dp.value * s / fontScale).sp }
+    val batteryOutsideLineHeight = with(LocalDensity.current) { (10.dp.value * s / fontScale).sp }
     // 预先一次性解析全部 Drawable，避免循环内 remember 随图标数量变化错位
-    // stat_battery_horizontal_frame.png 只是 1x1 占位图，真正外框是 percent_out_bg
+    // [0] 实心电量 level 裁剪、[1] 旧版描边外框、[2] 旧版内嵌填充、[3] 右侧充电闪电。
     val batteryDrawables = remember(overlayRes) {
-        Triple(
-            overlayDrawable(overlayRes, "stat_battery_horizontal_percent_out_bg")
-                ?: overlayDrawable(overlayRes, "stat_battery_horizontal_bg"),
-            overlayDrawable(overlayRes, "stat_battery_horizontal_percent_out_progress")
-                ?: overlayDrawable(overlayRes, "stat_battery_horizontal_progress"),
+        arrayOf(
+            overlayDrawable(overlayRes, "stat_battery_horizontal_progress"),
+            overlayDrawable(overlayRes, "stat_battery_horizontal_percent_out_bg"),
+            overlayDrawable(overlayRes, "stat_battery_horizontal_percent_out_progress"),
             overlayDrawable(overlayRes, "stat_charge_normal"),
         )
     }
+    val isSolidStyle = batteryStyle != NevisConfig.QS_BATTERY_STYLE_OUTLINE
+    val percentMode = when (batteryPercent) {
+        NevisConfig.QS_BATTERY_PERCENT_HIDDEN -> NevisConfig.QS_BATTERY_PERCENT_HIDDEN
+        NevisConfig.QS_BATTERY_PERCENT_OUTSIDE -> NevisConfig.QS_BATTERY_PERCENT_OUTSIDE
+        else -> if (isSolidStyle) NevisConfig.QS_BATTERY_PERCENT_INSIDE else NevisConfig.QS_BATTERY_PERCENT_HIDDEN
+    }
+    val batteryLowColor = Color(0xFFFF453A)
+    val batteryChargingColor = Color(0xFF34C759)
     val resolved = remember(items, overlayRes) {
         items.map { item ->
             val drw = if (item.kind == "battery") null else {
@@ -1806,14 +3316,6 @@ internal fun QSStyleStatusBar(
         NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT -> Modifier.padding(end = offsetDp)
         else -> Modifier
     }
-    val s = scale.coerceIn(0.5f, 2f)
-    // 缩放原点跟随对齐方式：居右时右边缘锚定、居左时左边缘锚定、居中时中心锚定，
-    // 保证调节大小时不会破坏已设置的对齐与间隔。
-    val scaleOrigin = when (alignMode) {
-        NevisConfig.QS_STATUS_BAR_ALIGN_LEFT -> TransformOrigin(0f, 0.5f)
-        NevisConfig.QS_STATUS_BAR_ALIGN_CENTER -> TransformOrigin(0.5f, 0.5f)
-        else -> TransformOrigin(1f, 0.5f)
-    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -1822,64 +3324,156 @@ internal fun QSStyleStatusBar(
         horizontalArrangement = arrangement,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.graphicsLayer(
-                scaleX = s,
-                scaleY = s,
-                transformOrigin = scaleOrigin,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
         resolved.forEach { (item, drw) ->
             if (item.kind == "battery") {
-                val frame = batteryDrawables.first
-                val progress = batteryDrawables.second
-                val charge = batteryDrawables.third
-                // 直接使用 overlay 的水平电池外框 + level 裁剪进度 + 充电闪电，
-                // 不再叠加自定义圆角边框（外框和正极已由 percent_out_bg 矢量图提供）
-                Box(
-                    modifier = Modifier
-                        .padding(end = 2.dp)
-                        .size(28.dp, 16.dp),
-                    contentAlignment = Alignment.Center,
+                val solidProgress = batteryDrawables[0]
+                val outlineFrame = batteryDrawables[1]
+                val outlineProgress = batteryDrawables[2]
+                val charge = batteryDrawables[3]
+                val level = item.level.coerceIn(0, 100)
+                // 电池内百分比只显示数字，不带 "%"；电池外仍按 "$level%" 显示
+                val pctText = if (percentMode == NevisConfig.QS_BATTERY_PERCENT_INSIDE) {
+                    "$level"
+                } else "$level%"
+                // 低电量红色优先，其次充电绿色，否则跟随状态栏 tint
+                val batColor = when {
+                    level < 15 -> batteryLowColor
+                    item.charging -> batteryChargingColor
+                    else -> tint
+                }
+                val batArgb = batColor.toArgb()
+                // 低电红/充电绿只作用于电池本体；百分比与右侧充电闪电恒为状态栏 tint（白）
+                val dimArgb = (batArgb and 0x00ffffff) or (0x55 shl 24)
+                val inverseArgb = (tintArgb xor 0x00ffffff) or (0xff shl 24)
+                // 旧版描边样式按 28:16 等比缩到 20dp 宽（与其他状态栏图标 16~20dp 宽度一致），
+                // 严格等比，不再横向撑宽到 28dp；实心样式保持 17×16dp 等比盒。
+                // 尺寸均已含 s，按目标分辨率直接光栅化。
+                val batBoxW = if (isSolidStyle) 17.dp * s else 20.dp * s
+                val batBoxH = if (isSolidStyle) 16.dp * s else batBoxW * 16f / 28f
+                Row(
+                    modifier = Modifier.padding(end = 2.dp * s),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (frame != null) {
+                    Box(
+                        modifier = Modifier.size(batBoxW, batBoxH),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Canvas(Modifier.matchParentSize()) {
-                            frame.setColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
-                            frame.setBounds(0, 0, size.width.toInt(), size.height.toInt())
-                            drawIntoCanvas { c -> frame.draw(c.nativeCanvas) }
+                            if (isSolidStyle) {
+                                // 实心样式：按 stat_battery_horizontal_bg 的 23×12 viewport 自绘
+                                // 半透明空心轮廓与正极，再叠加 level 裁剪的实心电量，避免整块白色
+                                val scale = minOf(size.width / 23f, size.height / 12f)
+                                val dw = 23f * scale
+                                val dh = 12f * scale
+                                val left = (size.width - dw) / 2f
+                                val top = (size.height - dh) / 2f
+                                drawIntoCanvas { c ->
+                                    batteryPaint.style = android.graphics.Paint.Style.STROKE
+                                    batteryPaint.strokeWidth = 1.1f * scale
+                                    batteryPaint.color = dimArgb
+                                    c.nativeCanvas.drawRoundRect(
+                                        left, top, left + 20f * scale, top + dh,
+                                        3.4f * scale, 3.4f * scale, batteryPaint,
+                                    )
+                                    batteryPaint.style = android.graphics.Paint.Style.FILL
+                                    batteryPaint.color = dimArgb
+                                    c.nativeCanvas.drawRoundRect(
+                                        left + 21f * scale, top + 3.25f * scale,
+                                        left + 22.5f * scale, top + 8.75f * scale,
+                                        0.4f * scale, 0.4f * scale, batteryPaint,
+                                    )
+                                }
+                                if (solidProgress != null) {
+                                    solidProgress.level = level * 100
+                                    drawProportionalDrawable(solidProgress, batArgb, aspect = 23 to 12)
+                                }
+                                if (percentMode == NevisConfig.QS_BATTERY_PERCENT_INSIDE) {
+                                    // 数字主体固定白色（随状态栏 tint），保留一圈反色细描边，
+                                    // 保证在白色/绿/红实心电量上也能清晰读出
+                                    batteryPaint.typeface = batteryTypeface
+                                    batteryPaint.textAlign = android.graphics.Paint.Align.CENTER
+                                    batteryPaint.textSize = 7.5.dp.toPx() * s
+                                    val cx = left + 10f * scale
+                                    val cy = top + dh / 2f
+                                    val fm = batteryPaint.fontMetrics
+                                    val baseline = cy - (fm.ascent + fm.descent) / 2f
+                                    drawIntoCanvas { c ->
+                                        batteryPaint.style = android.graphics.Paint.Style.STROKE
+                                        batteryPaint.strokeWidth = 1.dp.toPx() * s
+                                        batteryPaint.color = inverseArgb
+                                        c.nativeCanvas.drawText(pctText, cx, baseline, batteryPaint)
+                                        batteryPaint.style = android.graphics.Paint.Style.FILL
+                                        batteryPaint.color = tintArgb
+                                        c.nativeCanvas.drawText(pctText, cx, baseline, batteryPaint)
+                                    }
+                                }
+                            } else {
+                                // 旧版描边样式：以 28×16dp 逻辑 bounds 等比绘制外框与内嵌电量。
+                                // outlineProgress 是 LayerDrawable，其 item 的 top/bottom/start/end 为固定 dp
+                                // insets；不能靠 setBounds 直接放大（那样 insets 不随 s 缩放、
+                                // 电量条会与外框错位）。在 Canvas 上按盒宽比例整体等比缩放，
+                                // 保证任意缩放系数下外框/电量/正极严格对齐且不变形。
+                                val baseW = 28.dp.toPx()
+                                val baseH = 16.dp.toPx()
+                                drawIntoCanvas { c ->
+                                    val nc = c.nativeCanvas
+                                    nc.save()
+                                    nc.scale(size.width / baseW, size.height / baseH)
+                                    val bounds = baseW.roundToInt() to baseH.roundToInt()
+                                    if (outlineFrame != null) {
+                                        outlineFrame.setColorFilter(batArgb, PorterDuff.Mode.SRC_IN)
+                                        outlineFrame.setBounds(0, 0, bounds.first, bounds.second)
+                                        outlineFrame.draw(nc)
+                                    }
+                                    if (outlineProgress != null) {
+                                        outlineProgress.level = level * 100
+                                        // 内嵌电量与外框同色（全不透明），靠外框轮廓与间隙保留层次
+                                        outlineProgress.setColorFilter(batArgb, PorterDuff.Mode.SRC_IN)
+                                        outlineProgress.setBounds(0, 0, bounds.first, bounds.second)
+                                        outlineProgress.draw(nc)
+                                    }
+                                    nc.restore()
+                                }
+                            }
                         }
                     }
-                    if (progress != null) {
-                        Canvas(Modifier.matchParentSize()) {
-                            progress.level = item.level.coerceIn(0, 100) * 100
-                            progress.setColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
-                            progress.setBounds(0, 0, size.width.toInt(), size.height.toInt())
-                            drawIntoCanvas { c -> progress.draw(c.nativeCanvas) }
-                        }
-                    }
+                    // 充电样式独立显示在电池右侧，恒为状态栏 tint，不渲染成绿色
                     if (item.charging && charge != null) {
-                        Canvas(Modifier.matchParentSize()) {
-                            charge.setColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
-                            // 闪电原始尺寸 10×16dp，保持比例居中，不拉伸到电池宽度
-                            val cw = (10.dp.toPx()).toInt()
-                            val ch = (16.dp.toPx()).toInt()
-                            val left = ((size.width - cw) / 2f).toInt()
-                            charge.setBounds(left, 0, left + cw, ch)
-                            drawIntoCanvas { c -> charge.draw(c.nativeCanvas) }
+                        Canvas(
+                            modifier = Modifier
+                                .padding(start = 1.dp * s)
+                                .size(9.dp * s, 10.dp * s),
+                        ) {
+                            drawProportionalDrawable(charge, tintArgb)
                         }
+                    }
+                    if (percentMode == NevisConfig.QS_BATTERY_PERCENT_OUTSIDE) {
+                        Text(
+                            text = pctText,
+                            color = tint,
+                            fontSize = batteryOutsideTextSize,
+                            lineHeight = batteryOutsideLineHeight,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = roundedFamily,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(start = 1.dp * s),
+                        )
                     }
                 }
             } else {
                 if (drw != null) {
                     Canvas(
                         modifier = Modifier
-                            .padding(end = 2.dp)
-                            .size(17.dp, 16.dp),
+                            .padding(end = 2.dp * s)
+                            .size(17.dp * s, 16.dp * s),
                     ) {
-                        drw.setColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
-                        drw.setBounds(0, 0, size.width.toInt(), size.height.toInt())
-                        drawIntoCanvas { c -> drw.draw(c.nativeCanvas) }
+                        // WiFi / 移动信号等 overlay 图标按资源 viewport 比例等比居中，
+                        // 尺寸已含 s，矢量/位图直接按放大后的目标分辨率绘制，不会发糊或拉伸
+                        drawProportionalDrawable(
+                            drw, tintArgb,
+                            aspect = overlayIconName(item)?.let(::overlayIconAspect),
+                        )
                     }
                 }
                 // 信号图标右侧显示系统网络类型；LTE 用模块自带 Google Sans Rounded 渲染
@@ -1892,11 +3486,10 @@ internal fun QSStyleStatusBar(
                         fontWeight = if (item.networkType == "LTE") FontWeight.Bold else FontWeight.Medium,
                         fontFamily = if (item.networkType == "LTE") roundedFamily else null,
                         maxLines = 1,
-                        modifier = Modifier.padding(end = 2.dp),
+                        modifier = Modifier.padding(end = 2.dp * s),
                     )
                 }
             }
-        }
         }
     }
 }
