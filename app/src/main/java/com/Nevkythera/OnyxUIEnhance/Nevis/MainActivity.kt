@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
                         entry<Route.Home> { NevisRouteContent(Route.Home, NevisNav.pendingHighlightKey) }
                         entry<Route.QuickSettings> { NevisRouteContent(Route.QuickSettings, NevisNav.pendingHighlightKey) }
                         entry<Route.MonetQs> { NevisRouteContent(Route.MonetQs, NevisNav.pendingHighlightKey) }
-                        entry<Route.HyperOsQsPanel> { NevisRouteContent(Route.HyperOsQsPanel, NevisNav.pendingHighlightKey) }
+                        entry<Route.NevisQsPanel> { NevisRouteContent(Route.NevisQsPanel, NevisNav.pendingHighlightKey) }
                         entry<Route.SystemUi> { NevisRouteContent(Route.SystemUi, NevisNav.pendingHighlightKey) }
                         entry<Route.StatusBar> { NevisRouteContent(Route.StatusBar, NevisNav.pendingHighlightKey) }
                         entry<Route.LockScreen> { NevisRouteContent(Route.LockScreen, NevisNav.pendingHighlightKey) }

@@ -56,18 +56,21 @@ object ConfigSyncHook {
      * shadeAnimType / tileStyleState / statusBar*State）不会刷新，表现为「设置不实时生效」。
      */
     private val QS_STYLE_KEYS = setOf(
-        NevisConfig.KEY_HYPEROS_QS_PANEL,
-        NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT,
-        NevisConfig.KEY_HYPEROS_QS_TILE_STYLE,
+        NevisConfig.KEY_NEVIS_QS_PANEL,
+        NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT,
+        NevisConfig.KEY_NEVIS_QS_TILE_STYLE,
         NevisConfig.KEY_M3E_QS_TILE_ICON,
-        NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT,
-        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE,
-        NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE,
-        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN,
-        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET,
-        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE,
-        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT,
-        NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE,
+        NevisConfig.KEY_NEVIS_QS_TILE_PRESS_EFFECT,
+        NevisConfig.KEY_NEVIS_QS_TILE_CORNER_INACTIVE,
+        NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_ALIGN,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_OFFSET,
+        NevisConfig.KEY_NEVIS_QS_DATE_ALIGN,
+        NevisConfig.KEY_NEVIS_QS_DATE_OFFSET,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_SCALE,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_HEIGHT,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_PERCENT,
+        NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_STYLE,
         NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE,
         NevisConfig.KEY_MASTER_SWITCH,
     )
@@ -220,18 +223,19 @@ object ConfigSyncHook {
             props[PROP_APP] = app
             HookLog.i(module, TAG, "event=sync_hook result=installed attempt=$attempt replaced=$hadOld")
 
-            // ★ 仅首次注册（进程刚启动）时请 App 回全量配置；热重载替换接收器时
-            //   进程内缓存仍有效，避免每次热重载都触发一轮全量广播风暴。
-            if (!hadOld) {
-                runCatching {
-                    app.sendBroadcast(
-                        Intent(XposedRepo.ACTION_SYNC_REQUEST)
-                            .setPackage(XposedRepo.APP_PACKAGE)
-                    )
-                    HookLog.i(module, TAG, "event=sync_request result=sent action=request_all")
-                }.onFailure {
-                    module.log(Log.WARN, TAG, "event=sync_request result=fail err=$it")
-                }
+            // ★ 每次注册都请 App 回全量配置：热重载会重建模块 ClassLoader，
+            //   HookConfigCache（Kotlin object）随旧 ClassLoader 一同清空，
+            //   「热重载时进程内缓存仍有效」的假设并不成立。若不重拉全量，
+            //   在远程偏好只读的实现下 readString 会回落 DEFAULT，
+            //   把控制中心已提交的磁贴规格布局重置为默认。
+            runCatching {
+                app.sendBroadcast(
+                    Intent(XposedRepo.ACTION_SYNC_REQUEST)
+                        .setPackage(XposedRepo.APP_PACKAGE)
+                )
+                HookLog.i(module, TAG, "event=sync_request result=sent action=request_all replaced=$hadOld")
+            }.onFailure {
+                module.log(Log.WARN, TAG, "event=sync_request result=fail err=$it")
             }
         } catch (t: Throwable) {
             module.log(Log.WARN, TAG, "event=sync_hook result=fail err=$t")

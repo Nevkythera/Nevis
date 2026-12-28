@@ -8,6 +8,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -32,6 +33,8 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.R
 /** 控制中心页内容（供独立 Activity 与单 Activity Navigation3 route 共用）。 */
 @Composable
 fun QuickSettingsScreen(config: ConfigStore, highlightKey: String? = null, onBack: () -> Unit) {
+    val nevisQsEnabled by config.nevisQsPanel
+    val nevisQsDisabledHint = stringResource(R.string.nevis_qs_disabled_hint)
     NevisScaffold(config = config) {
         FeatureSubPage(
             scope = ScopeTarget.SYSTEM_UI,
@@ -42,19 +45,29 @@ fun QuickSettingsScreen(config: ConfigStore, highlightKey: String? = null, onBac
                     entry(NevisConfig.KEY_MONET_QS_OPTIMIZE) {
                         SwitchNavWidget(
                             title = stringResource(R.string.monet_qs_optimize),
-                            description = stringResource(R.string.monet_qs_optimize_desc),
+                            description = if (nevisQsEnabled) {
+                                nevisQsDisabledHint
+                            } else {
+                                stringResource(R.string.monet_qs_optimize_desc)
+                            },
                             checked = config.monetQsOptimize.value,
                             onCheckedChange = config::setMonetQsOptimize,
+                            enabled = !nevisQsEnabled,
                             onClick = { com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.MonetQs) },
                         )
                     }
                     entry(NevisConfig.KEY_QS_TILE_DETAIL_CARD) {
                         SwitchWidget(
                             title = stringResource(R.string.qs_tile_detail_card),
-                            description = stringResource(R.string.qs_tile_detail_card_desc),
+                            description = if (nevisQsEnabled) {
+                                nevisQsDisabledHint
+                            } else {
+                                stringResource(R.string.qs_tile_detail_card_desc)
+                            },
                             reserveIconSpace = false,
                             checked = config.qsTileDetailCard.value,
                             onCheckedChange = config::setQsTileDetailCard,
+                            enabled = !nevisQsEnabled,
                         )
                     }
                     entry(NevisConfig.KEY_QS_APP_WINDOW_SINK) {
@@ -96,15 +109,15 @@ fun QuickSettingsScreen(config: ConfigStore, highlightKey: String? = null, onBac
             // 「Nevisss!」卡片组：置于「修复」卡片组上方，独立成组。
             afterLeadingContent = {
                 SplicedColumnGroup(title = stringResource(R.string.group_nevisss), highlightKey = highlightKey) {
-                    entry(NevisConfig.KEY_HYPEROS_QS_PANEL) {
+                    entry(NevisConfig.KEY_NEVIS_QS_PANEL) {
                         OptionWidget(
-                            title = stringResource(R.string.hyperos_qs_panel),
-                            description = stringResource(R.string.hyperos_qs_panel_desc),
+                            title = stringResource(R.string.nevis_qs_panel),
+                            description = stringResource(R.string.nevis_qs_panel_desc),
                             reserveLeadingSlot = false,
                             showArrow = true,
                             onClick = {
                                 com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(
-                                    com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.HyperOsQsPanel,
+                                    com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.NevisQsPanel,
                                 )
                             },
                         )

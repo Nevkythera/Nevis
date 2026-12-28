@@ -74,7 +74,9 @@ import java.util.WeakHashMap
  * 2. 在 `NotificationPanelViewController.mQsFrame` 的父容器里插入一层全屏 `View`
  *    （`monet_scrim` / `monet_scrim_qs` / `monet_scrim_drag` 三个 hook 驱动其 alpha），
  *    背景色取本引擎的 `scrim` 角色（浅色接近纯白 / 深色接近纯黑，中性、不压暗），
- *    不透明度由 `qs_scrim_opacity` 配置，alpha 随**整个面板**展开比例淡入淡出
+ *    不透明度由 `qs_scrim_opacity` 配置（「NevisQS 面板」总开关开启时由
+ *    `nevis_qs_scrim_opacity` / `nevis_qs_scrim_concentration` 接管），
+ *    alpha 随**整个面板**展开比例淡入淡出
  *    （`getExpandedFraction()`，来自 `PanelViewController` 基类），因此**既覆盖通知中心、
  *    也覆盖 QS**（0.1.30 误把遮罩定位到 QS 面板自身背景，本次已退回）。
  *
@@ -949,7 +951,7 @@ object MonetQSHooks {
         sampleExpansion(npc)
         lastNpc = npc
         if (isKeyguard(npc)) {
-            scrims[npc]?.visibility = View.GONE
+            hideFullScrim(npc)
             refreshLockScreenScrim(module, npc)
         } else {
             lockScrims[npc]?.visibility = View.GONE
@@ -958,6 +960,17 @@ object MonetQSHooks {
         refreshFooters(module)
         // 接管所有 QS 控件：QS 展开期间持续同步磁贴 / 底部按钮 / 亮度条配色（节流）。
         maybeForceRefreshQs(module)
+    }
+
+    /**
+     * 隐藏非锁屏全屏 scrim：只把 ColorDrawable 置全透明，**绝不写 visibility**。
+     * 之前锁屏分流 / 取色兜底写 GONE，而 refreshScrim 为避免 requestLayout 删掉了
+     * visibility 恢复，导致只要经过一次锁屏，解锁后的莫奈 scrim 就被永久吞掉。
+     * 全程保持 VISIBLE、只用颜色 alpha 控制显隐，既零 requestLayout 又不会丢遮罩。
+     */
+    private fun hideFullScrim(npc: Any?) {
+        val cd = scrims[npc]?.background as? ColorDrawable ?: return
+        if (cd.color != 0) cd.setColor(0)
     }
 
     /**
@@ -976,14 +989,14 @@ object MonetQSHooks {
         // 自绘 QS 接管时本层就是唯一的背景遮罩（host 背景透明），不再撤掉。
         // 锁屏下本方法不显示：交还 refreshLockScreenScrim 的 mQsFrame 子层 scrim。
         if (isKeyguard(npc)) {
-            scrims[npc]?.visibility = View.GONE
+            hideFullScrim(npc)
             return
         }
         val qsFrame = runCatching { fQsFrame.get(npc) }.getOrNull() as? View ?: return
         val parent = qsFrame.parent as? ViewGroup ?: return
         val ctx = qsFrame.context
         val pal = paletteForScrim(module, ctx) ?: run {
-            scrims[npc]?.visibility = View.GONE
+            hideFullScrim(npc)
             return
         }
         var scrim = scrims[npc]
@@ -1056,12 +1069,14 @@ object MonetQSHooks {
             val rgb = blendArgb(neutral, pal.scrim, conc)
             Color.argb(alpha, Color.red(rgb), Color.green(rgb), Color.blue(rgb))
         }
-        // 值没变就不重设：ColorDrawable.setColor / setVisibility 每帧调用都会触发
-        // 重绘 / 状态检查，拖拽中绝大多数帧的值是一样的。
+        // 值没变就不重设：ColorDrawable.setColor 每帧调用都会触发重绘 / 状态检查，
+        // 拖拽中绝大多数帧的值是一样的。
+        // ★ 通知中心动画零扰动 ★：不再随 alpha 跨 0 边界切换 scrim 的 visibility——
+        // scrim 与 mQsFrame 同为 NotificationsQuickSettingsContainer 子 View，
+        // VISIBLE↔INVISIBLE 会 requestLayout 冒泡重置通知栈横幅动画。
+        // alpha<=0 时 color=0（全透明 ColorDrawable）且 clickable=false，保持 VISIBLE 零影响。
         val cd = scrim.background as? ColorDrawable
         if (cd?.color != color) cd?.setColor(color)
-        val vis = if (alpha <= 0) View.INVISIBLE else View.VISIBLE
-        if (scrim.visibility != vis) scrim.visibility = vis
     }
 
     /**
@@ -1132,11 +1147,23 @@ object MonetQSHooks {
         scrim.visibility = View.VISIBLE
     }
 
+    /**
+     * 「NevisQS 面板」总开关开启时，由 NevisQS 面板的 scrim 设置接管
+     * 「莫奈取色优化」中的同名设置；关闭后继续沿用莫奈取色优化的值，两套配置互不覆盖。
+     */
     private fun scrimOpacity(module: YukiModule): Int =
-        cachedInt(module, NevisConfig.KEY_QS_SCRIM_OPACITY, 70)
+        if (QSStyleHooks.isActive(module)) {
+            cachedInt(module, NevisConfig.KEY_NEVIS_QS_SCRIM_OPACITY, 70)
+        } else {
+            cachedInt(module, NevisConfig.KEY_QS_SCRIM_OPACITY, 70)
+        }
 
     private fun scrimConcentration(module: YukiModule): Int =
-        cachedInt(module, NevisConfig.KEY_QS_SCRIM_CONCENTRATION, 50)
+        if (QSStyleHooks.isActive(module)) {
+            cachedInt(module, NevisConfig.KEY_NEVIS_QS_SCRIM_CONCENTRATION, 50)
+        } else {
+            cachedInt(module, NevisConfig.KEY_QS_SCRIM_CONCENTRATION, 50)
+        }
 
     /** 两个 ARGB 颜色按 t∈[0,1] 线性混合（忽略各自 alpha，调用方另行叠加）。 */
     private fun blendArgb(a: Int, b: Int, t: Float): Int {

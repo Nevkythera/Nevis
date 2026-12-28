@@ -96,8 +96,8 @@ object QsChargingInfoHooks {
     private const val ALPHA_EPSILON = 0.02f
     /** 数值刷新间隔。 */
     private const val REFRESH_MS = 1000L
-    /** 配置读取 TTL。 */
-    private const val CONFIG_TTL_MS = 200L
+    /** 配置读取 TTL（跨进程 RemotePreferences，避免下拉动画期间高频 Binder 掉帧）。 */
+    private const val CONFIG_TTL_MS = 1000L
     /** 热重载安全：用字符串 tag 标记本模块插入的信息条。 */
     private const val VIEW_TAG = "nevis_qs_charging_info_bar"
 
@@ -109,7 +109,10 @@ object QsChargingInfoHooks {
      * FrameLayout.LayoutParams 精确指定，本 View 不参与父容器的 measure 决策变化。
      */
     private class ChargingInfoView(context: Context) : View(context) {
-        private val density = context.resources.displayMetrics.density
+        init {
+            // 防 ROM 主题给裸 View 套默认深色背景，保证充电信息只有自绘文字
+            setBackgroundColor(Color.TRANSPARENT)
+        }
         @Suppress("DEPRECATION")
         private val scaledDensity = context.resources.displayMetrics.scaledDensity
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -117,7 +120,7 @@ object QsChargingInfoHooks {
             textSize = 10f * scaledDensity
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
-            setShadowLayer(3f * density, 0f, 1f * density, Color.argb(200, 0, 0, 0))
+            // 彻底去掉文字阴影：旧值在白字下方渲染成黑色叠层，现只保留纯白文字。
         }
         private var infoText = ""
         /** 当前文字不透明度 [0,1]，由下拉进度逐帧驱动；默认 1（全不透明）。 */
@@ -130,7 +133,7 @@ object QsChargingInfoHooks {
         }
 
         /**
-         * 设置不透明度 [0,1]：写进 paint.alpha，文字与阴影一起淡入淡出，观感自然。
+         * 设置不透明度 [0,1]：写进 paint.alpha，文字淡入淡出，观感自然。
          * 纯自绘层操作——只 invalidate，不改 View.alpha（避免触发硬件层/父布局副作用），
          * 与"不打断通知栈回落动画"的核心约束一致。帧间差异小于阈值则跳过重绘。
          */
@@ -201,6 +204,11 @@ object QsChargingInfoHooks {
             // 面板运动期间同样刷新（用户要求数值实时）。updateText 内做文字去重，
             // 内容未变不 invalidate；自绘 View 只重绘不触发布局，不会打断回落动画。
             updateText(view)
+            // 低频校准充电态（替代原先每帧 registerReceiver(null, ...) 的 Binder 调用）
+            runCatching {
+                val sticky = view.context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (sticky != null) charging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            }
             handler.postDelayed(this, REFRESH_MS)
         }
     }
@@ -297,12 +305,10 @@ object QsChargingInfoHooks {
             return
         }
         val view = ensureView(module, fab) ?: return
-        if (view.visibility != View.VISIBLE) {
-            view.visibility = View.VISIBLE
-            // 只在首次显示时写一次文字（此刻通常面板已静止在展开态）；稳态刷新交给
-            // refreshRunnable。绝不在每帧写——保持逐帧路径零 invalidate。
-            updateText(view)
-        }
+        // 显示/隐藏只改 paint.alpha + invalidate，绝不写 visibility / layoutParams：
+        // 后者会触发 NotificationsQuickSettingsContainer 的 requestLayout，重置通知中心动画。
+        // 仅在首次挂载时写一次文字（此刻面板已静止在展开态）；稳态刷新交给 refreshRunnable。
+        if (lastInfoText == null) updateText(view)
         // ★ 不透明度跟随下拉程度★：frac 从 [MIN_FRACTION, ALPHA_FULL_FRACTION] 线性映射到
         // [0,1]。本 onFrame 由 updateNotificationTranslucency 逐帧触发，frac 为当帧最新值，
         // 故文字随下拉平滑淡入。setContentAlpha 内做阈值去重，静止时零重绘。
@@ -342,41 +348,29 @@ object QsChargingInfoHooks {
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        // 通知栈正在动画/布局时 addView 会触发父容器 requestLayout，重置通知中心动画；
+        // 跳过本帧，等面板静止后再一次性挂载。
+        if (parent.isLayoutRequested || parent.isInLayout) return null
+        val density = view.context.resources.displayMetrics.density
+        // 默认贴底居中，D 取 ROM dismiss_all_button_margin_bottom（反编译 = 35dp）；
+        // 直接用 FAB 引用的 layoutParams.bottomMargin，不再 findViewById。
+        var bottomGapPx = (35f * density).toInt()
+        val flp = fab.layoutParams as? FrameLayout.LayoutParams
+        if (flp != null && flp.bottomMargin > 0) bottomGapPx = flp.bottomMargin
+        // 容器高度 = FAB 距底距离；bottomMargin=0 → 顶部贴 FAB 底边。
+        // 一次性把最终 LayoutParams 交给 addView，避免二次写 view.layoutParams 触发布局。
         val lp = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
+            bottomGapPx.coerceIn((24f * density).toInt(), (72f * density).toInt()),
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
-        )
+        ).apply { bottomMargin = 0 }
         runCatching { parent.addView(view, lp) }.onFailure {
             HookLog.w(module, TAG, "event=qs_charge_view result=fail err=$it")
             return null
         }
         infoRef = WeakReference(view)
-        applyAnchorParams(view, parent, fab)
         HookLog.i(module, TAG, "event=qs_charge_view result=attached anchored=fab")
         return view
-    }
-
-    /**
-     * 计算 FAB 底边到父容器底部的距离 D（dp）：FAB 的 bottomMargin。
-     * 信息条容器放 FAB 正下方 → bottomMargin = 0、容器高度 = D，顶部正好贴 FAB 底边。
-     * 文字垂直居中由 [ChargingInfoView.onDraw] 用 FontMetrics 推导，无需 padding。
-     */
-    private fun applyAnchorParams(view: ChargingInfoView, parent: ViewGroup, fab: View) {
-        val density = view.context.resources.displayMetrics.density
-        val lp = view.layoutParams as? FrameLayout.LayoutParams ?: return
-
-        // 默认：贴底居中，D 取 ROM dismiss_all_button_margin_bottom（反编译 = 35dp）。
-        var bottomGapPx = (35f * density).toInt()
-        // 直接用 FAB 引用的 layoutParams.bottomMargin，不再 findViewById（更稳定、避开重建）。
-        val flp = fab.layoutParams as? FrameLayout.LayoutParams
-        if (flp != null && flp.bottomMargin > 0) bottomGapPx = flp.bottomMargin
-        // 容器高度 = FAB 距底距离；信息条 bottomMargin=0 → 顶部贴 FAB 底边。
-        lp.height = bottomGapPx.coerceIn((24f * density).toInt(), (72f * density).toInt())
-        lp.width = FrameLayout.LayoutParams.MATCH_PARENT
-        lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        lp.bottomMargin = 0
-        runCatching { view.layoutParams = lp }
     }
 
     /** 写入数值文本（单行英文缩写格式）。内容未变则不重绘，避免无谓 invalidate。 */
@@ -387,11 +381,10 @@ object QsChargingInfoHooks {
         view.setInfoText(text)
     }
 
-    /** 隐藏信息条并停止数值刷新。 */
+    /** 隐藏信息条并停止数值刷新：只降 paint.alpha，绝不改 visibility（避免 requestLayout 打断通知动画）。 */
     private fun hide() {
-        infoRef?.get()?.let { view ->
-            if (view.visibility != View.GONE) view.visibility = View.GONE
-        }
+        infoRef?.get()?.setContentAlpha(0f)
+        lastInfoText = null
         if (refreshing) {
             refreshing = false
             handler.removeCallbacks(refreshRunnable)
@@ -454,14 +447,15 @@ object QsChargingInfoHooks {
                 return@onFailure
             }
             receiverRegistered = true
-            HookLog.i(module, TAG, "event=qs_charge_receiver result=ok")
-        }
-        // 每帧读 sticky 校准 charging：广播可能先于安装发生，sticky 是权威当前充电态。
-        runCatching {
-            val sticky = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            if (sticky != null) {
-                charging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+            // 仅首次注册时读 sticky 校准 charging；此后由 refreshRunnable 每秒低频校准，
+            // 不再在逐帧路径上做 Binder 调用（下拉动画期间每帧 Binder 会造成掉帧/硬切）。
+            runCatching {
+                val sticky = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                if (sticky != null) {
+                    charging = sticky.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                }
             }
+            HookLog.i(module, TAG, "event=qs_charge_receiver result=ok")
         }
     }
 

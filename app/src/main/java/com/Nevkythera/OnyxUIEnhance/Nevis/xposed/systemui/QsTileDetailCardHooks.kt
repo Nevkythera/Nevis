@@ -22,6 +22,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.SparseArray
 import android.view.Gravity
 import android.view.KeyEvent
@@ -30,6 +31,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.CompoundButton
 import android.widget.FrameLayout
@@ -247,6 +249,12 @@ internal object QsTileDetailCardHooks {
     /** 自绘 QS 面板提供的磁贴屏幕矩形：原生磁贴被隐藏时改从我们自己的磁贴位置展开/收起。 */
     @Volatile private var customAnchorRect: Rect? = null
     @Volatile private var customAnchorAtMs = 0L
+    /**
+     * 详情打开时的锚点反查回调：部分系统磁贴「点击动作本身就是打开详细菜单」，
+     * 不经过自绘面板的 openTileDetail()，因此没有提前 push 锚点；
+     * 这里按 DetailAdapter 对象恒等反查对应自绘磁贴的实时屏幕矩形。
+     */
+    @Volatile var anchorResolver: ((Any) -> Rect?)? = null
 
     /** 由 QSStyleHooks 在长按自绘磁贴时设置；传 null 恢复 ROM 原生锚点查找。 */
     fun provideCustomAnchor(rect: Rect?) {
@@ -694,6 +702,7 @@ internal object QsTileDetailCardHooks {
         //   removeHostImmediate() 会清空 customAnchorRect，若在其后才读，永远拿到 null，
         //   于是退回 ROM 的 (x=width/2, y=0) 顶端起点，表现为「从屏幕上方飞入」。
         val requestedAnchor = takeCustomAnchor()
+            ?: runCatching { anchorResolver?.invoke(adapter) }.getOrNull()
         runCatching {
             val ctx = anchor.context ?: return@runCatching
             val vg = topHost(anchor) ?: run {
@@ -735,13 +744,11 @@ internal object QsTileDetailCardHooks {
                 "event=qs_detail_card radius=${radiusPx.toInt()}px " +
                     "tile=${anchorTile != null} kind=$cardKind")
 
-            val dm = ctx.resources.displayMetrics
-            val screenW = dm.widthPixels
-            val screenH = dm.heightPixels
-            val cardW = (screenW * 0.9f).roundToInt().coerceAtMost(dp(ctx, 440))
-            // 卡片上下高度再放宽 0.82→0.88 屏高，上限 720→800dp
-            // （压缩过头，设计要求「改大点」）。
-            val cardH = (screenH * 0.88f).roundToInt().coerceAtMost(dp(ctx, 800))
+            // ★ 不读 ctx.resources.displayMetrics：本机 ROM 的 SystemUI Resources
+            //   存在配置缓存不刷新（见 SysUiConfigRefresh），横屏下 widthPixels/heightPixels
+            //   可能仍是竖屏值，导致详细菜单高宽比不刷新。改从 Display.getRealMetrics 取
+            //   实时屏幕尺寸；旋转时由下方 root 的 onLayoutChange 同步重算。
+            val (cardW, cardH) = cardSize(ctx)
 
             // 注：不再改 ROM QSDetail 的 visibility。抑制 handleShowingDetail 后
             // QSDetail 保持布局默认的 INVISIBLE，原生卡片/header 不会显示。
@@ -822,6 +829,57 @@ internal object QsTileDetailCardHooks {
                     "collapsed=$cardCollapsedH toggle=$toggleState kind=$cardKind")
 
             root.addView(cardV, lp)
+
+            // ★ 横竖屏旋转时刷新卡片高宽比：cardLp / cardExpandedH / cardCollapsedH
+            //   是打开时一次性算好的，旋转后不会自行更新。以浮层根尺寸变化为触发，
+            //   重新从 Display 读取真实屏幕尺寸并刷新卡片布局参数与折叠态高度。
+            var firstRootLayout = true
+            root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (firstRootLayout) {
+                    firstRootLayout = false
+                    return@addOnLayoutChangeListener
+                }
+                if (!showing || card !== cardV || animationRunning) return@addOnLayoutChangeListener
+                val (nw, nh) = cardSize(ctx)
+                val cur = cardLp ?: return@addOnLayoutChangeListener
+                if (cur.width == nw && cur.height == nh) return@addOnLayoutChangeListener
+                cur.width = nw
+                cur.height = nh
+                cardExpandedH = nh
+                cardCollapsedH = nh
+                contentHostRef?.let { ch0 ->
+                    val prevVis = ch0.visibility
+                    ch0.visibility = View.GONE
+                    cardInner.measure(
+                        View.MeasureSpec.makeMeasureSpec(nw, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    )
+                    cardCollapsedH = cardInner.measuredHeight.coerceAtLeast(dp(ctx, 160))
+                    ch0.visibility = prevVis
+                    if (toggleState == false) cur.height = cardCollapsedH
+                }
+                cardV.setLayoutParams(cur)
+                // 收起动画的终点与锚点位置也随旋转变化，按新几何重建，避免收起时错位
+                val anchorTile = pendingAnchorTile
+                val newRect = anchorTile?.let { pair ->
+                    val tile = pair.first
+                    if (tile != null && tile.isAttachedToWindow) {
+                        val r = Rect()
+                        if (tile.getGlobalVisibleRect(r) && !r.isEmpty && r.width() > 0 && r.height() > 0) {
+                            r
+                        } else pair.second
+                    } else pair.second
+                }
+                val hostLoc = IntArray(2)
+                root.getLocationOnScreen(hostLoc)
+                lastGeom = buildGeom(
+                    module, ctx, anchor, ax, ay,
+                    hostLoc[0], hostLoc[1],
+                    cardV.left.toFloat(), cardV.top.toFloat(),
+                    nw.toFloat(), cur.height.toFloat(),
+                    newRect,
+                )
+            }
 
             vg.addView(root)
             root.bringToFront()
@@ -2139,6 +2197,28 @@ internal object QsTileDetailCardHooks {
     }.getOrNull()
 
     private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+    /**
+     * 实时屏幕尺寸下的详细菜单卡片宽高：宽 min(屏宽 0.9, 440dp)、
+     * 高 min(屏高 0.88, 800dp)，Gravity.CENTER 居中。
+     * 不读 SystemUI Resources#displayMetrics（本机 ROM 横竖屏切换后其缓存不刷新，
+     * 见 SysUiConfigRefresh），改由 Display.getRealMetrics 取当前真实显示尺寸。
+     */
+    private fun cardSize(ctx: Context): Pair<Int, Int> {
+        val dm = DisplayMetrics()
+        runCatching {
+            val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+            wm?.defaultDisplay?.getRealMetrics(dm)
+        }
+        if (dm.widthPixels <= 0 || dm.heightPixels <= 0 || dm.density <= 0f) {
+            dm.setTo(ctx.resources.displayMetrics)
+        }
+        val cardW = (dm.widthPixels * 0.9f).roundToInt()
+            .coerceAtMost((440f * dm.density).roundToInt())
+        val cardH = (dm.heightPixels * 0.88f).roundToInt()
+            .coerceAtMost((800f * dm.density).roundToInt())
+        return cardW to cardH
+    }
 
     private fun dp(ctx: Context, v: Int): Int =
         (v * ctx.resources.displayMetrics.density).roundToInt()

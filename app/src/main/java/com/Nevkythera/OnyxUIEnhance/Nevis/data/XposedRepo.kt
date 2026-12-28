@@ -415,7 +415,7 @@ class XposedRepo private constructor(context: Context) {
                     override fun onReceive(context: Context, intent: Intent) {
                         val layout = intent.getStringExtra(EXTRA_LAYOUT)?.trim().orEmpty()
                         if (layout.isEmpty()) return
-                        setString(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, layout)
+                        setString(NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT, layout)
                         qsLayoutCommitListeners.forEach { runCatching { it(layout) } }
                         Log.i(TAG, "event=layout_commit result=received count=${layout.split(',').size}")
                     }

@@ -56,7 +56,7 @@ fun NevisRouteContent(route: Route, highlightKey: String?) {
             val config = ConfigStore(XposedRepo.getInstance(context))
             MonetQsScreen(config = config, highlightKey = highlightKey, onBack = { NevisNav.back() })
         }
-        Route.HyperOsQsPanel -> {
+        Route.NevisQsPanel -> {
             val context = LocalContext.current
             val config = ConfigStore(XposedRepo.getInstance(context))
             QSStyleScreen(config = config, highlightKey = highlightKey, onBack = { NevisNav.back() })

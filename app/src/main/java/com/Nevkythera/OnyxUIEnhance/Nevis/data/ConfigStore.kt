@@ -191,6 +191,16 @@ class NevisConfig {
      */
     var qsScrimConcentration: Int = 50
     /**
+     * NevisQS 面板遮罩不透明度（0~100，默认 70）。[nevisQsPanel] 开启时
+     * 接管「莫奈取色优化」的 [qsScrimOpacity]，作用于 SystemUI 全屏遮罩。
+     */
+    var nevisQsScrimOpacity: Int = 70
+    /**
+     * NevisQS 面板遮罩染色浓度（0~100，默认 50）。[nevisQsPanel] 开启时
+     * 接管「莫奈取色优化」的 [qsScrimConcentration]。
+     */
+    var nevisQsScrimConcentration: Int = 50
+    /**
      * M3E 亮度条（B2 样式）：把 SystemUI 的 QS 亮度条从 B-1 风格换成
      * Material3 Expressive 风格（参照 参考实现 24 SystemUI 的 Compose Slider：
      * 未激活轨道 + primary 激活轨道 + 竖直细手柄 + stop 指示点）。
@@ -847,41 +857,51 @@ class NevisConfig {
         /** 安卓17样式 QS 磁贴展开卡片（独立浮层 + 连贯物理位移动画，作用于 SystemUI）。 */
         const val KEY_QS_TILE_DETAIL_CARD = "qs_tile_detail_card"
         /** ★ 新卡片三处注册①：NevisQS 面板总门控（作用于 SystemUI，重启生效）。 */
-        const val KEY_HYPEROS_QS_PANEL = "hyperos_qs_panel"
+        const val KEY_NEVIS_QS_PANEL = "nevis_qs_panel"
+        /** ★ 新卡片三处注册①：NevisQS 面板遮罩不透明度（总开关开启时接管 qs_scrim_opacity）。 */
+        const val KEY_NEVIS_QS_SCRIM_OPACITY = "nevis_qs_scrim_opacity"
+        /** ★ 新卡片三处注册①：NevisQS 面板遮罩染色浓度（总开关开启时接管 qs_scrim_concentration）。 */
+        const val KEY_NEVIS_QS_SCRIM_CONCENTRATION = "nevis_qs_scrim_concentration"
         /** 自绘控制中心 4 列磁贴顺序（逗号分隔 ID，独立配置，不联动系统 QS）。 */
-        const val KEY_HYPEROS_QS_TILE_LAYOUT = "hyperos_qs_tile_layout"
+        const val KEY_NEVIS_QS_TILE_LAYOUT = "nevis_qs_tile_layout"
         /** 自绘控制中心磁贴外观：block=色块（M3E 大色块，默认），outline=线框（无字外框）。 */
-        const val KEY_HYPEROS_QS_TILE_STYLE = "hyperos_qs_tile_style"
+        const val KEY_NEVIS_QS_TILE_STYLE = "nevis_qs_tile_style"
         const val QS_TILE_STYLE_BLOCK = "block"
         const val QS_TILE_STYLE_OUTLINE = "outline"
         /** ★ 新卡片三处注册①：M3E 样式 QS 磁贴图标（默认开启，仅作用于自绘 NevisQS 面板）。 */
         const val KEY_M3E_QS_TILE_ICON = "m3e_qs_tile_icon"
         /** QS 磁贴按压效果：amalor=Amalor 连通宽度按压（默认），none=关闭。 */
-        const val KEY_HYPEROS_QS_TILE_PRESS_EFFECT = "hyperos_qs_tile_press_effect"
+        const val KEY_NEVIS_QS_TILE_PRESS_EFFECT = "nevis_qs_tile_press_effect"
         const val QS_TILE_PRESS_AMALOR = "amalor"
         const val QS_TILE_PRESS_NONE = "none"
         /** QS 磁贴未启用态圆角（相对磁贴半边长 0~100%，G2 连续圆角计算）。 */
-        const val KEY_HYPEROS_QS_TILE_CORNER_INACTIVE = "hyperos_qs_tile_corner_inactive"
+        const val KEY_NEVIS_QS_TILE_CORNER_INACTIVE = "nevis_qs_tile_corner_inactive"
         /** QS 磁贴启用态圆角（相对磁贴半边长 0~100%，G2 连续圆角计算）。 */
-        const val KEY_HYPEROS_QS_TILE_CORNER_ACTIVE = "hyperos_qs_tile_corner_active"
+        const val KEY_NEVIS_QS_TILE_CORNER_ACTIVE = "nevis_qs_tile_corner_active"
         /** 圆角默认百分比：20dp / 约 43dp 半边长 ≈ 46%，保持既有 20dp 圆角观感。 */
         const val DEFAULT_QS_TILE_CORNER_PERCENT = 46
         /** 自绘控制中心状态栏对齐方式：right=居右（默认）、center=居中、left=居左。 */
-        const val KEY_HYPEROS_QS_STATUS_BAR_ALIGN = "hyperos_qs_status_bar_align"
+        const val KEY_NEVIS_QS_STATUS_BAR_ALIGN = "nevis_qs_status_bar_align"
         const val QS_STATUS_BAR_ALIGN_RIGHT = "right"
         const val QS_STATUS_BAR_ALIGN_CENTER = "center"
         const val QS_STATUS_BAR_ALIGN_LEFT = "left"
-        /** 状态栏居左/居右间隔（0~100，相对屏幕宽度比例，0%=贴对应边，100%=对侧边）。 */
-        const val KEY_HYPEROS_QS_STATUS_BAR_OFFSET = "hyperos_qs_status_bar_offset"
-        /** 状态栏图标大小倍率（0.5~2.0，默认 1x）。 */
-        const val KEY_HYPEROS_QS_STATUS_BAR_SCALE = "hyperos_qs_status_bar_scale"
+        /** 状态栏居左/居右间隔（1~25，相对屏幕宽度比例，0%=贴对应边，默认 0）。 */
+        const val KEY_NEVIS_QS_STATUS_BAR_OFFSET = "nevis_qs_status_bar_offset"
+        /** 自绘状态栏大小倍率（0.5~3.0，默认 1x）：图标、时钟、日期与提示文字同步缩放。 */
+        const val KEY_NEVIS_QS_STATUS_BAR_SCALE = "nevis_qs_status_bar_scale"
+        /** 自绘状态栏行高（dp，16~64，默认 24）：图标、时钟、日期所在行的高度，随大小倍率等比缩放。 */
+        const val KEY_NEVIS_QS_STATUS_BAR_HEIGHT = "nevis_qs_status_bar_height"
+        /** 控制中心日期对齐方式：left=居左（默认）、center=居中、right=居右。 */
+        const val KEY_NEVIS_QS_DATE_ALIGN = "nevis_qs_date_align"
+        /** 日期居左/居右间隔（1~25，相对屏幕宽度比例，0%=贴对应边，默认 0）。 */
+        const val KEY_NEVIS_QS_DATE_OFFSET = "nevis_qs_date_offset"
         /** 自绘状态栏电池百分比显示：inside=电池图标内（默认）、outside=电池图标外（右侧）、hidden=不显示。 */
-        const val KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT = "hyperos_qs_status_bar_battery_percent"
+        const val KEY_NEVIS_QS_STATUS_BAR_BATTERY_PERCENT = "nevis_qs_status_bar_battery_percent"
         const val QS_BATTERY_PERCENT_HIDDEN = "hidden"
         const val QS_BATTERY_PERCENT_INSIDE = "inside"
         const val QS_BATTERY_PERCENT_OUTSIDE = "outside"
         /** 自绘状态栏电池图标样式：solid=实心电量块（默认）、outline=旧版描边空心款。 */
-        const val KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE = "hyperos_qs_status_bar_battery_style"
+        const val KEY_NEVIS_QS_STATUS_BAR_BATTERY_STYLE = "nevis_qs_status_bar_battery_style"
         const val QS_BATTERY_STYLE_SOLID = "solid"
         const val QS_BATTERY_STYLE_OUTLINE = "outline"
         /** ★ 新卡片三处注册①：下拉 / 收起动画类型标记（多种动画统一放入同一 dropdown 选择）。 */
@@ -892,8 +912,17 @@ class NevisConfig {
         /** 内置 2×2 功能卡默认顺序：左滑块、右媒体，固定 2×2，可拖拽移动但不可改尺寸。 */
         const val QS_SPECIAL_LAYOUT = "nevis_slider:2x2,nevis_media:2x2"
         val QS_SPECIAL_SPECS = setOf(QS_SPECIAL_SLIDER, QS_SPECIAL_MEDIA)
+        /** 内置 2×2 功能卡在编辑态候选区的显示名（非系统 QSTile，需要自绘标签）。 */
+        val QS_SPECIAL_LABELS_ZH = mapOf(
+            QS_SPECIAL_SLIDER to "亮度与音量",
+            QS_SPECIAL_MEDIA to "媒体播放器",
+        )
+        val QS_SPECIAL_LABELS_EN = mapOf(
+            QS_SPECIAL_SLIDER to "Brightness & Volume",
+            QS_SPECIAL_MEDIA to "Media player",
+        )
         /** 4 列网格默认顺序：顶部两个 2×2 功能卡 + 12 项系统 QSTile（3 行）。 */
-        const val DEFAULT_HYPEROS_QS_TILE_LAYOUT =
+        const val DEFAULT_NEVIS_QS_TILE_LAYOUT =
             "nevis_slider:2x2,nevis_media:2x2,wifi,cell,bt,flashlight,sound,dnd,rotation,airplane,hotspot,battery,screenrecord,cast"
         /** 锁屏双击时钟息屏开关。 */
         const val KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP = "lock_double_tap_clock_sleep"
@@ -1419,7 +1448,9 @@ class NevisConfig {
             KEY_MONET_M3E_BRIGHTNESS to setOf(ScopeTarget.SYSTEM_UI),
             KEY_QS_TILE_DETAIL_CARD to setOf(ScopeTarget.SYSTEM_UI),
             // ★ 新卡片三处注册①：NevisQS 面板总门控（SystemUI hook 门控）。
-            KEY_HYPEROS_QS_PANEL to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_NEVIS_QS_PANEL to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_NEVIS_QS_SCRIM_OPACITY to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_NEVIS_QS_SCRIM_CONCENTRATION to setOf(ScopeTarget.SYSTEM_UI),
             // M3E 样式 QS 磁贴图标刻意不登记 SCOPE_TAGS：与 QS 磁贴样式一致，直写 committed +
             // 广播，由 QSStyleHooks.onConfigChanged 实时切换，不进「待改动配置」清单。
             // 按压效果与圆角自定义同样直写 committed + 广播实时生效，不进「待改动配置」清单。
@@ -1536,14 +1567,22 @@ class NevisConfig {
             KEY_MONET_QS_OPTIMIZE to R.string.monet_qs_optimize,
             KEY_QS_SCRIM_OPACITY to R.string.qs_scrim_opacity,
             // ★ 新卡片三处注册①：NevisQS 面板总门控显示名。
-            KEY_HYPEROS_QS_PANEL to R.string.hyperos_qs_panel,
+            KEY_NEVIS_QS_PANEL to R.string.nevis_qs_panel,
+            KEY_NEVIS_QS_SCRIM_OPACITY to R.string.nevis_qs_scrim_opacity,
+            KEY_NEVIS_QS_SCRIM_CONCENTRATION to R.string.nevis_qs_scrim_concentration,
             // ★ 新卡片三处注册①：M3E 样式 QS 磁贴图标显示名。
             KEY_M3E_QS_TILE_ICON to R.string.m3e_qs_tile_icon,
-            KEY_HYPEROS_QS_TILE_PRESS_EFFECT to R.string.hyperos_qs_tile_press_effect,
-            KEY_HYPEROS_QS_TILE_CORNER_INACTIVE to R.string.hyperos_qs_tile_corner_inactive,
-            KEY_HYPEROS_QS_TILE_CORNER_ACTIVE to R.string.hyperos_qs_tile_corner_active,
-            KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT to R.string.hyperos_qs_status_bar_battery_percent,
-            KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE to R.string.hyperos_qs_status_bar_battery_style,
+            KEY_NEVIS_QS_TILE_PRESS_EFFECT to R.string.nevis_qs_tile_press_effect,
+            KEY_NEVIS_QS_TILE_CORNER_INACTIVE to R.string.nevis_qs_tile_corner_inactive,
+            KEY_NEVIS_QS_TILE_CORNER_ACTIVE to R.string.nevis_qs_tile_corner_active,
+            KEY_NEVIS_QS_STATUS_BAR_ALIGN to R.string.nevis_qs_status_bar_align,
+            KEY_NEVIS_QS_STATUS_BAR_OFFSET to R.string.nevis_qs_status_bar_offset_left,
+            KEY_NEVIS_QS_STATUS_BAR_SCALE to R.string.nevis_qs_status_bar_scale,
+            KEY_NEVIS_QS_STATUS_BAR_HEIGHT to R.string.nevis_qs_status_bar_height,
+            KEY_NEVIS_QS_STATUS_BAR_BATTERY_PERCENT to R.string.nevis_qs_status_bar_battery_percent,
+            KEY_NEVIS_QS_STATUS_BAR_BATTERY_STYLE to R.string.nevis_qs_status_bar_battery_style,
+            KEY_NEVIS_QS_DATE_ALIGN to R.string.nevis_qs_date_align,
+            KEY_NEVIS_QS_DATE_OFFSET to R.string.nevis_qs_date_offset,
             // ★ 新卡片三处注册①：下拉 / 收起动画类型显示名。
             KEY_SHADE_COLLAPSE_ANIM_TYPE to R.string.entry_shade_anim,
             KEY_QS_SCRIM_CONCENTRATION to R.string.qs_scrim_concentration,
@@ -1691,6 +1730,8 @@ class NevisConfig {
             monetQsOptimize = repo.getBoolean(KEY_MONET_QS_OPTIMIZE, false)
             qsScrimOpacity = repo.getInt(KEY_QS_SCRIM_OPACITY, 70)
             qsScrimConcentration = repo.getInt(KEY_QS_SCRIM_CONCENTRATION, 50)
+            nevisQsScrimOpacity = repo.getInt(KEY_NEVIS_QS_SCRIM_OPACITY, 70)
+            nevisQsScrimConcentration = repo.getInt(KEY_NEVIS_QS_SCRIM_CONCENTRATION, 50)
             monetM3eBrightness = repo.getBoolean(KEY_MONET_M3E_BRIGHTNESS, false)
             lockDoubleTapClockSleep = repo.getBoolean(KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false)
             pixelClock = repo.getBoolean(KEY_PIXEL_CLOCK, false)
@@ -2010,6 +2051,12 @@ class ConfigStore(private val repo: XposedRepo) {
         mutableStateOf(readI(NevisConfig.KEY_QS_SCRIM_OPACITY, 70))
     val qsScrimConcentration: MutableState<Int> =
         mutableStateOf(readI(NevisConfig.KEY_QS_SCRIM_CONCENTRATION, 50))
+    /** NevisQS 面板遮罩不透明度（总开关开启时接管莫奈取色优化的同名设置）。 */
+    val nevisQsScrimOpacity: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_NEVIS_QS_SCRIM_OPACITY, 70))
+    /** NevisQS 面板遮罩染色浓度（总开关开启时接管莫奈取色优化的同名设置）。 */
+    val nevisQsScrimConcentration: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_NEVIS_QS_SCRIM_CONCENTRATION, 50))
     /** M3E 亮度条（B2 样式）开关。作用于 SystemUI 作用域。 */
     val monetM3eBrightness: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_MONET_M3E_BRIGHTNESS, false))
@@ -2181,74 +2228,89 @@ class ConfigStore(private val repo: XposedRepo) {
 
     // ---- NevisQS 面板（自绘控制中心）----
     /** 总门控（SystemUI hook 门控，默认关闭，拨动进 pending）。 */
-    val hyperosQsPanel: MutableState<Boolean> =
-        mutableStateOf(readB(NevisConfig.KEY_HYPEROS_QS_PANEL, false))
+    val nevisQsPanel: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_NEVIS_QS_PANEL, false))
     /** 自绘 4 列网格磁贴顺序（独立配置，逗号分隔 ID，不联动系统 QS）。 */
-    val hyperosQsTileLayout: MutableState<String> =
+    val nevisQsTileLayout: MutableState<String> =
         mutableStateOf(
-            readS(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, NevisConfig.DEFAULT_HYPEROS_QS_TILE_LAYOUT)
+            readS(NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT, NevisConfig.DEFAULT_NEVIS_QS_TILE_LAYOUT)
         )
     init {
         // 控制中心内编辑态写回布局时同步内存态，避免设置页仍显示旧布局
-        repo.addQsLayoutCommitListener { hyperosQsTileLayout.value = it }
+        repo.addQsLayoutCommitListener { nevisQsTileLayout.value = it }
     }
     /** 自绘磁贴外观：默认「色块」（严格复刻莫奈取色优化 M3E 大色块）。 */
-    val hyperosQsTileStyle: MutableState<String> =
+    val nevisQsTileStyle: MutableState<String> =
         mutableStateOf(
-            readS(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, NevisConfig.QS_TILE_STYLE_BLOCK)
+            readS(NevisConfig.KEY_NEVIS_QS_TILE_STYLE, NevisConfig.QS_TILE_STYLE_BLOCK)
         )
     /** M3E 样式 QS 磁贴图标（默认开启，仅作用于自绘 NevisQS 面板）。 */
     val m3eQsTileIcon: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_M3E_QS_TILE_ICON, true))
     /** QS 磁贴按压效果：默认 Amalor 连通宽度按压。 */
-    val hyperosQsTilePressEffect: MutableState<String> =
+    val nevisQsTilePressEffect: MutableState<String> =
         mutableStateOf(
-            readS(NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT, NevisConfig.QS_TILE_PRESS_AMALOR)
+            readS(NevisConfig.KEY_NEVIS_QS_TILE_PRESS_EFFECT, NevisConfig.QS_TILE_PRESS_AMALOR)
         )
     /** QS 磁贴未启用态圆角百分比（0~100），默认 46%。 */
-    val hyperosQsTileCornerInactive: MutableState<Int> =
+    val nevisQsTileCornerInactive: MutableState<Int> =
         mutableStateOf(
             readI(
-                NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE,
+                NevisConfig.KEY_NEVIS_QS_TILE_CORNER_INACTIVE,
                 NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
             ).coerceIn(0, 100)
         )
     /** QS 磁贴启用态圆角百分比（0~100），默认 46%。 */
-    val hyperosQsTileCornerActive: MutableState<Int> =
+    val nevisQsTileCornerActive: MutableState<Int> =
         mutableStateOf(
             readI(
-                NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE,
+                NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE,
                 NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
             ).coerceIn(0, 100)
         )
     /** 状态栏对齐方式：默认居右。 */
-    val hyperosQsStatusBarAlign: MutableState<String> =
+    val nevisQsStatusBarAlign: MutableState<String> =
         mutableStateOf(
-            readS(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
+            readS(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
         )
-    /** 状态栏居左/居右间隔（0~100% 屏宽），默认 0%。 */
-    val hyperosQsStatusBarOffset: MutableState<Int> =
+    /** 状态栏居左/居右间隔（1~25% 屏宽），默认 0%。 */
+    val nevisQsStatusBarOffset: MutableState<Int> =
         mutableStateOf(
-            readI(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET, 0).coerceIn(0, 100)
+            readI(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_OFFSET, 0).coerceIn(0, 25)
         )
-    /** 状态栏图标大小倍率（0.5~2.0），默认 1x。 */
-    val hyperosQsStatusBarScale: MutableState<Float> =
+    /** 自绘状态栏大小倍率（0.5~3.0，含图标、时钟、日期与提示文字），默认 1x。 */
+    val nevisQsStatusBarScale: MutableState<Float> =
         mutableStateOf(
-            readF(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE, 1f).coerceIn(0.5f, 2f)
+            readF(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_SCALE, 1f).coerceIn(0.5f, 3f)
+        )
+    /** 自绘状态栏行高（16~64dp），默认 24dp（与 16dp 图标行留 4dp 上下呼吸空间）。 */
+    val nevisQsStatusBarHeight: MutableState<Int> =
+        mutableStateOf(
+            readI(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_HEIGHT, 24).coerceIn(16, 64)
+        )
+    /** 控制中心日期对齐方式：默认居左。 */
+    val nevisQsDateAlign: MutableState<String> =
+        mutableStateOf(
+            readS(NevisConfig.KEY_NEVIS_QS_DATE_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_LEFT)
+        )
+    /** 日期居左/居右间隔（1~25% 屏宽），默认 0%。 */
+    val nevisQsDateOffset: MutableState<Int> =
+        mutableStateOf(
+            readI(NevisConfig.KEY_NEVIS_QS_DATE_OFFSET, 0).coerceIn(0, 25)
         )
     /** 状态栏电池百分比显示位置：默认电池图标内。 */
-    val hyperosQsStatusBarBatteryPercent: MutableState<String> =
+    val nevisQsStatusBarBatteryPercent: MutableState<String> =
         mutableStateOf(
             readS(
-                NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT,
+                NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_PERCENT,
                 NevisConfig.QS_BATTERY_PERCENT_INSIDE,
             )
         )
     /** 状态栏电池图标样式：默认实心电量块。 */
-    val hyperosQsStatusBarBatteryStyle: MutableState<String> =
+    val nevisQsStatusBarBatteryStyle: MutableState<String> =
         mutableStateOf(
             readS(
-                NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE,
+                NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_STYLE,
                 NevisConfig.QS_BATTERY_STYLE_SOLID,
             )
         )
@@ -2544,6 +2606,10 @@ class ConfigStore(private val repo: XposedRepo) {
     fun setQsScrimOpacity(v: Int) = update(NevisConfig.KEY_QS_SCRIM_OPACITY, v.coerceIn(0, 100)) { qsScrimOpacity.value = v.coerceIn(0, 100) }
     fun setQsScrimConcentration(v: Int) =
         update(NevisConfig.KEY_QS_SCRIM_CONCENTRATION, v.coerceIn(0, 100)) { qsScrimConcentration.value = v.coerceIn(0, 100) }
+    fun setNevisQsScrimOpacity(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_SCRIM_OPACITY, v.coerceIn(0, 100)) { nevisQsScrimOpacity.value = v.coerceIn(0, 100) }
+    fun setNevisQsScrimConcentration(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_SCRIM_CONCENTRATION, v.coerceIn(0, 100)) { nevisQsScrimConcentration.value = v.coerceIn(0, 100) }
     /** M3E 亮度条（B2 样式）开关。作用于 SystemUI 作用域。 */
     fun setMonetM3eBrightness(v: Boolean) =
         update(NevisConfig.KEY_MONET_M3E_BRIGHTNESS, v) { monetM3eBrightness.value = v }
@@ -2806,78 +2872,94 @@ class ConfigStore(private val repo: XposedRepo) {
         }
 
     /** NevisQS 面板总门控：登记 SCOPE_TAGS(SystemUI)，拨动进 pending。 */
-    fun setHyperosQsPanel(v: Boolean) =
-        update(NevisConfig.KEY_HYPEROS_QS_PANEL, v) { hyperosQsPanel.value = v }
+    fun setNevisQsPanel(v: Boolean) =
+        update(NevisConfig.KEY_NEVIS_QS_PANEL, v) { nevisQsPanel.value = v }
 
     /** 自绘 4 列网格顺序：独立配置，不登记 SCOPE_TAGS，直写 committed + 广播。 */
-    fun setHyperosQsTileLayout(v: String) =
-        update(NevisConfig.KEY_HYPEROS_QS_TILE_LAYOUT, v) { hyperosQsTileLayout.value = v }
+    fun setNevisQsTileLayout(v: String) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT, v) { nevisQsTileLayout.value = v }
 
     /** 自绘磁贴外观：独立配置，直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsTileStyle(v: String) =
-        update(NevisConfig.KEY_HYPEROS_QS_TILE_STYLE, v) { hyperosQsTileStyle.value = v }
+    fun setNevisQsTileStyle(v: String) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_STYLE, v) { nevisQsTileStyle.value = v }
 
     /** M3E 样式 QS 磁贴图标：直写 committed + 广播，实时切换自绘磁贴图标。 */
     fun setM3eQsTileIcon(v: Boolean) =
         update(NevisConfig.KEY_M3E_QS_TILE_ICON, v) { m3eQsTileIcon.value = v }
 
     /** QS 磁贴按压效果：直写 committed + 广播，实时切换。 */
-    fun setHyperosQsTilePressEffect(v: String) {
+    fun setNevisQsTilePressEffect(v: String) {
         val effect = if (v == NevisConfig.QS_TILE_PRESS_NONE) {
             NevisConfig.QS_TILE_PRESS_NONE
         } else NevisConfig.QS_TILE_PRESS_AMALOR
-        update(NevisConfig.KEY_HYPEROS_QS_TILE_PRESS_EFFECT, effect) {
-            hyperosQsTilePressEffect.value = effect
+        update(NevisConfig.KEY_NEVIS_QS_TILE_PRESS_EFFECT, effect) {
+            nevisQsTilePressEffect.value = effect
         }
     }
 
     /** QS 磁贴未启用态圆角百分比（0~100）：直写 committed + 广播，实时生效。 */
-    fun setHyperosQsTileCornerInactive(v: Int) =
-        update(NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_INACTIVE, v.coerceIn(0, 100)) {
-            hyperosQsTileCornerInactive.value = v.coerceIn(0, 100)
+    fun setNevisQsTileCornerInactive(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_CORNER_INACTIVE, v.coerceIn(0, 100)) {
+            nevisQsTileCornerInactive.value = v.coerceIn(0, 100)
         }
 
     /** QS 磁贴启用态圆角百分比（0~100）：直写 committed + 广播，实时生效。 */
-    fun setHyperosQsTileCornerActive(v: Int) =
-        update(NevisConfig.KEY_HYPEROS_QS_TILE_CORNER_ACTIVE, v.coerceIn(0, 100)) {
-            hyperosQsTileCornerActive.value = v.coerceIn(0, 100)
+    fun setNevisQsTileCornerActive(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE, v.coerceIn(0, 100)) {
+            nevisQsTileCornerActive.value = v.coerceIn(0, 100)
         }
 
     /** 状态栏对齐方式：直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsStatusBarAlign(v: String) =
-        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_ALIGN, v) { hyperosQsStatusBarAlign.value = v }
+    fun setNevisQsStatusBarAlign(v: String) =
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_ALIGN, v) { nevisQsStatusBarAlign.value = v }
 
-    /** 状态栏居左/居右间隔（0~100% 屏宽）：直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsStatusBarOffset(v: Int) =
-        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_OFFSET, v.coerceIn(0, 100)) {
-            hyperosQsStatusBarOffset.value = v.coerceIn(0, 100)
+    /** 状态栏居左/居右间隔（1~25% 屏宽）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setNevisQsStatusBarOffset(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_OFFSET, v.coerceIn(0, 25)) {
+            nevisQsStatusBarOffset.value = v.coerceIn(0, 25)
         }
 
-    /** 状态栏大小倍率（0.5~2.0）：直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsStatusBarScale(v: Float) =
-        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_SCALE, v.coerceIn(0.5f, 2f)) {
-            hyperosQsStatusBarScale.value = v.coerceIn(0.5f, 2f)
+    /** 自绘状态栏大小倍率（0.5~3.0，含图标、时钟、日期与提示文字）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setNevisQsStatusBarScale(v: Float) =
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_SCALE, v.coerceIn(0.5f, 3f)) {
+            nevisQsStatusBarScale.value = v.coerceIn(0.5f, 3f)
+        }
+
+    /** 自绘状态栏行高（16~64dp）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setNevisQsStatusBarHeight(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_HEIGHT, v.coerceIn(16, 64)) {
+            nevisQsStatusBarHeight.value = v.coerceIn(16, 64)
+        }
+
+    /** 控制中心日期对齐方式：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setNevisQsDateAlign(v: String) =
+        update(NevisConfig.KEY_NEVIS_QS_DATE_ALIGN, v) { nevisQsDateAlign.value = v }
+
+    /** 日期居左/居右间隔（1~25% 屏宽）：直写 committed + 广播，热更新 SystemUI 宿主。 */
+    fun setNevisQsDateOffset(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_DATE_OFFSET, v.coerceIn(0, 25)) {
+            nevisQsDateOffset.value = v.coerceIn(0, 25)
         }
 
     /** 状态栏电池百分比显示位置：直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsStatusBarBatteryPercent(v: String) {
+    fun setNevisQsStatusBarBatteryPercent(v: String) {
         val mode = when (v) {
             NevisConfig.QS_BATTERY_PERCENT_HIDDEN,
             NevisConfig.QS_BATTERY_PERCENT_OUTSIDE -> v
             else -> NevisConfig.QS_BATTERY_PERCENT_INSIDE
         }
-        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_PERCENT, mode) {
-            hyperosQsStatusBarBatteryPercent.value = mode
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_PERCENT, mode) {
+            nevisQsStatusBarBatteryPercent.value = mode
         }
     }
 
     /** 状态栏电池图标样式：直写 committed + 广播，热更新 SystemUI 宿主。 */
-    fun setHyperosQsStatusBarBatteryStyle(v: String) {
+    fun setNevisQsStatusBarBatteryStyle(v: String) {
         val style = if (v == NevisConfig.QS_BATTERY_STYLE_OUTLINE) {
             NevisConfig.QS_BATTERY_STYLE_OUTLINE
         } else NevisConfig.QS_BATTERY_STYLE_SOLID
-        update(NevisConfig.KEY_HYPEROS_QS_STATUS_BAR_BATTERY_STYLE, style) {
-            hyperosQsStatusBarBatteryStyle.value = style
+        update(NevisConfig.KEY_NEVIS_QS_STATUS_BAR_BATTERY_STYLE, style) {
+            nevisQsStatusBarBatteryStyle.value = style
         }
     }
 
