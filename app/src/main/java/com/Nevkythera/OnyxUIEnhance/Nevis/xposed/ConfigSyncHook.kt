@@ -49,6 +49,8 @@ object ConfigSyncHook {
      */
     private const val PROP_RECEIVER = "nevis.config_sync.receiver"
     private const val PROP_APP = "nevis.config_sync.app"
+    private const val PROP_REPORT_RECEIVER = "nevis.config_sync.report_receiver"
+    private const val PROP_REPORT_APP = "nevis.config_sync.report_app"
 
     /**
      * 自绘 QS 面板即时生效键集合：与 [QSStyleHooks.onConfigChanged] 实际读取的键一一对应。
@@ -116,6 +118,22 @@ object ConfigSyncHook {
             if (hadOld) {
                 runCatching { oldApp!!.unregisterReceiver(oldReceiver!!) }
                     .onFailure { module.log(Log.WARN, TAG, "event=sync_hook result=unregister_old_fail err=$it") }
+            }
+            val oldReportReceiver = props.remove(PROP_REPORT_RECEIVER) as? BroadcastReceiver
+            val oldReportApp = props.remove(PROP_REPORT_APP) as? Application
+            if (oldReportReceiver != null && oldReportApp != null) {
+                runCatching { oldReportApp.unregisterReceiver(oldReportReceiver) }
+                    .onFailure { module.log(Log.WARN, TAG, "event=sync_hook result=unregister_old_report_fail err=$it") }
+            }
+            // ★ 热重载重建 HookConfigCache 后先从远程偏好灌入已落盘配置：
+            //   即使 App 不在后台、收不到 ACTION_SYNC_REQUEST，Hook 也能立即读到应用内配置
+            //   （日期显示、候选磁贴等不再回落默认值）。
+            runCatching {
+                module.getRemotePreferences(XposedRepo.REMOTE_PREFS_NAME).all.let {
+                    HookConfigCache.apply(it)
+                }
+            }.onFailure {
+                module.log(Log.WARN, TAG, "event=sync_hook result=cache_restore_fail err=$it")
             }
             val receiver = object : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
@@ -221,6 +239,35 @@ object ConfigSyncHook {
             }
             props[PROP_RECEIVER] = receiver
             props[PROP_APP] = app
+
+            // App 绑定服务时请求回报本进程生效快照；远程偏好只读时这是回收编辑结果的唯一通道
+            val reportReceiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    val snapshot = HookConfigCache.snapshot()
+                    if (snapshot.isEmpty) return
+                    runCatching {
+                        context.sendBroadcast(
+                            Intent(XposedRepo.ACTION_SYNC_REPORT)
+                                .setPackage(XposedRepo.APP_PACKAGE)
+                                .putExtra(XposedRepo.EXTRA_KV, snapshot)
+                        )
+                    }.onFailure {
+                        module.log(Log.WARN, TAG, "event=sync_report result=fail err=$it")
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                app.registerReceiver(
+                    reportReceiver,
+                    IntentFilter(XposedRepo.ACTION_CONFIG_REPORT_REQUEST),
+                    Context.RECEIVER_EXPORTED,
+                )
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                app.registerReceiver(reportReceiver, IntentFilter(XposedRepo.ACTION_CONFIG_REPORT_REQUEST))
+            }
+            props[PROP_REPORT_RECEIVER] = reportReceiver
+            props[PROP_REPORT_APP] = app
             HookLog.i(module, TAG, "event=sync_hook result=installed attempt=$attempt replaced=$hadOld")
 
             // ★ 每次注册都请 App 回全量配置：热重载会重建模块 ClassLoader，

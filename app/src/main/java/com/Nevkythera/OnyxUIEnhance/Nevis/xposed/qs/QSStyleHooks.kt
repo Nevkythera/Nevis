@@ -3,6 +3,7 @@ package com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.Color as AColor
@@ -14,7 +15,9 @@ import android.media.session.PlaybackState
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.SystemClock
 import android.telephony.TelephonyManager
 import android.provider.Settings
 import android.animation.Animator
@@ -1423,6 +1426,17 @@ object QSStyleHooks {
     // lastQsPanelRef 全部清空；但 SystemUI 进程不重启，ROM 的 QSPanel / QSTileHost /
     // QSTile 实例仍存活。SystemProperties 属 Bootstrap ClassLoader，可跨 ClassLoader 保存弱引用。
     private const val PROP_QS_PANEL = "nevis.qs_style.qs_panel_ref"
+    /** 跨热重载保存存活的 NotificationPanelViewController，供新实例自愈重建 overlay。 */
+    private const val PROP_NPC = "nevis.qs_style.npc_ref"
+
+    private fun persistNpc(npc: Any?) {
+        if (npc == null) return
+        runCatching { System.getProperties().put(PROP_NPC, WeakReference(npc)) }
+    }
+
+    private fun persistedNpc(): Any? = runCatching {
+        (System.getProperties().get(PROP_NPC) as? WeakReference<*>)?.get()
+    }.getOrNull()
 
     private fun persistQsPanel(panel: Any?) {
         if (panel == null) return
@@ -1498,6 +1512,12 @@ object QSStyleHooks {
      * 逐帧以精确半径提交，视觉完全连续、零滞后。
      */
     @Volatile private var lastWindowBlurActive: Boolean? = null
+    /**
+     * 全局模糊半径「精确值去重」缓存：按 ViewRootImpl 记录上次已提交的整数半径。
+     * 半径任一变化立即逐帧精确放行，绝不量化 / 不丢帧；仅同一根连续提交相同半径时
+     * 跳过无谓的 SurfaceControl.Transaction 创建与 apply()。
+     */
+    private val lastAppliedBlurRadius = java.util.WeakHashMap<Any, Int>()
     /** 0=收起态，1=展开中，2=展开态，3=收起中；触发式状态机避免逐帧重复起动画。 */
     @Volatile private var revealPhase = 0
     private var lastNevisQsP = 0f
@@ -1706,6 +1726,14 @@ object QSStyleHooks {
     private var statusHintToken = 0L
     /** 用户点击过的 spec → 点击时刻；仅在这类点击引起 active 翻转时弹出提示。 */
     private val pendingTileClicks = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /**
+     * WLAN / 蓝牙 / 热点点击开启后的「正在开启」过渡窗口截止时刻。
+     * ROM 原生 QSTileImpl 在 handleClick 里用 refreshState(ARG_SHOW_TRANSIENT_ENABLING)
+     * 把 mState 直接置为 ACTIVE(2)，副标题「正在开启…」；自绘侧的各种兜底刷新若用无参
+     * refreshState()，会在硬件真正开启前把 mState 冲回 INACTIVE(1)，造成先闪一下未启用。
+     * 窗口内所有刷新一律沿用 ROM 的 ARG_SHOW_TRANSIENT_ENABLING，读状态也强制 active。
+     */
+    private val transientEnablingUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
     /** 合并后台线程同一帧内多个 QSTile 状态回调，避免点击一次磁贴触发整表重复刷新。 */
     private val refreshPending = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var lastHookModule: YukiModule? = null
@@ -1722,12 +1750,19 @@ object QSStyleHooks {
     /** 拖动期间抑制自身写入回灌 ContentObserver（trailing 写入后再留 500ms 给 ROM 亮度同步链路收敛）。 */
     private const val SLIDER_DRAG_SUPPRESS_MS = 500L
     private val sliderWriteHandler = Handler(Looper.getMainLooper())
+    /**
+     * 音量写入专用单线程：AudioManager#setStreamVolume 是同步 Binder，
+     * 20Hz 在主线程调用会阻塞触控派发与 Compose 绘制，表现为音量条滑动卡顿。
+     * 单线程保证写入严格有序，主线程只做乐观 State 更新与节流调度。
+     */
+    private val volumeWriteThread = HandlerThread("nevis-qs-volume-write").apply { start() }
+    private val volumeWriteBgHandler = Handler(volumeWriteThread.looper)
     private var lastBrightnessWriteMs = 0L
     private var lastVolumeWriteMs = 0L
     private var lastBrightnessModeCheckMs = 0L
     private var cachedAutoBrightness = false
     private var lastWrittenBrightness = -1f
-    private var lastWrittenVolume = -1
+    @Volatile private var lastWrittenVolume = -1
     @Volatile private var sliderActiveUntilMs = 0L
     private var pendingBrightness: Float? = null
     private var pendingVolume: Float? = null
@@ -1740,6 +1775,8 @@ object QSStyleHooks {
     private var brightnessObserver: ContentObserver? = null
     private var volumeObserver: ContentObserver? = null
     private var volumeReceiver: android.content.BroadcastReceiver? = null
+    /** 磁贴状态外部广播兜底监听（与音量条 VOLUME_CHANGED_ACTION 同构）。 */
+    private var tileStateReceiver: android.content.BroadcastReceiver? = null
     /** 音量条是否处于组合中；与 panelExpanded 共同决定独立监听链路的生命周期。 */
     private var volumeCardMounted = false
     /** 监听事件只置脏标记，合并到下一帧惰性读取最新系统音量。 */
@@ -1754,6 +1791,7 @@ object QSStyleHooks {
     private const val PROP_BRIGHTNESS_OBSERVER = "nevis.qs_style.brightness_observer"
     private const val PROP_VOLUME_OBSERVER = "nevis.qs_style.volume_observer"
     private const val PROP_VOLUME_RECEIVER = "nevis.qs_style.volume_receiver"
+    private const val PROP_TILE_STATE_RECEIVER = "nevis.qs_style.tile_state_receiver"
     @Volatile private var lastModule: YukiModule? = null
     /** 原生 flingToHeight 不可用/失败时的抬手兜底动画。 */
     private var fallbackAnimator: ValueAnimator? = null
@@ -1908,31 +1946,52 @@ object QSStyleHooks {
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_NEVIS_QS_PANEL, false)
 
+    /**
+     * 逐帧 QS hook 的远程偏好兜底缓存（1s TTL）：
+     * `HookConfigCache` 优先保证广播变更实时生效；缓存仅作用于未命中时的跨进程读取，
+     * 避免 `isActive` 等在拖拽每帧触发 `getRemotePreferences` 造成卡顿。
+     */
+    private const val REMOTE_PREFS_TTL_MS = 1000L
+    @Volatile private var cachedRemotePrefsRef: SharedPreferences? = null
+    @Volatile private var cachedRemotePrefsMs = 0L
+
+    private fun cachedRemotePrefs(module: YukiModule): SharedPreferences? {
+        val now = SystemClock.uptimeMillis()
+        val cached = cachedRemotePrefsRef
+        if (cached != null && now - cachedRemotePrefsMs < REMOTE_PREFS_TTL_MS) return cached
+        val p = runCatching { module.getRemotePreferences(NevisConfig.PREFS_NAME) }.getOrNull()
+        if (p != null) {
+            cachedRemotePrefsRef = p
+            cachedRemotePrefsMs = now
+        }
+        return p ?: cached
+    }
+
     private fun readBool(module: YukiModule, key: String, def: Boolean): Boolean {
         if (HookConfigCache.contains(key)) return HookConfigCache.getBoolean(key, def)
         return runCatching {
-            module.getRemotePreferences(NevisConfig.PREFS_NAME).getBoolean(key, def)
+            cachedRemotePrefs(module)?.getBoolean(key, def) ?: def
         }.getOrDefault(def)
     }
 
     private fun readString(module: YukiModule, key: String, def: String): String {
         if (HookConfigCache.contains(key)) return HookConfigCache.getString(key, def)
         return runCatching {
-            module.getRemotePreferences(NevisConfig.PREFS_NAME).getString(key, def) ?: def
+            cachedRemotePrefs(module)?.getString(key, def) ?: def
         }.getOrDefault(def)
     }
 
     private fun readInt(module: YukiModule, key: String, def: Int): Int {
         if (HookConfigCache.contains(key)) return HookConfigCache.getInt(key, def)
         return runCatching {
-            module.getRemotePreferences(NevisConfig.PREFS_NAME).getInt(key, def)
+            cachedRemotePrefs(module)?.getInt(key, def) ?: def
         }.getOrDefault(def)
     }
 
     private fun readFloat(module: YukiModule, key: String, def: Float): Float {
         if (HookConfigCache.contains(key)) return HookConfigCache.getFloat(key, def)
         return runCatching {
-            module.getRemotePreferences(NevisConfig.PREFS_NAME).getFloat(key, def)
+            cachedRemotePrefs(module)?.getFloat(key, def) ?: def
         }.getOrDefault(def)
     }
 
@@ -2415,7 +2474,7 @@ object QSStyleHooks {
             volumeWriteTask = null
             pendingVolume = null
             lastVolumeWriteMs = now
-            writeVolumeNow(module, am, clamped)
+            volumeWriteBgHandler.post { writeVolumeNow(module, am, clamped) }
             return
         }
         pendingVolume = clamped
@@ -2425,7 +2484,7 @@ object QSStyleHooks {
                 val latest = pendingVolume ?: return@Runnable
                 pendingVolume = null
                 lastVolumeWriteMs = android.os.SystemClock.uptimeMillis()
-                writeVolumeNow(module, am, latest)
+                volumeWriteBgHandler.post { writeVolumeNow(module, am, latest) }
             }
             volumeWriteTask = task
             sliderWriteHandler.postDelayed(task, SLIDER_WRITE_INTERVAL_MS - elapsed)
@@ -2656,9 +2715,11 @@ object QSStyleHooks {
         // 每次从完全收起态重新下拉，强制所有原生 QSTile 读回真实系统状态：
         // 即便 ROM 原生 QSPanel 未处于 listening，也能借 refreshState 对齐 mState，
         // 避免自绘仍显示旧状态、点击时按旧 mState 反向切换。
-        for (tile in systemTiles.values) {
-            runCatching { cachedFindMethod(tile.javaClass, "refreshState")?.invoke(tile) }
+        for ((spec, tile) in systemTiles) {
+            refreshTileState(tile, spec)
         }
+        // 与音量条首次绑定 applyVolumeFromSystem 同构：对齐后惰性读回一次最新状态
+        markTileStateDirty()
     }
 
     private fun refreshSliderValues(ctx: Context) {
@@ -2758,6 +2819,26 @@ object QSStyleHooks {
 
     /** 沿类与接口继承链找 QSTile$Callback 接口，用于动态代理监听系统状态变化。 */
     private fun findCallbackClass(tile: Any): Class<*>? {
+        // 优先精确锁定 QSTile$Callback：部分 ROM 磁贴子类自带同名 Callback 接口，
+        // 若沿用「第一个名字含 Callback 的声明类」会挂错代理，导致 onStateChanged 永不送达。
+        runCatching {
+            var c: Class<*>? = tile.javaClass
+            while (c != null && c != Any::class.java) {
+                for (i in c.declaredClasses) {
+                    if (i.isInterface && i.name == "com.android.systemui.plugins.qs.QSTile\$Callback") {
+                        return i
+                    }
+                }
+                for (i in c.interfaces) {
+                    for (n in i.declaredClasses) {
+                        if (n.isInterface && n.name == "com.android.systemui.plugins.qs.QSTile\$Callback") {
+                            return n
+                        }
+                    }
+                }
+                c = c.superclass
+            }
+        }
         val visited = mutableSetOf<Class<*>>()
         fun scan(c: Class<*>?): Class<*>? {
             if (c == null || c == Any::class.java || !visited.add(c)) return null
@@ -2836,6 +2917,46 @@ object QSStyleHooks {
         return null
     }
 
+    /** 与 ROM WifiTile / BluetoothTile / HotspotTile 的 transient enabling 集合一致。 */
+    private val transientEnablingSpecs = setOf("wifi", "bluetooth", "hotspot")
+    private const val TRANSIENT_ENABLING_WINDOW_MS = 6000L
+
+    private fun isTransientEnabling(spec: String): Boolean =
+        spec in transientEnablingSpecs &&
+            (transientEnablingUntil[spec] ?: 0L) > android.os.SystemClock.elapsedRealtime()
+
+    /** ROM `QSTileImpl.ARG_SHOW_TRANSIENT_ENABLING` 静态哨兵对象。 */
+    private fun transientEnablingArg(): Any? = runCatching {
+        findFieldDeep(
+            Class.forName("com.android.systemui.qs.tileimpl.QSTileImpl"),
+            "ARG_SHOW_TRANSIENT_ENABLING",
+        )?.get(null)
+    }.getOrNull()
+
+    /**
+     * 刷新 QSTile 状态：处于「正在开启」过渡窗口时，使用 ROM 官方的
+     * `refreshState(ARG_SHOW_TRANSIENT_ENABLING)`，而不是无参 `refreshState()`，
+     * 避免广播兜底 / 延迟刷新把 ACTIVE 过渡态冲回 INACTIVE 造成闪一下未启用。
+     */
+    private fun refreshTileState(tile: Any, spec: String) {
+        val plain = cachedFindMethod(tile.javaClass, "refreshState")
+        if (plain == null || !isTransientEnabling(spec)) {
+            runCatching { plain?.invoke(tile) }
+            return
+        }
+        val arg = transientEnablingArg()
+        if (arg == null) {
+            runCatching { plain.invoke(tile) }
+            return
+        }
+        val withArg = runCatching {
+            cachedFindMethod(tile.javaClass, "refreshState", Any::class.java)?.invoke(tile, arg)
+        }
+        if (withArg.isFailure || withArg.getOrNull() == null) {
+            runCatching { plain.invoke(tile, arg) }
+        }
+    }
+
     /** 从 QSTile.getState() 读取真实 label / 激活态 / 图标；不修改系统状态。 */
     private fun readTileState(tile: Any, spec: String, ctx: Context): QSStyleTileData? {
         val state = runCatching { cachedFindMethod(tile.javaClass, "getState")?.invoke(tile) }.getOrNull() ?: return null
@@ -2879,11 +3000,13 @@ object QSStyleHooks {
         }
         // ③ 兜底：probeAllTiles 从 ServiceInfo 读取的第三方应用图标
         drawable = drawable ?: probedIconOverrides[spec]
+        // 「正在开启」过渡态与 ROM 官方一致直接显示为开启（ACTIVE），不闪未启用
+        val transient = isTransientEnabling(spec)
         return QSStyleTileData(
             spec = spec,
             label = label,
-            active = st == 2,
-            disabled = st == 0,
+            active = st == 2 || transient,
+            disabled = st == 0 && !transient,
             icon = drawable,
             secondaryLabel = secondaryLabel,
         )
@@ -2961,7 +3084,7 @@ object QSStyleHooks {
                         cachedFindMethod(
                             tile.javaClass, "setListening", Any::class.java, java.lang.Boolean.TYPE,
                         )?.invoke(tile, probeListeningKey, true)
-                        cachedFindMethod(tile.javaClass, "refreshState")?.invoke(tile)
+                        refreshTileState(tile, spec)
                     }
                     if (readTileSpec(tile) == null) continue
                     systemTiles[spec] = tile
@@ -3103,6 +3226,7 @@ object QSStyleHooks {
 
     /** 从 QSPanel#setTiles / QSTileHost#getTiles() 同步系统真实 tile 列表并注册状态回调。 */
     private fun syncSystemTiles(module: YukiModule, tiles: Collection<*>, context: Context) {
+        lastHookModule = module
         tileContext = context
         lastQsPanelRef?.get()?.let { persistQsPanel(it) }
         val previous = LinkedHashMap(systemTiles)
@@ -3142,17 +3266,11 @@ object QSStyleHooks {
                 java.lang.reflect.InvocationHandler { _, method, _ ->
                     if (method.name == "onStateChanged") {
                         lastHookModule = module
-                        val root = overlays.values.firstOrNull()?.root
-                        if (root != null && Looper.myLooper() != Looper.getMainLooper()) {
-                            if (refreshPending.compareAndSet(false, true)) {
-                                root.post {
-                                    refreshPending.set(false)
-                                    lastHookModule?.let { refreshTileStates(it) }
-                                }
-                            }
-                        } else {
-                            refreshTileStates(module)
-                        }
+                        // 与音量条 markVolumeDirty 同构：只标脏，由 QsFrameCoalescer
+                        // 合并到下一帧在主线程惰性读回真实状态。无论回调来自主线程或
+                        // QSTileImpl 的 BG_LOOPER，都不会跨线程写 Compose State，
+                        // 多磁贴同帧回调也只触发一次全表刷新。
+                        markTileStateDirty()
                     }
                     null
                 },
@@ -3169,6 +3287,10 @@ object QSStyleHooks {
             }
             tileCallbacks[spec] = proxy
         }
+        // 新实例一诞生就持续监听并读回真实状态，不等面板展开：
+        // 与音量条 ContentObserver 的首次绑定 applyVolumeFromSystem 同构。
+        ensureTileStateReceiver(module, context)
+        ensureVisibleTilesListening()
         if (specsChanged || instancesChanged || tileStates.value.isEmpty()) {
             refreshTileStates(module)
             pushTilesToApp(module, context)
@@ -3281,38 +3403,32 @@ object QSStyleHooks {
     }
 
     /**
-     * 为面板上实际显示的所有 QSTile 保持监听与真实状态同步。
-     * 自绘面板覆盖原生 QSPanel 后，原生面板未必处于 listening 状态：BluetoothTile 等
-     * 系统磁贴在外部（设置 / 快捷开关 / 语音助手）改变硬件状态时不会 refreshState，
+     * 持续监听所有已发现的 QSTile（与音量条 ContentObserver 同生命周期：挂载期间常驻，
+     * 不随面板收起释放）。自绘面板覆盖原生 QSPanel 后，原生面板未必处于 listening：
+     * BluetoothTile 等在外部（设置 / 快捷开关 / 语音助手）改变硬件状态时不会 refreshState，
      * 自绘显示旧状态，点击又按过时的 mState 反向切换。用独立 PANEL_LISTENING_KEY
-     * 为所有已展示磁贴保持 listening，QSTileImpl 会把 lifecycle 推到 RESUMED 并
-     * refreshState()，BluetoothController 等回调随即经 onStateChanged 刷新自绘。
-     * 第三方 TileService 同理需保持绑定，否则点击会被静默吞掉。
+     * 持续保持 listening，QSTileImpl 的 lifecycle 常驻 RESUMED，BluetoothController 等
+     * 回调随即经 onStateChanged → [markTileStateDirty] 刷新自绘；第三方 TileService
+     * 也始终保持绑定，点击不会被静默吞掉。
      */
     private fun ensureVisibleTilesListening() {
         customReleaseTask?.let { sliderWriteHandler.removeCallbacks(it) }
         customReleaseTask = null
-        // 逐帧热路径快速返回：既无展示磁贴也无已监听项时不分配集合与 lambda
-        if (customListeningSpecs.isEmpty() && tileStates.value.isEmpty()) return
-        val visible = tileStates.value.map { it.spec }.toSet()
-        val setListening = { tile: Any, listen: Boolean ->
-            runCatching {
-                cachedFindMethod(
-                    tile.javaClass, "setListening", Any::class.java, java.lang.Boolean.TYPE,
-                )?.invoke(tile, PANEL_LISTENING_KEY, listen)
-            }
-        }
-        for (spec in visible) {
-            val tile = systemTiles[spec] ?: continue
+        if (systemTiles.isEmpty()) return
+        for ((spec, tile) in systemTiles) {
             if (spec !in customListeningSpecs) {
-                setListening(tile, true)
-                runCatching { cachedFindMethod(tile.javaClass, "refreshState")?.invoke(tile) }
+                runCatching {
+                    cachedFindMethod(
+                        tile.javaClass, "setListening", Any::class.java, java.lang.Boolean.TYPE,
+                    )?.invoke(tile, PANEL_LISTENING_KEY, true)
+                    refreshTileState(tile, spec)
+                }
                 customListeningSpecs += spec
+                markTileStateDirty()
             }
         }
-        for (spec in (customListeningSpecs - visible)) {
-            systemTiles[spec]?.let { setListening(it, false) }
-            customListeningSpecs -= spec
+        if (customListeningSpecs.any { it !in systemTiles }) {
+            customListeningSpecs.retainAll { it in systemTiles }
         }
         // 保持亮屏倒计时：面板展开且 caffeine 处于开启态时每秒兜底对齐真实剩余时间
         if (panelExpanded && tileStates.value.any { it.spec == "caffeine" && it.active }) {
@@ -3320,6 +3436,78 @@ object QSStyleHooks {
         } else {
             cancelCaffeineCountdownTick()
         }
+    }
+
+    /**
+     * 磁贴状态脏标记 + 合帧惰性读回：与音量条 [markVolumeDirty] / [scheduleVolumeRead] 同构。
+     * QSTile$Callback.onStateChanged 可能来自 BG_LOOPER，也可能同帧连续送达多个磁贴；
+     * 这里只置脏并合并到下一帧主线程执行一次 refreshTileStates，避免重复全表反射读与
+     * 跨线程写 Compose State。
+     */
+    private fun markTileStateDirty() {
+        if (!refreshPending.compareAndSet(false, true)) return
+        QsFrameCoalescer.post("qs_tile_state_refresh") {
+            refreshPending.set(false)
+            (lastHookModule ?: lastModule)?.let { m ->
+                runCatching { refreshTileStates(m) }
+                    .onFailure { HookLog.w(m, TAG, "event=qs_style result=tile_state_refresh_fail err=$it") }
+            }
+        }
+    }
+
+    /**
+     * 与音量条 [installVolumeListener] 同构的外部状态广播兜底：
+     * 蓝牙 / Wi-Fi / 飞行模式 / 电话状态在控制中心之外被改变时，即便 ROM 磁贴
+     * controller 漏发 onStateChanged，这些低频广播也能主动 refreshState + 标脏读回，
+     * 保证自绘状态与系统始终一致、点击不再按过时 mState 反向切换。
+     */
+    private fun ensureTileStateReceiver(module: YukiModule?, ctx: Context?) {
+        if (tileStateReceiver != null || ctx == null) return
+        val appCtx = ctx.applicationContext ?: ctx
+        val props = System.getProperties()
+        runCatching {
+            (props.get(PROP_TILE_STATE_RECEIVER) as? android.content.BroadcastReceiver)?.let {
+                appCtx.unregisterReceiver(it)
+            }
+            props.remove(PROP_TILE_STATE_RECEIVER)
+        }
+        val filter = IntentFilter().apply {
+            addAction(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            addAction(android.net.wifi.WifiManager.WIFI_STATE_CHANGED_ACTION)
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED)
+        }
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                for ((spec, tile) in systemTiles) {
+                    refreshTileState(tile, spec)
+                }
+                markTileStateDirty()
+            }
+        }
+        runCatching {
+            appCtx.registerReceiver(receiver, filter)
+            tileStateReceiver = receiver
+            props.put(PROP_TILE_STATE_RECEIVER, receiver)
+        }.onFailure {
+            tileStateReceiver = null
+            if (module != null) {
+                HookLog.w(module, TAG, "event=qs_style result=tile_state_receiver_fail err=$it")
+            }
+        }
+    }
+
+    private fun releaseTileStateReceiver(ctx: Context?) {
+        val appCtx = ctx?.applicationContext ?: ctx ?: return
+        val props = System.getProperties()
+        runCatching {
+            tileStateReceiver?.let { appCtx.unregisterReceiver(it) }
+            (props.get(PROP_TILE_STATE_RECEIVER) as? android.content.BroadcastReceiver)?.let {
+                appCtx.unregisterReceiver(it)
+            }
+        }
+        props.remove(PROP_TILE_STATE_RECEIVER)
+        tileStateReceiver = null
     }
 
     /**
@@ -3362,24 +3550,21 @@ object QSStyleHooks {
         caffeineCountdownTask = null
     }
 
-    /** 面板收起后延迟释放磁贴监听，兼顾反复下拉的响应速度与系统/第三方服务占用。 */
-    private fun scheduleCustomTilesRelease() {
-        if (customListeningSpecs.isEmpty() || customReleaseTask != null) return
-        val task = Runnable {
-            customReleaseTask = null
-            val stale = customListeningSpecs.toList()
-            customListeningSpecs.clear()
-            for (spec in stale) {
-                val tile = systemTiles[spec] ?: continue
-                runCatching {
-                    cachedFindMethod(
-                        tile.javaClass, "setListening", Any::class.java, java.lang.Boolean.TYPE,
-                    )?.invoke(tile, PANEL_LISTENING_KEY, false)
-                }
+    /** 仅在自绘覆盖层彻底卸载时释放磁贴监听交还 ROM；面板收起期间保持持续监听。 */
+    private fun releaseCustomTilesListening() {
+        customReleaseTask?.let { sliderWriteHandler.removeCallbacks(it) }
+        customReleaseTask = null
+        if (customListeningSpecs.isEmpty()) return
+        val stale = customListeningSpecs.toList()
+        customListeningSpecs.clear()
+        for (spec in stale) {
+            val tile = systemTiles[spec] ?: continue
+            runCatching {
+                cachedFindMethod(
+                    tile.javaClass, "setListening", Any::class.java, java.lang.Boolean.TYPE,
+                )?.invoke(tile, PANEL_LISTENING_KEY, false)
             }
         }
-        customReleaseTask = task
-        sliderWriteHandler.postDelayed(task, 4000L)
     }
 
     /** 点击 / 长按直接走 ROM 原生 QSTile.click() / longClick() 通道，并同步真实状态。 */
@@ -3390,6 +3575,19 @@ object QSStyleHooks {
             // 部分系统磁贴点击动作本身就是打开详细菜单，不经过 openTileDetail()；
             // 点击前先写入自绘磁贴锚点，确保这类详情卡片也有正确起点。
             customAnchorFor(spec)?.let { QsTileDetailCardHooks.provideCustomAnchor(it) }
+            if (spec in transientEnablingSpecs) {
+                // 以用户点击时看到的当前激活态判断这次是「开启」还是「关闭」：
+                // 仅开启时进入 ROM 同口径 transient enabling 窗口；关闭时立即退出。
+                val ctx = tileContext ?: hostContext() ?: (tile as? View)?.context
+                val beforeActive = tileStates.value.firstOrNull { it.spec == spec }?.active
+                    ?: ctx?.let { readTileState(tile, spec, it)?.active }
+                if (beforeActive == true) {
+                    transientEnablingUntil.remove(spec)
+                } else {
+                    transientEnablingUntil[spec] =
+                        android.os.SystemClock.elapsedRealtime() + TRANSIENT_ENABLING_WINDOW_MS
+                }
+            }
         }
         val m = cachedFindMethod(tile.javaClass, methodName)
         if (m == null) {
@@ -3440,7 +3638,9 @@ object QSStyleHooks {
             launchCustomTileActivity(module, spec)
         }
         // QSTileImpl#click() 经 handler 异步投递 handleClick()；正常由
-        // QSTile$Callback.onStateChanged 刷新，这里补一次延迟 refreshState 兜底。
+        // QSTile$Callback.onStateChanged 刷新，这里补一次延迟读回兜底。
+        // 刷新走 refreshTileState()：「正在开启」窗口内沿用 ROM 的 transient 参数，
+        // 绝不用无参 refreshState() 把 ACTIVE 冲回 INACTIVE。
         if (methodName == "click") scheduleTileStateRefresh(module, tile)
     }
 
@@ -3475,7 +3675,8 @@ object QSStyleHooks {
 
     private fun scheduleTileStateRefresh(module: YukiModule, tile: Any) {
         val task = Runnable {
-            runCatching { findMethod(tile.javaClass, "refreshState")?.invoke(tile) }
+            val spec = readTileSpec(tile)
+            if (spec != null) refreshTileState(tile, spec)
             refreshTileStates(module)
         }
         val root = overlays.values.firstOrNull()?.root
@@ -3551,19 +3752,64 @@ object QSStyleHooks {
             invokeTile(module, spec, "longClick")
             return
         }
+        // 无 DetailAdapter 的磁贴：QSPanel#openDetails(spec) 对 null adapter 静默返回，
+        // 必须直接走 ROM 原生 QSTileImpl#longClick() 的长按打开行为（getLongClickIntent）。
+        if (!hasTileDetailAdapter(spec)) {
+            invokeTile(module, spec, "longClick")
+            return
+        }
         val panel = lastQsPanelRef?.get()
         if (panel != null) {
             val open = findMethod(panel.javaClass, "openDetails", java.lang.String::class.java)
             if (open != null) {
                 val err = runCatching { open.invoke(panel, spec) }.exceptionOrNull()
                 if (err == null) {
+                    // 自绘详情路径绕过了 QSTileImpl#longClick()，补上 ROM 同口径长按震动
+                    vibrateTileLongPress(module, spec)
                     HookLog.d(module, TAG, "event=qs_style result=detail_open spec=$spec anchor=$anchor")
                     return
                 }
                 HookLog.w(module, TAG, "event=qs_style result=detail_open_fail spec=$spec err=$err")
             }
         }
+        // 回退原生 longClick 自带 QSTileImpl#vibrateTile(100)，无需重复震动
         invokeTile(module, spec, "longClick")
+    }
+
+    /**
+     * 复刻 ROM `QSTileImpl#vibrateTile(0x64)`（smali 2077-2131）：
+     * 优先直接调用存活 QSTile 的原生方法，失败时按相同语义手动震动：
+     * `Settings.System["quick_settings_vibrate"] == 1` 且 `Vibrator.hasVibrator()`
+     * 时播放 100ms / DEFAULT_AMPLITUDE 的一次性震动。
+     */
+    private fun vibrateTileLongPress(module: YukiModule, spec: String) {
+        val tile = systemTiles[spec]
+        if (tile != null) {
+            val m = cachedFindMethod(tile.javaClass, "vibrateTile", Integer.TYPE)
+            if (m != null && runCatching { m.invoke(tile, 100) }.isSuccess) return
+        }
+        val ctx = hostContext() ?: return
+        val enabled = runCatching {
+            // Settings.System.getIntForUser 是隐藏 API，与 ROM smali 一样反射调用
+            val m = findMethod(
+                android.provider.Settings.System::class.java, "getIntForUser",
+                android.content.ContentResolver::class.java, java.lang.String::class.java,
+                Integer.TYPE, Integer.TYPE,
+            )
+            (m?.invoke(null, ctx.contentResolver, "quick_settings_vibrate", 0, -2) as? Int) == 1
+        }.getOrDefault(false)
+        if (!enabled) return
+        val vib = runCatching {
+            ctx.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+        }.getOrNull() ?: return
+        if (!vib.hasVibrator()) return
+        runCatching {
+            vib.vibrate(
+                android.os.VibrationEffect.createOneShot(
+                    100L, android.os.VibrationEffect.DEFAULT_AMPLITUDE,
+                ),
+            )
+        }.onFailure { HookLog.d(module, TAG, "event=qs_style result=vibrate_fail err=$it") }
     }
 
     // ------------------------------------------------------------ 挂载 / 更新 / 撤出
@@ -3580,11 +3826,15 @@ object QSStyleHooks {
             npcDrivenOnKeyguard = false
             return raw
         }
-        // 锁屏期间 NPC#mQsExpansionHeight 仍是逐帧权威源（smali 实证 setQsExpansion 在
-        // mBarState=1 时同样更新它并调用 updateQsExpansion）。仅在 NPC 高度范围无效、
-        // 或独立唤出 QS 导致 NPC 从未驱动过时，才回退 QSFragment#setQsExpansion 的进度。
-        // 绝不能在 NPC 已驱动过且 raw 明确归零（真正收起）时用可能残留/滞后的
-        // expansionFallback 把 p 拉回展开区间——那是锁屏上滑收起时进度跳变的根因。
+        // ★ 锁屏下 QS 进度的唯一权威源必须是 mQsExpansionHeight：
+        //   smali 实证 NPC#updateQsExpansion 15714-15765 正是用它 (> mQsMinExpansionHeight)
+        //   决定 mQsFrame VISIBLE / mNotificationStackScroller GONE，并驱动 mKeyguardQsBlur。
+        //   绝不能用 mExpandedHeight / getMaxPanelHeight() 代替：锁屏静止时整个通知栏 panel
+        //   本就是满展开（mExpandedHeight == getMaxPanelHeight()），该比值恒为 1，会把
+        //   自绘控制中心错误地显示在锁屏时钟处（未下拉 QS 时）。
+        //   锁屏上滑收起的连续性由 setExpandedHeightInternal hook 中的
+        //   syncKeyguardQsExpansion 逐帧同步 mQsExpansionHeight 保证，绕开 onHeightUpdated
+        //   条件门冻结后一次性映射造成的跳变。
         if (raw > 0.01f) npcDrivenOnKeyguard = true
         return if (raw <= 0f && !npcDrivenOnKeyguard) {
             expansionFallback.coerceIn(0f, 1f)
@@ -3741,26 +3991,13 @@ object QSStyleHooks {
             "${c.javaClass.simpleName}#${c.id}:v=${c.visibility},${c.width}x${c.height}"
         }.take(600)
 
-    // ---- 逐帧合并：setExpandedHeightInternal / NPC#setQsExpansion 同帧都会进入 syncShade ----
-    @Volatile private var pendingSyncModule: YukiModule? = null
-    @Volatile private var pendingSyncNpc: Any? = null
-    private var syncFramePosted = false
-
+    // ---- 逐帧合并：所有 QS 面板 hook 统一走 QsFrameCoalescer ----
+    // setExpandedHeightInternal / NPC#setQsExpansion / QSFragment#setQsExpansion
+    // 同帧都会进入 syncShade，由统一合帧器保证每帧最多执行一次。
     private fun scheduleSyncShade(module: YukiModule, npc: Any) {
-        pendingSyncModule = module
-        pendingSyncNpc = npc
-        if (syncFramePosted) return
-        syncFramePosted = true
-        Choreographer.getInstance().postFrameCallback { _ ->
-            syncFramePosted = false
-            val m = pendingSyncModule
-            val n = pendingSyncNpc
-            pendingSyncModule = null
-            pendingSyncNpc = null
-            if (m != null && n != null) {
-                runCatching { syncShade(m, n) }
-                    .onFailure { HookLog.w(m, TAG, "event=qs_style result=sync_fail err=$it") }
-            }
+        QsFrameCoalescer.post("qs_style_sync") {
+            runCatching { syncShade(module, npc) }
+                .onFailure { HookLog.w(module, TAG, "event=qs_style result=sync_fail err=$it") }
         }
     }
 
@@ -3771,6 +4008,7 @@ object QSStyleHooks {
             return
         }
         lastNpcRef = WeakReference(npc)
+        persistNpc(npc)
         val on = isActive(module)
         val qsFrame = runCatching { fQsFrame?.get(npc) }.getOrNull() as? View
         val shadeRoot = qsFrame?.parent as? ViewGroup
@@ -3864,11 +4102,11 @@ object QSStyleHooks {
         lastSyncKeyguard = keyguard
         lastSyncCollapsing = cur.collapsing
         lastSyncReveal = curReveal
-        // 展开期间保持面板上系统磁贴与第三方 TileService 的监听/绑定，收起后延迟释放
+        // 磁贴监听与音量条一样常驻（收起期间同样持续接收外部状态变更），
+        // 这里只维护倒计时任务与兜底补注册；真正释放只在 detachShade 卸载时发生。
         panelExpanded = p > 0.02f
         if (!panelExpanded) {
             cancelCaffeineCountdownTick()
-            scheduleCustomTilesRelease()
         } else {
             ensureVisibleTilesListening()
         }
@@ -4141,6 +4379,32 @@ object QSStyleHooks {
         runCatching { (mGetMaxPanelHeight?.invoke(npc) as? Number)?.toFloat() }.getOrNull()
 
     /**
+     * 锁屏上滑收起手势期间，逐帧把 `mQsExpansionHeight` 同步到与 ROM
+     * `onHeightUpdated` 锁屏分支同源的 `minH + (expandedH / maxPanelH) * (maxH - minH)`。
+     *
+     * smali 实证 `onHeightUpdated` 13469-13556：锁屏映射只在
+     * `!mQsExpandImmediate && (!mQsExpanded || mQsTracking ||
+     *  mQsExpansionAnimator != null || mQsExpansionFromOverscroll)` 时才调用
+     * `setQsExpansion`。锁屏呼出控制中心后 `mQsExpanded=true`、`mQsTracking=false`、
+     * `mQsExpansionAnimator=null`，上滑收起由 `setExpandedHeight` 驱动时该门为假，
+     * `mQsExpansionHeight` 冻结；等某帧门偶然成立才一次性映射，shade 进度突跳。
+     * 本函数只在 `collapsing` 期间调用，未下拉 QS 时绝不干预，避免把控制中心误显示到
+     * 锁屏时钟处。
+     */
+    private fun syncKeyguardQsExpansion(npc: Any) {
+        val setQs = mSetQsExpansion ?: return
+        val expandedH = readExpandedHeight(npc) ?: return
+        val maxPanelH = readMaxPanelHeight(npc) ?: return
+        val minH = runCatching { fQsMinHeight?.getInt(npc) ?: 0 }.getOrDefault(0)
+        val maxH = runCatching { fQsMaxHeight?.getInt(npc) ?: 0 }.getOrDefault(0)
+        if (maxPanelH <= 0f || maxH <= minH) return
+        val target = minH + (expandedH / maxPanelH).coerceIn(0f, 1f) * (maxH - minH)
+        val current = runCatching { fQsExpansionHeight?.getFloat(npc) }.getOrNull()
+        if (current != null && kotlin.math.abs(current - target) < 0.5f) return
+        runCatching { setQs.invoke(npc, target) }
+    }
+
+    /**
      * 贴底上滑拖拽：只驱动整个 shade 高度，让 `setExpandedHeightInternal → onHeightUpdated`
      * 成为 QS 进度的唯一来源；仅在 ROM 完全未回写 QS 高度时才补写 `NPC#setQsExpansion(F)`。
      *
@@ -4167,10 +4431,12 @@ object QSStyleHooks {
             runCatching { setH.invoke(npc, newExpandedH) }
                 .onFailure { HookLog.w(module, TAG, "event=qs_style result=collapse_height_fail err=$it") }
         }
-        // 仅当 ROM 这一帧完全没动 mQsExpansionHeight（如 onHeightUpdated 被跳过）才兜底补写；
+        // 锁屏收起由 setExpandedHeightInternal hook 中的 syncKeyguardQsExpansion 同源同步，
+        // 不再用 curQsH + dy 单独补写，避免与 ROM 映射斜率交替拉扯产生跳变。
+        // 解锁态仅当 ROM 这一帧完全没动 mQsExpansionHeight 才兜底补写；
         // 已经触底（newQsH <= minH）绝不回写，避免把收起终点重新拉回展开区间。
         val afterQsH = runCatching { hField.getFloat(npc) }.getOrNull()
-        if (afterQsH == curQsH && newQsH > minH + 1f) {
+        if (!isKeyguard(npc) && afterQsH == curQsH && newQsH > minH + 1f) {
             runCatching { mSetQsExpansion?.invoke(npc, newQsH) }
                 .onFailure { HookLog.w(module, TAG, "event=qs_style result=collapse_drag_fail err=$it") }
         }
@@ -4295,8 +4561,13 @@ object QSStyleHooks {
             val h = QsStyleHost(shadeRoot.context, false).apply {
                 setTag("nevis_qs_style_root")
                 setBackgroundColor(colors.container?.toArgb() ?: AColor.TRANSPARENT)
-                // 硬件层：alpha/translationY 逐帧动画只改 RenderNode 属性，不重绘 Compose 子树
-                setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                // ★ 不设 LAYER_TYPE_HARDWARE：硬件加速下每个 View 自带 RenderNode，
+                //   alpha / translationY 逐帧动画直接写 RenderNode 属性即可，无需整棵子树
+                //   额外光栅化到一块全屏硬件层。实测给 QsStyleHost 加硬件层会让：
+                //   ① 控制中心下拉/收起时「模糊半径渐变 + hostAlpha 逐帧变化」每帧重合成
+                //      整块全屏 FBO 并叠加窗口背景模糊（通知栏下拉时本层不可见，故不卡）；
+                //   ② QS 内任何局部渲染变化（磁贴挤压、封面 Crossfade）都使整块全屏 layer
+                //      标脏重绘，而非局部 dirty 提交。移除后保留局部合成与精确模糊半径。
                 alpha = 0f
                 isClickable = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -4478,7 +4749,10 @@ object QSStyleHooks {
                         if (hasTileDetailAdapter(spec)) openTileDetail(module, spec)
                         else invokeTile(module, spec, "click")
                     },
-                    onTileLongClick = { openTileDetail(module, it) },
+                    onTileLongClick = { spec ->
+                        if (hasTileDetailAdapter(spec)) openTileDetail(module, spec)
+                        else invokeTile(module, spec, "longClick")
+                    },
                     onSliderZones = { sv.setSliderZones(it) },
                     onTileBounds = { spec, rect -> tileBounds[spec] = rect },
                     statusIcons = statusIconsState,
@@ -4518,14 +4792,11 @@ object QSStyleHooks {
                 detailCv, nativeQs,
             )
             enforceNativeQsHidden(nativeQs, isKeyguard(npc), npc)
-            // 热重载重建单例后旧面板可能仍挂在 shadeRoot 上：先剥离带同 tag 的残留，
-            // 保证任意时刻 shadeRoot 下只有一个 nevis_qs_style_root，避免叠加卡顿。
-            for (i in shadeRoot.childCount - 1 downTo 0) {
-                val child = shadeRoot.getChildAt(i) ?: continue
-                if (child !== h && child.getTag() as? String == "nevis_qs_style_root") {
-                    shadeRoot.removeView(child)
-                }
-            }
+            // 热重载重建单例后旧面板可能仍挂在 shadeRoot 上：先剥离带同 tag 的残留
+            // 与旧媒体详情浮层，并释放旧 Composition / Recomposer，保证任意时刻
+            // shadeRoot 下只有一个由当前 ClassLoader 驱动的 nevis_qs_style_root，
+            // 避免旧状态残留导致部分界面不显示或叠加卡顿。
+            clearStaleOverlayViews(shadeRoot, h, detailCv)
             overlays[shadeRoot]?.let { stale -> detachShade(module, shadeRoot, stale) }
             shadeRoot.addView(h, shadeRoot.childCount, matchParentParams(shadeRoot))
             shadeRoot.addView(detailCv, shadeRoot.childCount, matchParentParams(shadeRoot))
@@ -4571,10 +4842,48 @@ object QSStyleHooks {
     private fun qsFrameName(npc: Any): String =
         (runCatching { fQsFrame?.get(npc) }.getOrNull() as? View)?.javaClass?.simpleName ?: "null"
 
+    /**
+     * 清理热重载前旧 ClassLoader 残留的面板根与媒体详情浮层。
+     * 旧实例对象与当前 ClassLoader 类型不同，不能直接强转，只能按稳定 tag /
+     * elevation 识别，并反射调用 ComposeView#disposeComposition 释放旧 Composition，
+     * 避免旧 Recomposer 仍在后台写已脱离窗口的旧状态。
+     */
+    private fun clearStaleOverlayViews(
+        shadeRoot: ViewGroup,
+        keepRoot: View? = null,
+        keepDetail: View? = null,
+    ) {
+        for (i in shadeRoot.childCount - 1 downTo 0) {
+            val child = shadeRoot.getChildAt(i) ?: continue
+            val isStaleRoot = child !== keepRoot &&
+                child.getTag() as? String == "nevis_qs_style_root"
+            val isStaleDetail = child !== keepDetail &&
+                child.elevation == 200f &&
+                child.javaClass.name.contains("ComposeView")
+            if (!isStaleRoot && !isStaleDetail) continue
+            runCatching { disposeStaleComposeTree(child) }
+            runCatching { shadeRoot.removeView(child) }
+        }
+    }
+
+    private fun disposeStaleComposeTree(view: View) {
+        if (view.javaClass.name.contains("ComposeView")) {
+            runCatching { view.javaClass.getMethod("disposeComposition").invoke(view) }
+        }
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                val child = view.getChildAt(i) ?: continue
+                disposeStaleComposeTree(child)
+            }
+        }
+    }
+
     private fun detachShade(module: YukiModule, shadeRoot: ViewGroup, cur: ShadeOverlay) {
         panelExpanded = false
         volumeCardMounted = false
         syncVolumeListener(module, shadeRoot.context)
+        releaseCustomTilesListening()
+        releaseTileStateReceiver(shadeRoot.context)
         cancelCaffeineCountdownTick()
         mediaDetailOpenState.value = false
         mediaDetailAnchorState.value = null
@@ -4623,6 +4932,16 @@ object QSStyleHooks {
         } else if (panel != null && ctx != null) {
             tileContext = ctx
             refreshTileStates(module)
+        }
+        // ★ 热重载自愈：probedTiles / probedIconOverrides / probedLabelOverrides 与
+        //   clockDateStatusInfoRef 都是单例内存态，热重载后清空而原生 QSPanel 与
+        //   qs_status_info 仍存活。补调度全量候选探测（含第三方 TileService）、
+        //   重绑原生 qs_clock / qs_date 并立即向 App 推一次候选，避免日期不显示
+        //   与编辑模式候选/第三方磁贴获取失败。
+        if (panel != null && ctx != null) {
+            bindQsClockDate(module, panel)
+            scheduleProbe(module, ctx)
+            pushTilesToApp(module, ctx)
         }
     }
 
@@ -4740,13 +5059,16 @@ object QSStyleHooks {
         for (ri in resolveInfos) {
             val si = ri.serviceInfo ?: continue
             if ("android.permission.BIND_QUICK_SETTINGS_TILE" != si.permission) continue
+            // 与 ROM TileQueryHelper#addPackageTiles 同口径：服务与 Application 均无图标则跳过
+            if (si.icon == 0 && (si.applicationInfo?.icon ?: 0) == 0) continue
             val cn = android.content.ComponentName(si.packageName, si.name)
             // 与 CustomTile.toSpec 同源：custom(pkg/.Cls)
             val spec = "custom(${cn.flattenToShortString()})"
             // 保持原色：由 TileIcon / 编辑页统一按莫奈前景色染色，避免双重 tint 把图标洗成纯白块
-            val icon = runCatching { si.loadIcon(pm) }.getOrNull()
-            val label = runCatching { si.loadLabel(pm)?.toString() }.getOrNull()
-            if (icon != null) probedIconOverrides[spec] = icon
+            val icon = runCatching { si.loadIcon(pm) }.getOrNull() ?: continue
+            val label = runCatching { si.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotEmpty() }
+                ?: runCatching { si.applicationInfo?.loadLabel(pm)?.toString() }.getOrNull()
+            probedIconOverrides[spec] = icon
             if (!label.isNullOrEmpty()) probedLabelOverrides[spec] = label
             if (systemTiles.containsKey(spec) || probedTiles.containsKey(spec)) continue
             val tile = runCatching { createTile.invoke(host, spec) }.getOrNull() ?: continue
@@ -4892,6 +5214,38 @@ object QSStyleHooks {
                     val cur = overlays[root] ?: continue
                     detachShade(module, root, cur)
                 }
+                // 关闭时同样清理热重载残留的旧面板，避免关掉开关后旧界面仍在
+                val npcForCleanup = lastNpcRef?.get() ?: persistedNpc()
+                if (npcForCleanup != null) {
+                    val frameField = fQsFrame ?: findFieldDeep(npcForCleanup.javaClass, "mQsFrame")
+                    val qsFrameForCleanup = runCatching { frameField?.get(npcForCleanup) }.getOrNull() as? View
+                    (qsFrameForCleanup?.parent as? ViewGroup)?.let { clearStaleOverlayViews(it) }
+                }
+            } else {
+                // ★ 热重载自愈：热重载后新单例的 overlays 为空，旧 ClassLoader 的
+                //   QsStyleHost / ComposeView 仍挂在 shadeRoot 上，其状态由已失效的
+                //   旧 Recomposer 驱动，配置全量同步后部分界面不显示。
+                //   仅在「当前实例尚无该 shadeRoot 的 overlay 且存在旧面板残留」时
+                //   主动 syncShade 重建；普通配置变更 overlays 非空，不拆装 View 树。
+                val npc = lastNpcRef?.get() ?: persistedNpc()
+                if (npc != null) {
+                    val frameField = fQsFrame ?: findFieldDeep(npc.javaClass, "mQsFrame")
+                    val qsFrame = runCatching { frameField?.get(npc) }.getOrNull() as? View
+                    val shadeRoot = qsFrame?.parent as? ViewGroup
+                    val hasStaleRoot = shadeRoot != null &&
+                        (0 until shadeRoot.childCount).any { i ->
+                            shadeRoot.getChildAt(i)?.getTag() as? String == "nevis_qs_style_root"
+                        }
+                    if (shadeRoot != null && overlays[shadeRoot] == null && hasStaleRoot) {
+                        HookLog.w(module, TAG, "event=qs_style result=hot_reload_recover reason=stale_overlay")
+                        syncShade(module, npc)
+                        val panel = lastQsPanelRef?.get() ?: persistedQsPanel()
+                        if (panel != null) bindQsClockDate(module, panel)
+                        val ctx = (panel as? View)?.context ?: shadeRoot.context
+                        scheduleProbe(module, ctx)
+                        pushTilesToApp(module, ctx)
+                    }
+                }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) apply.run()
@@ -4953,6 +5307,7 @@ object QSStyleHooks {
         if (installed) return
         installed = true
         lastModule = module
+        lastHookModule = module
         // 打开详细菜单时按 DetailAdapter 反查自绘磁贴起点（覆盖点击即展开详情的系统磁贴）
         QsTileDetailCardHooks.anchorResolver = { adapter -> resolveDetailAnchor(adapter) }
 
@@ -5011,7 +5366,16 @@ object QSStyleHooks {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
                     val ret = chain.proceed()
-                    scheduleSyncShade(module, chain.thisObject)
+                    val npc = chain.thisObject
+                    // 锁屏上滑收起（含抬手 fling）期间，按 ROM 锁屏同源公式逐帧同步
+                    // mQsExpansionHeight，绕开 onHeightUpdated 条件门冻结造成的进度突跳；
+                    // 未处于收起手势时不干预，避免未下拉 QS 时把控制中心显示到锁屏时钟处。
+                    if (overlays.isNotEmpty() && isKeyguard(npc) &&
+                        overlays.values.any { it.collapsing }
+                    ) {
+                        syncKeyguardQsExpansion(npc)
+                    }
+                    scheduleSyncShade(module, npc)
                     ret
                 }
             HookLog.w(module, TAG, "event=qs_style_install result=ok target=$CLS_PVC#setExpandedHeightInternal")
@@ -5194,6 +5558,59 @@ object QSStyleHooks {
             HookLog.w(module, TAG, "event=qs_style_install result=skip_qs_blur_fail err=$it")
         }
 
+        // 7.2) QSFooterImpl#applyFooterBlur：反编译实证控制中心下拉期间每帧读两次
+        //   Settings.System.getIntForUser，再对 4 个容器各做一次 QsViewBlur#apply + View.invalidate()。
+        //   自绘 QS 已把原生 QS footer 整棵隐藏，这些调用纯属冗余，且 invalidate 会牵连
+        //   局部模糊 Drawable 与窗口模糊重合成。与 QsViewBlur#apply 同样只在解锁自绘覆盖态跳过，
+        //   锁屏放行以保持 ROM 原生锁屏 QS 模糊。
+        runCatching {
+            val cls = cl.loadClass("com.android.systemui.qs.QSFooterImpl")
+            val m = findMethod(cls, "applyFooterBlur")
+                ?: error("method_not_found")
+            module.hook(m)
+                .setId("qs_style_skip_footer_blur")
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val npc = lastNpcRef?.get()
+                    if (overlays.isNotEmpty() && npc != null && !isKeyguard(npc)) null
+                    else chain.proceed()
+                }
+            HookLog.w(module, TAG, "event=qs_style_install result=ok target=QSFooterImpl#applyFooterBlur")
+        }.onFailure {
+            HookLog.w(module, TAG, "event=qs_style_install result=skip_footer_blur_fail err=$it")
+        }
+
+        // 7.3) BlurUtils#applyBlur(ViewRootImpl,int)：精确半径值去重（不量化、不丢帧）。
+        //   updateBlurCallback$1#doFrame 每帧以弹簧合成的精确整数半径提交
+        //   SurfaceControl.Transaction.setBackgroundBlurRadius + apply()；弹簧收敛或边界帧
+        //   相邻帧半径相同时，重复事务对合成结果零贡献。仅同根连续相同半径跳过，
+        //   半径但只要变化 1px 就逐帧精确放行，视觉零差异、零滞后。
+        runCatching {
+            val cls = cl.loadClass("com.android.systemui.statusbar.BlurUtils")
+            val vri = cl.loadClass("android.view.ViewRootImpl")
+            val m = findMethod(cls, "applyBlur", vri, Integer.TYPE)
+                ?: error("method_not_found")
+            lastAppliedBlurRadius.clear()
+            module.hook(m)
+                .setId("qs_style_blur_exact_dedup")
+                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
+                .intercept { chain ->
+                    val args = chain.args
+                    val root = args.firstOrNull()
+                    val radius = (args.getOrNull(1) as? Number)?.toInt()
+                    if (root == null || radius == null) return@intercept chain.proceed()
+                    val last = synchronized(lastAppliedBlurRadius) { lastAppliedBlurRadius[root] }
+                    if (last == radius) null else {
+                        val ret = chain.proceed()
+                        synchronized(lastAppliedBlurRadius) { lastAppliedBlurRadius[root] = radius }
+                        ret
+                    }
+                }
+            HookLog.w(module, TAG, "event=qs_style_install result=ok target=BlurUtils#applyBlur")
+        }.onFailure {
+            HookLog.w(module, TAG, "event=qs_style_install result=blur_exact_dedup_fail err=$it")
+        }
+
         // 7.5) NotificationShadeWindowController#setBackgroundBlurRadius(int)：
         //   smali 实证 updateBlurCallback$1#doFrame 在半径变化期间每帧依次做三笔主线程工作：
         //   ① BlurUtils#applyBlur → SurfaceControl.Transaction.apply()（真正的模糊，必须逐帧精确）
@@ -5311,6 +5728,8 @@ object QSStyleHooks {
                 }
                 ctx.registerReceiver(receiver, IntentFilter(XposedRepo.ACTION_REQUEST_QS_TILES))
                 props.put(PROP_TILES_RECEIVER, receiver)
+                // 注册成功后立即补推一次候选：App 冷启动发出的请求广播可能早于本接收器就绪
+                pushTilesToApp(module, ctx)
                 HookLog.i(module, TAG, "event=qs_style result=tiles_req_registered attempt=$attempt")
             }.onFailure {
                 HookLog.w(module, TAG, "event=qs_style result=tiles_req_register_fail err=$it")

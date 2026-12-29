@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
                         entry<Route.DeveloperOptions> { NevisRouteContent(Route.DeveloperOptions, NevisNav.pendingHighlightKey) }
                         entry<Route.EasterEgg> { NevisRouteContent(Route.EasterEgg, NevisNav.pendingHighlightKey) }
                         entry<Route.PendingScopes> { NevisRouteContent(Route.PendingScopes, NevisNav.pendingHighlightKey) }
+                        entry<Route.OnyxUiFixes> { NevisRouteContent(Route.OnyxUiFixes, NevisNav.pendingHighlightKey) }
                     }
                 }
                 // 把 NevisNav 桥接到真实 backStack。

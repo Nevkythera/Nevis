@@ -98,6 +98,11 @@ object NevisNav {
     }
 
     private fun routeForKey(key: String): Route = when {
+        // ★ 新卡片三处注册③：OnyxUI 修复键必须排在 qs_ / fullscreen 之前，
+        //   否则 w527_qs_bounce / fix_qs_swipe_exit / fix_fullscreen_collapse_bars 会被截到原页面。
+        key.startsWith("w527_") ||
+            key == NevisConfig.KEY_FIX_FULLSCREEN_COLLAPSE_BARS ||
+            key == NevisConfig.KEY_FIX_QS_SWIPE_EXIT -> Route.OnyxUiFixes
         // ★ 新卡片三处注册③：必须排在 qs_ 之前，否则 nevis_qs_panel / m3e_qs_tile_icon 会被截到 QuickSettings。
         key.contains("nevis_qs") || key == NevisConfig.KEY_M3E_QS_TILE_ICON -> Route.NevisQsPanel
         key.contains("qs_") || key.contains("charging") || key.contains("app_window_sink") -> Route.QuickSettings

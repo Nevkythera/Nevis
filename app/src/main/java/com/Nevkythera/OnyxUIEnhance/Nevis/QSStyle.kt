@@ -72,6 +72,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -721,23 +722,6 @@ private fun QSStylePage(
     } else {
         stringResource(R.string.nevis_qs_disable)
     }
-    val appCtx = LocalContext.current
-    val repo = remember(appCtx) { XposedRepo.getInstance(appCtx) }
-    var synced by remember { mutableStateOf(repo.syncedQsTiles) }
-    DisposableEffect(repo) {
-        val listener: (List<XposedRepo.SynQsTile>) -> Unit = { synced = it }
-        repo.addQsTilesListener(listener)
-        // 进入设置页主动向 SystemUI 请求一次全量真实磁贴（含图标与第三方入口），用于预览标签显示。
-        runCatching {
-            appCtx.sendBroadcast(
-                android.content.Intent(XposedRepo.ACTION_REQUEST_QS_TILES)
-                    .setPackage("com.android.systemui")
-            )
-        }
-        onDispose { repo.removeQsTilesListener(listener) }
-    }
-    val styleStrings = rememberQSStyleStrings(synced)
-
     FeatureSubPage(
         scope = ScopeTarget.SYSTEM_UI,
         titleRes = R.string.nevis_qs_panel,
@@ -769,41 +753,12 @@ private fun QSStylePage(
                     )
                     ChoiceWidget(
                         title = stringResource(R.string.nevis_qs_tile_style),
-                        description = stringResource(R.string.nevis_qs_tile_style_desc),
                         options = styleOptions,
                         selectedIndex = if (tileStyle == NevisConfig.QS_TILE_STYLE_OUTLINE) 1 else 0,
                         onSelect = { idx ->
                             config.setNevisQsTileStyle(
                                 if (idx == 1) NevisConfig.QS_TILE_STYLE_OUTLINE
                                 else NevisConfig.QS_TILE_STYLE_BLOCK
-                            )
-                        },
-                        reserveLeadingSlot = false,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // ===== QS 磁贴按压效果：dropdownmenu 选择，默认 Amalor 连通宽度按压（不含圆角按压变化）=====
-            SplicedColumnGroup(
-                title = stringResource(R.string.nevis_qs_tile_press_effect),
-                highlightKey = highlightKey,
-            ) {
-                entry(NevisConfig.KEY_NEVIS_QS_TILE_PRESS_EFFECT) {
-                    val pressOptions = listOf(
-                        stringResource(R.string.nevis_qs_tile_press_amalor),
-                        stringResource(R.string.nevis_qs_tile_press_none),
-                    )
-                    ChoiceWidget(
-                        title = stringResource(R.string.nevis_qs_tile_press_effect),
-                        description = stringResource(R.string.nevis_qs_tile_press_effect_desc),
-                        options = pressOptions,
-                        selectedIndex = if (tilePressEffect == NevisConfig.QS_TILE_PRESS_NONE) 1 else 0,
-                        onSelect = { idx ->
-                            config.setNevisQsTilePressEffect(
-                                if (idx == 1) NevisConfig.QS_TILE_PRESS_NONE
-                                else NevisConfig.QS_TILE_PRESS_AMALOR
                             )
                         },
                         reserveLeadingSlot = false,
@@ -860,11 +815,29 @@ private fun QSStylePage(
 
             Spacer(Modifier.height(12.dp))
 
-            // ===== 下拉 / 收起动画类型：dropdownmenu 卡片，按 ShadeAnimTypes 标记分发 =====
+            // ===== 动画卡片组：磁贴按压效果 + 下拉 / 收起动画类型（dropdownmenu，desc 仅显示已选项）=====
             SplicedColumnGroup(
-                title = stringResource(R.string.shade_anim_type),
+                title = stringResource(R.string.group_animation),
                 highlightKey = highlightKey,
             ) {
+                entry(NevisConfig.KEY_NEVIS_QS_TILE_PRESS_EFFECT) {
+                    val pressOptions = listOf(
+                        stringResource(R.string.nevis_qs_tile_press_amalor),
+                        stringResource(R.string.nevis_qs_tile_press_none),
+                    )
+                    ChoiceWidget(
+                        title = stringResource(R.string.nevis_qs_tile_press_effect),
+                        options = pressOptions,
+                        selectedIndex = if (tilePressEffect == NevisConfig.QS_TILE_PRESS_NONE) 1 else 0,
+                        onSelect = { idx ->
+                            config.setNevisQsTilePressEffect(
+                                if (idx == 1) NevisConfig.QS_TILE_PRESS_NONE
+                                else NevisConfig.QS_TILE_PRESS_AMALOR
+                            )
+                        },
+                        reserveLeadingSlot = false,
+                    )
+                }
                 entry(NevisConfig.KEY_SHADE_COLLAPSE_ANIM_TYPE) {
                     val animLabels = mapOf(
                         NevisConfig.ShadeAnimTypes.DEFAULT to stringResource(R.string.shade_anim_type_default),
@@ -874,7 +847,6 @@ private fun QSStylePage(
                     val animSelectedIndex = NevisConfig.ShadeAnimTypes.ORDER.indexOf(shadeAnimType).coerceAtLeast(0)
                     ChoiceWidget(
                         title = stringResource(R.string.entry_shade_anim),
-                        description = stringResource(R.string.shade_anim_type_desc),
                         options = animOptions,
                         selectedIndex = animSelectedIndex,
                         onSelect = { idx ->
@@ -894,29 +866,6 @@ private fun QSStylePage(
                 exit = shrinkVertically() + fadeOut(),
             ) {
                 Column {
-                    // ===== 自绘控制中心预览（4 列网格 + 逐层浮现下沉 + 长按拖拽）=====
-                    SplicedColumnGroup(title = "", highlightKey = highlightKey) {
-                        entry("nevis_qs_preview") {
-                            QSStylePanel(
-                                layout = config.nevisQsTileLayout.value,
-                                // 模块界面内的预览只读：绝不把预览态写回 nevis_qs_tile_layout。
-                                // 磁贴规格布局的唯一合法写回源是控制中心内编辑态
-                                // （QSStyleHooks.persistHostLayout → ACTION_LAYOUT_COMMIT），
-                                // 否则预览中任意编辑/恢复默认都会覆盖宿主已提交的布局。
-                                onLayoutChange = {},
-                                strings = styleStrings,
-                                tileStyle = tileStyle,
-                                m3eTileIcons = m3eTileIcons,
-                                tilePressEffect = tilePressEffect,
-                                cornerInactivePercent = tileCornerInactive,
-                                cornerActivePercent = tileCornerActive,
-                                overlayResources = remember(appCtx) { loadOverlayIcons(appCtx) },
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(12.dp))
-
                     // ===== 背景遮罩：总开关开启时接管「莫奈取色优化」的 scrim 设置 =====
                     SplicedColumnGroup(
                         title = stringResource(R.string.group_background_mask),
@@ -959,7 +908,6 @@ private fun QSStylePage(
                             )
                             ChoiceWidget(
                                 title = stringResource(R.string.nevis_qs_status_bar_align),
-                                description = stringResource(R.string.nevis_qs_status_bar_align_desc),
                                 options = alignOptions,
                                 selectedIndex = when (statusBarAlign) {
                                     NevisConfig.QS_STATUS_BAR_ALIGN_LEFT -> 2
@@ -1005,7 +953,6 @@ private fun QSStylePage(
                             )
                             ChoiceWidget(
                                 title = stringResource(R.string.nevis_qs_date_align),
-                                description = stringResource(R.string.nevis_qs_date_align_desc),
                                 options = dateAlignOptions,
                                 selectedIndex = when (dateAlign) {
                                     NevisConfig.QS_STATUS_BAR_ALIGN_LEFT -> 2
@@ -1072,7 +1019,6 @@ private fun QSStylePage(
                             )
                             ChoiceWidget(
                                 title = stringResource(R.string.nevis_qs_status_bar_battery_style),
-                                description = stringResource(R.string.nevis_qs_status_bar_battery_style_desc),
                                 options = styleOptions,
                                 selectedIndex = if (statusBarBatteryStyle == NevisConfig.QS_BATTERY_STYLE_OUTLINE) 1 else 0,
                                 onSelect = { idx ->
@@ -1101,7 +1047,6 @@ private fun QSStylePage(
                             }
                             ChoiceWidget(
                                 title = stringResource(R.string.nevis_qs_status_bar_battery_percent),
-                                description = stringResource(R.string.nevis_qs_status_bar_battery_percent_desc),
                                 options = percentOptions,
                                 selectedIndex = when (statusBarBatteryPercent) {
                                     NevisConfig.QS_BATTERY_PERCENT_HIDDEN -> 0
@@ -1672,24 +1617,22 @@ fun QSStylePanel(
         val currentPlaced by rememberUpdatedState(placed)
         val currentEntries by rememberUpdatedState(tileEntries)
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Amalor 连通宽度按压：每行独立实例，点击只影响本行，不污染其他行磁贴；
-            // 跨行磁贴在其覆盖的后续行作为固定占位块阻断邻接，避免行内邻居误判。
+            // Amalor 连通宽度按压：按磁贴块统一驱动，点击只影响被按行及其中参与挤压的
+            // 跨行磁贴本体，未涉及的行完全静止（无挤压、无位移）。
             val pressEnabled = tilePressEffect == NevisConfig.QS_TILE_PRESS_AMALOR
             val densityPx = LocalDensity.current.density
-            // 布局重排后随 placed 重建 map，清空旧弹簧与列宽变化，避免残留状态
-            val rowPress = remember(placed, pressEnabled, densityPx) {
-                mutableStateMapOf<Int, QsTilePressRow>()
+            // 布局重排后随 placed 重建协调器，清空旧弹簧，避免残留状态。
+            // 协调器是普通对象，写入 HashMap 不触发 Snapshot 重组，按压零重组。
+            val pressCoordinator = remember(placed, pressEnabled) {
+                QsTilePressCoordinator()
             }
-            DisposableEffect(rowPress, pressEnabled) {
-                val active = rowPress
-                if (!pressEnabled) {
-                    active.values.forEach { it.dispose() }
-                    active.clear()
-                }
-                onDispose { active.values.forEach { it.dispose() } }
+            DisposableEffect(pressCoordinator, pressEnabled) {
+                val active = pressCoordinator
+                if (!pressEnabled) active.dispose()
+                onDispose { active.dispose() }
             }
-            // 每行完整覆盖 4 列的块列表：从上一行延伸下来的跨行磁贴与内置 2×2 卡
-            // 为固定占位（deformable=false），只阻断左右邻居跨过它挤压，自身不参与动画。
+            // 每行完整覆盖 4 列的块列表：跨行延伸块（ownerRow != r）由起始行统一驱动，
+            // 但可作为邻居吸收本行挤压；仅内置 2×2 卡不可吸收。
             val rowBlocks = remember(placed, gridRowCount) {
                 (0 until gridRowCount).associateWith { r ->
                     val blocks = ArrayList<PressBlock>()
@@ -1701,13 +1644,15 @@ fun QSStylePanel(
                         }
                         if (holder == null) { c++; continue }
                         val end = (holder.col + holder.entry.cols).coerceAtMost(NEVIS_QS_COLUMNS)
+                        val special = holder.entry.spec in NevisConfig.QS_SPECIAL_SPECS
                         blocks.add(
                             PressBlock(
                                 col = holder.col,
                                 cols = end - holder.col,
                                 ownerRow = holder.row,
-                                deformable = holder.row == r &&
-                                    holder.entry.spec !in NevisConfig.QS_SPECIAL_SPECS,
+                                spec = holder.entry.spec,
+                                deformable = holder.row == r && !special,
+                                absorbable = !special,
                             ),
                         )
                         c = end
@@ -1733,54 +1678,63 @@ fun QSStylePanel(
                 val cell = (maxWidth - spacing * (NEVIS_QS_COLUMNS - 1)) / NEVIS_QS_COLUMNS
                 val step = cell + spacing
                 val gridHeight = cell * gridRowCount + spacing * (gridRowCount - 1)
-                rowPress.values.forEach {
-                    it.setGeometry(cell.value * densityPx, spacing.value * densityPx)
-                }
-                fun pressForRow(r: Int): QsTilePressRow = rowPress.getOrPut(r) {
-                    QsTilePressRow(densityPx).also {
-                        it.setGeometry(cell.value * densityPx, spacing.value * densityPx)
-                    }
-                }
-                /** 按压协调：按被点击磁贴覆盖的所有行统一分发列宽变化，
-                 *  跨行磁贴本身只在起始行形变，其他覆盖行的相邻磁贴同步挤压；
-                 *  未涉及的行完全不受影响，不污染全网格。 */
+                pressCoordinator.setGeometry(cell.value * densityPx, spacing.value * densityPx)
+                fun motionFor(spec: String, cols: Int): TilePressMotion =
+                    pressCoordinator.motionFor(spec, cols)
+                /** 按压协调：按磁贴块下发 (宽度变化 dw, 左边缘位移 dx)，
+                 *  跨行磁贴在所有覆盖行共用同一形变（整体矩形上下不撕裂），
+                 *  未参与本次按压的行完全静止（无挤压、无位移）。 */
                 fun triggerTilePress(p: PlacedTile) {
                     if (!pressEnabled || p.entry.spec in NevisConfig.QS_SPECIAL_SPECS) return
                     val cellPx = cell.value * densityPx
                     val spacingPx = spacing.value * densityPx
-                    val targetsByRow = HashMap<Int, FloatArray>()
-                    fun add(row: Int, deltas: FloatArray) {
-                        if (row !in 0 until gridRowCount) return
-                        val arr = targetsByRow.getOrPut(row) { FloatArray(NEVIS_QS_COLUMNS) }
-                        for (i in arr.indices) arr[i] += deltas[i]
-                    }
                     val lastRow = (p.row + p.entry.rows).coerceAtMost(gridRowCount)
+                    val endCol = (p.col + p.entry.cols).coerceAtMost(NEVIS_QS_COLUMNS)
+                    fun clickGrowth(d: FloatArray): Float {
+                        var s = 0f
+                        for (i in p.col until endCol) s += d[i]
+                        return s
+                    }
+                    val rawByRow = HashMap<Int, FloatArray>()
                     for (r in p.row until lastRow) {
-                        val blocks = rowBlocks[r].orEmpty()
-                        val rowDelta = connectedPressDeltas(
-                            p.col, p.entry.cols, blocks, cellPx, spacingPx, densityPx,
+                        rawByRow[r] = connectedPressDeltas(
+                            p.col, p.entry.cols, rowBlocks[r].orEmpty(),
+                            cellPx, spacingPx, densityPx,
                         )
-                        // 跨行块的形变由其起始行统一驱动；被点击磁贴自身已在起始行计算过，
-                        // 在后续覆盖行中只是占位，必须清零其列宽变化，否则行内累计偏移会重复叠加
-                        for (block in blocks) {
-                            if (block.ownerRow == r) continue
-                            val end = (block.col + block.cols).coerceAtMost(NEVIS_QS_COLUMNS)
-                            var total = 0f
-                            for (i in block.col until end) total += rowDelta[i]
-                            if (total == 0f) continue
-                            for (i in block.col until end) rowDelta[i] = 0f
-                            if (block.ownerRow == p.row && block.col == p.col) continue
-                            val per = total / block.cols
-                            val owner = targetsByRow.getOrPut(block.ownerRow) {
-                                FloatArray(NEVIS_QS_COLUMNS)
+                    }
+                    // ★ 1×2 等跨行磁贴是一个整体矩形：所有覆盖行的扩张量必须完全相同，
+                    //   取各行实际可吸收量的最小值并等比缩放，否则上/下半部分宽度撕裂，
+                    //   表现为右下角磁贴按压动画方向异常。等比缩放保持每行总宽守恒。
+                    val uniform = (p.row until lastRow).minOf { r ->
+                        maxOf(0f, clickGrowth(rawByRow[r] ?: FloatArray(NEVIS_QS_COLUMNS)))
+                    }
+                    if (uniform > 0f) {
+                        for (r in p.row until lastRow) {
+                            val d = rawByRow[r] ?: continue
+                            val s = clickGrowth(d)
+                            if (s > uniform) {
+                                val k = uniform / s
+                                for (i in d.indices) d[i] *= k
                             }
-                            for (i in block.col until end) owner[i] += per
                         }
-                        add(r, rowDelta)
                     }
-                    for ((r, targets) in targetsByRow) {
-                        if (targets.any { it != 0f }) pressForRow(r).applyTargets(targets)
+                    // 逐行把列宽变化换算成每个磁贴块的 (dw, dx)，按 spec 汇总：
+                    // 跨行磁贴以起始行目标为准，确保整块刚性一致。
+                    val targets = HashMap<String, Pair<Float, Float>>()
+                    for (r in p.row until lastRow) {
+                        val rowDelta = rawByRow[r] ?: continue
+                        var shift = 0f
+                        for (block in rowBlocks[r].orEmpty()) {
+                            val end = (block.col + block.cols).coerceAtMost(NEVIS_QS_COLUMNS)
+                            var dw = 0f
+                            for (i in block.col until end) dw += rowDelta[i]
+                            // 固定锚定的图形层：左边缘不动，宽度按 dw 缩放，dx 为本行左侧累计
+                            if (!targets.containsKey(block.spec)) targets[block.spec] = dw to shift
+                            shift += dw
+                        }
                     }
+                    // 未参与按压的行不在 targets 中，弹簧保持静止（无挤压、无位移）
+                    pressCoordinator.applyTargets(targets)
                 }
                 Box(
                     modifier = Modifier
@@ -2133,8 +2087,8 @@ fun QSStylePanel(
                                     if (tileRects[spec] != r) tileRects[spec] = r
                                 }
                             } else Modifier
-                            // 按压实例按行隔离：磁贴外观由其起始行驱动，跨行联动由协调器分发
-                            val press = if (pressEnabled) pressForRow(p.row) else null
+                            // 按压形变按磁贴块独立持有，跨行磁贴上下共用同一实例
+                            val press = if (pressEnabled) motionFor(p.entry.spec, p.entry.cols) else null
                             Box(
                                 baseLayout
                                     .zIndex(if (isSelected) 60f else (gridRowCount - p.row).toFloat())
@@ -2188,8 +2142,7 @@ fun QSStylePanel(
                                         rows = entry.rows,
                                         cols = entry.cols,
                                         selected = isSelected,
-                                        pressRow = press,
-                                        pressCol = p.col,
+                                        pressMotion = press,
                                         cornerInactivePercent = cornerInactivePercent,
                                         cornerActivePercent = cornerActivePercent,
                                         onBounds = if (editing || useRevealLayers) null else onTileBounds?.let { cb -> { r -> cb(spec, r) } },
@@ -2853,18 +2806,23 @@ private class AmalorSpatialSpring(initial: Float) {
     }
 }
 
-/** 行内磁贴块：起始列、跨列数、所属起始行、是否可随按压形变（跨行延伸块/内置卡为固定占位）。 */
+/** 行内磁贴块：起始列、跨列数、所属起始行、磁贴 spec、是否由本行直接形变、是否可吸收邻居挤压。
+ *  跨行延伸块 deformable=false（由起始行统一驱动），但 absorbable=true（可随邻居按压同步挤压）。 */
 private data class PressBlock(
     val col: Int,
     val cols: Int,
     val ownerRow: Int,
+    val spec: String,
     val deformable: Boolean,
+    val absorbable: Boolean = deformable,
 )
 
 /** 与 Amalor QsClickMotionRules.deltas 同口径，扩张幅度整体加大 1/2；
  *  [rowBlocks] 覆盖本行全部 4 列，扩张量按被点击磁贴的跨列均摊到各列，
  *  再从同行左右紧邻磁贴的跨度等量吸收，整行总宽守恒；固定占位块容量为 0，
- *  阻断左右邻居跨过它相互挤压。 */
+ *  阻断左右邻居跨过它相互挤压。
+ *  ★ 两侧容量可不对称：一侧为固定占位块（容量 0）时扩张量全部由另一侧吸收，
+ *    被点击块向可变形侧扩张、贴住固定块的一侧边缘不动，既不会重叠也不会整块不动画。 */
 private fun connectedPressDeltas(
     col: Int,
     cols: Int,
@@ -2878,7 +2836,7 @@ private fun connectedPressDeltas(
     val tileWidth = { span: Int -> span * cellPx + (span - 1).coerceAtLeast(0) * spacingPx }
     val clickedWidth = tileWidth(cols)
     if (cellPx <= 0f || clickedWidth <= 0f || density <= 0f) return result
-    fun capacity(block: PressBlock) = if (!block.deformable) {
+    fun capacity(block: PressBlock) = if (!block.absorbable) {
         0f
     } else minOf(24f * density, tileWidth(block.cols) * 0.225f)
     fun distribute(start: Int, span: Int, total: Float) {
@@ -2890,42 +2848,82 @@ private fun connectedPressDeltas(
     val next = rowBlocks.firstOrNull { it.col >= col + cols }
     val capPrev = prev?.let { capacity(it) } ?: 0f
     val capNext = next?.let { capacity(it) } ?: 0f
-    when {
-        prev != null && next != null -> {
-            val half = minOf(growth / 2f, capPrev, capNext)
-            distribute(col, cols, half * 2f)
-            distribute(prev.col, prev.cols, -half)
-            distribute(next.col, next.cols, -half)
-        }
-        next != null -> {
-            val share = minOf(growth, capNext)
-            distribute(col, cols, share)
-            distribute(next.col, next.cols, -share)
-        }
-        prev != null -> {
-            val share = minOf(growth, capPrev)
-            distribute(col, cols, share)
-            distribute(prev.col, prev.cols, -share)
-        }
+    val share = minOf(growth, capPrev + capNext)
+    if (share <= 0f) return result
+    // 各承担一半，受各自容量限制；一侧容量不足（或为固定占位块 0）时
+    // 剩余量全部转给另一侧，保证整行守恒且贴住固定块的边缘不动。
+    var absorbPrev = minOf(share / 2f, capPrev)
+    var absorbNext = minOf(share / 2f, capNext)
+    var remain = share - absorbPrev - absorbNext
+    if (remain > 0f) {
+        val extraPrev = minOf(remain, capPrev - absorbPrev)
+        absorbPrev += extraPrev
+        remain -= extraPrev
+        absorbNext += minOf(remain, capNext - absorbNext)
     }
+    distribute(col, cols, absorbPrev + absorbNext)
+    if (prev != null && absorbPrev > 0f) distribute(prev.col, prev.cols, -absorbPrev)
+    if (next != null && absorbNext > 0f) distribute(next.col, next.cols, -absorbNext)
     return result
 }
 
 /**
- * Amalor QsClickPulse / QsClickMotionRules 的 Compose 移植：按行驱动的连通宽度按压反馈。
- * 每行一个实例，但目标列宽变化由网格按压协调器按「被点击磁贴覆盖的行」统一下发：
- * 跨行磁贴（如 1×2）覆盖的所有行都会同步挤压，未涉及的其他行完全不动；
- * 跨行邻居的形变重定向到其起始行，保证整块磁贴上下边缘一致。
- * 达到 75% 目标后释放回弹，Choreographer 推动弹簧并写 graphicsLayer 状态，零布局、零重组。
+ * 单个磁贴的按压形变：宽度变化 dw 与左边缘位移 dx 各由一条 Amalor 弹簧驱动，
+ * 由 [QsTilePressCoordinator] 统一推进，只写 mutableFloatStateOf 供 graphicsLayer 读取，
+ * 零布局、零重组。磁贴跨行时所有覆盖行共用同一实例，天然上下严丝合缝。
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private class QsTilePressRow(private val density: Float) {
-    private val columns = NEVIS_QS_COLUMNS
-    private val scaleStates = Array(columns) { mutableFloatStateOf(1f) }
-    private val shiftStates = Array(columns) { mutableFloatStateOf(0f) }
+private class TilePressMotion(
+    private val tileWidth: Float,
+    private val cellPx: Float,
+) {
+    val scale = mutableFloatStateOf(1f)
+    val shift = mutableFloatStateOf(0f)
     val running = mutableStateOf(false)
-    private val springs = Array(columns) { AmalorSpatialSpring(0f) }
-    private val deltas = FloatArray(columns)
+    private val dwSpring = AmalorSpatialSpring(0f)
+    private val dxSpring = AmalorSpatialSpring(0f)
+
+    fun retarget(dwTarget: Float, dxTarget: Float, now: Long, durationScale: Float) {
+        dwSpring.retarget(dwTarget, now, durationScale)
+        dxSpring.retarget(dxTarget, now, durationScale)
+    }
+
+    /** 采样弹簧并写 State，返回是否仍在运行。 */
+    fun sample(now: Long): Boolean {
+        dwSpring.sample(now)
+        dxSpring.sample(now)
+        var v = dwSpring.value
+        if (!v.isFinite()) { reset(); return false }
+        val limit = if (cellPx > 0f && v != 0f) cellPx * 0.375f / abs(v) else 1f
+        if (limit < 1f) v *= limit
+        val dx = dxSpring.value
+        if (!dx.isFinite()) { reset(); return false }
+        val s = if (tileWidth > 0f) ((tileWidth + v) / tileWidth).coerceIn(0.5f, 1.6f) else 1f
+        if (scale.floatValue != s) scale.floatValue = s
+        if (shift.floatValue != dx) shift.floatValue = dx
+        return dwSpring.isRunning || dxSpring.isRunning
+    }
+
+    fun peak(): Float = maxOf(abs(dwSpring.value), abs(dxSpring.value))
+
+    fun reset() {
+        dwSpring.snapTo(0f)
+        dxSpring.snapTo(0f)
+        if (scale.floatValue != 1f) scale.floatValue = 1f
+        if (shift.floatValue != 0f) shift.floatValue = 0f
+    }
+}
+
+/**
+ * 按磁贴块驱动的按压协调器（取代按行 4 列模型）：
+ * 目标以 spec -> (宽度变化 dw, 左边缘位移 dx) 下发，跨行磁贴作为单一节点整块形变；
+ * 未参与本次按压的行完全静止（无挤压、无位移），跨行邻居收缩后与上方行右邻居之间
+ * 留出弹性缝隙，符合「只按下方一格」的物理反馈。
+ * 整个网格共用一个 Choreographer 帧回调，达到 75% 目标后释放回弹，零布局、零重组。
+ */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+private class QsTilePressCoordinator {
+    private val motions = HashMap<String, TilePressMotion>()
     private var cellPx = 0f
     private var spacingPx = 0f
     private var pulseTarget = 0f
@@ -2939,81 +2937,65 @@ private class QsTilePressRow(private val density: Float) {
     }
 
     fun setGeometry(cellPx: Float, spacingPx: Float) {
+        if (this.cellPx == cellPx && this.spacingPx == spacingPx) return
         this.cellPx = cellPx
         this.spacingPx = spacingPx
     }
 
-    private fun tileWidth(cols: Int): Float =
+    fun tileWidth(cols: Int): Float =
         cols * cellPx + (cols - 1).coerceAtLeast(0) * spacingPx
 
-    /** 磁贴整体横向缩放：按它跨过的所有列的宽度变化之和计算，与行数无关。 */
-    fun scaleAt(col: Int, cols: Int): Float {
-        val tileW = tileWidth(cols)
-        if (tileW <= 0f || col !in 0 until columns) return 1f
-        var d = 0f
-        for (i in col until (col + cols).coerceAtMost(columns)) {
-            d += (scaleStates[i].floatValue - 1f) * cellPx
-        }
-        return ((tileW + d) / tileW).coerceIn(0.5f, 1.6f)
-    }
+    fun motionFor(spec: String, cols: Int): TilePressMotion =
+        motions.getOrPut(spec) { TilePressMotion(tileWidth(cols), cellPx) }
 
-    fun shiftAt(col: Int): Float = shiftStates[col.coerceIn(0, columns - 1)].floatValue
-
-    /** 直接应用本行各列的目标宽度变化（px），由网格按压协调器计算并分发。 */
-    fun applyTargets(targets: FloatArray) {
+    /** 目标为 spec -> (宽度变化 dw, 左边缘位移 dx)，单位 px。 */
+    fun applyTargets(targets: Map<String, Pair<Float, Float>>) {
         if (!ValueAnimator.areAnimatorsEnabled() || cellPx <= 0f ||
-            targets.size != columns || targets.none { it != 0f }
+            targets.isEmpty() || targets.values.none { it.first != 0f || it.second != 0f }
         ) {
             reset()
             return
         }
         val now = System.nanoTime()
-        sampleValues(now)
-        pulseTarget = targets.maxOf { abs(it) }
+        pulseTarget = targets.values.maxOf { maxOf(abs(it.first), abs(it.second)) }
         durationScale = ValueAnimator.getDurationScale()
         releasing = false
-        for (i in springs.indices) springs[i].retarget(targets[i], now, durationScale)
-        running.value = true
+        // 上一次按压仍在回弹的磁贴一并归零，避免连续点击时形变叠加
+        for (m in motions.values) {
+            m.sample(now)
+            m.retarget(0f, 0f, now, durationScale)
+        }
+        for ((spec, target) in targets) {
+            val m = motions[spec] ?: continue
+            m.retarget(target.first, target.second, now, durationScale)
+            m.running.value = true
+        }
         schedule()
-    }
-
-    private fun peakRatio(): Float {
-        if (pulseTarget <= 0f) return 1f
-        var peak = 0f
-        for (s in springs) peak = maxOf(peak, abs(s.value))
-        return peak / pulseTarget
     }
 
     private fun sample(now: Long) {
-        sampleValues(now)
-        if (!releasing && (peakRatio() >= 0.75f || springs.none { it.isRunning })) {
-            releasing = true
-            for (spring in springs) spring.retarget(0f, now, durationScale)
+        var anyRunning = false
+        var peak = 0f
+        for (m in motions.values) {
+            if (!m.running.value) continue
+            if (m.sample(now)) anyRunning = true
+            peak = maxOf(peak, m.peak())
         }
-        if (releasing && springs.none { it.isRunning }) { reset(); return }
-        var shift = 0f
-        for (i in 0 until columns) {
-            scaleStates[i].floatValue = if (cellPx > 0f) (cellPx + deltas[i]) / cellPx else 1f
-            shiftStates[i].floatValue = shift
-            shift += deltas[i]
+        if (!releasing && (peak >= pulseTarget * 0.75f || !anyRunning)) {
+            releasing = true
+            for (m in motions.values) {
+                if (m.running.value) m.retarget(0f, 0f, now, durationScale)
+            }
+        }
+        if (releasing && !anyRunning) {
+            reset()
+            return
         }
         schedule()
     }
 
-    private fun sampleValues(now: Long) {
-        var limit = 1f
-        for (i in springs.indices) {
-            springs[i].sample(now)
-            val v = springs[i].value
-            if (!v.isFinite()) { reset(); return }
-            deltas[i] = v
-            if (v != 0f && cellPx > 0f) limit = minOf(limit, cellPx * 0.375f / abs(v))
-        }
-        if (limit < 1f) for (i in deltas.indices) deltas[i] *= limit
-    }
-
     private fun schedule() {
-        if (!pending && running.value) {
+        if (!pending && motions.values.any { it.running.value }) {
             pending = true
             choreographer.postFrameCallback(frame)
         }
@@ -3022,22 +3004,19 @@ private class QsTilePressRow(private val density: Float) {
     private fun reset() {
         if (pending) choreographer.removeFrameCallback(frame)
         pending = false
-        for (spring in springs) spring.snapTo(0f)
-        deltas.fill(0f)
-        for (i in 0 until columns) {
-            scaleStates[i].floatValue = 1f
-            shiftStates[i].floatValue = 0f
+        for (m in motions.values) {
+            m.reset()
+            m.running.value = false
         }
         pulseTarget = 0f
         releasing = true
-        running.value = false
     }
 
     fun dispose() = reset()
 }
 
 /**
- * M3E 三键控制条：与 QS 磁贴 [QsTilePressRow] 同口径的 Amalor 连通宽度按压/脉冲。
+ * M3E 三键控制条：与 QS 磁贴 [QsTilePressCoordinator] 同口径的 Amalor 连通宽度按压/脉冲。
  * 点击时本键扩张 22.5%，仅左右**紧邻**按钮按 min(24dp, 22.5%宽) 容量等量吸收，
  * 整行总宽恒定；不波及非相邻按钮。长按保持扩张与圆角状态，快速单击也会走完
  * 脉冲到峰值（75% 目标归一化到 1.0）后再弹簧回弹。
@@ -3105,7 +3084,7 @@ private class QsMediaPressBar(private val count: Int, private val density: Float
         for (spring in springs) spring.retarget(0f, now, durationScale)
     }
 
-    /** 与 QsTilePressRow.connectedDeltas 同口径：只从紧邻左右按钮吸收扩张，总宽守恒。 */
+    /** 与 QS 磁贴 connectedPressDeltas 同口径：只从紧邻左右按钮吸收扩张，总宽守恒。 */
     private fun connectedDeltas(clicked: Int): FloatArray {
         val result = FloatArray(count)
         val clickedW = widths[clicked]
@@ -3304,9 +3283,8 @@ private fun NevisQsTile(
     cols: Int = 1,
     /** 编辑态尺寸调整待命：边框高亮提示可拖动右下角手柄伸长。 */
     selected: Boolean = false,
-    /** Amalor 按行连通宽度按压控制器与起始列号；null 表示关闭按压效果。 */
-    pressRow: QsTilePressRow? = null,
-    pressCol: Int = 0,
+    /** Amalor 按磁贴块按压形变控制器；null 表示关闭按压效果。 */
+    pressMotion: TilePressMotion? = null,
     /** 未启用 / 启用态圆角百分比（0~100，相对磁贴半边长，G2 连续圆角）。 */
     cornerInactivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
     cornerActivePercent: Int = NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
@@ -3380,28 +3358,32 @@ private fun NevisQsTile(
         }
     }
 
-    // 按压脉冲仅在运行期间挂 graphicsLayer；静止态零额外合成层。
-    // 逐帧只改 scaleX / translationX 状态，不触发组合重组。
-    val pressing by remember(pressRow) {
-        derivedStateOf { pressRow?.running?.value == true }
-    }
-    val tileMotion = if (pressRow != null && pressing) {
+    // ★ 按压 layer 常驻、running 只在 graphicsLayer lambda 内读：
+    //   原先 derivedStateOf 在组合层订阅 running，按压起止会让整网格磁贴全量重组
+    //   （Modifier 节点增删 + 图标/文字子树重建），是挤压动画卡顿的直接原因。
+    //   同时 disabled alpha 必须与按压 transform 合进同一个 graphicsLayer：
+    //   互斥 if/else 分支会在按压期间丢掉 alpha=0.45f，表现为不可点击磁贴
+    //   动画中「变成未开启状态」、动画结束才恢复。
+    val tileMotion = if (pressMotion != null && !dragging) {
         Modifier.graphicsLayer {
             transformOrigin = TransformOrigin(0f, 0.5f)
-            scaleX = pressRow.scaleAt(pressCol, cols)
-            translationX = pressRow.shiftAt(pressCol)
+            scaleX = pressMotion.scale.floatValue
+            translationX = pressMotion.shift.floatValue
+            if (data.disabled) alpha = 0.45f
         }
     } else if (dragging) {
         // 放大与跟手由外层 dragMotion 统一驱动，此处不重复缩放
-        Modifier
+        if (data.disabled) Modifier.graphicsLayer { alpha = 0.45f } else Modifier
     } else if (data.disabled) {
         Modifier.graphicsLayer { alpha = 0.45f }
     } else Modifier
-    // Amalor 图标反向缩放：保持图标像素不被按压的横向变形拉伸
-    val iconPressModifier = if (pressRow != null && pressing) {
+    // Amalor 图标反向缩放：保持图标像素不被按压的横向变形拉伸（同样零重组）
+    val iconPressModifier = if (pressMotion != null) {
         Modifier.graphicsLayer {
-            transformOrigin = TransformOrigin.Center
-            scaleX = 1f / pressRow.scaleAt(pressCol, cols).coerceAtLeast(0.1f)
+            if (pressMotion.running.value) {
+                transformOrigin = TransformOrigin.Center
+                scaleX = 1f / pressMotion.scale.floatValue.coerceAtLeast(0.1f)
+            }
         }
     } else Modifier
     // 多尺寸排版口径（长×宽 = 行×列）：
@@ -3421,9 +3403,9 @@ private fun NevisQsTile(
     val labelModifier = Modifier.graphicsLayer {
         colorFilter = ColorFilter.tint(lerpColor(iconTint, activeFg, progress.value))
         // 与图标同口径反向缩放：非 1×1 磁贴启用连通宽度挤压后，文字像素不被横向拉伸
-        if (pressRow != null && pressing) {
+        if (pressMotion != null && pressMotion.running.value) {
             transformOrigin = TransformOrigin.Center
-            scaleX = 1f / pressRow.scaleAt(pressCol, cols).coerceAtLeast(0.1f)
+            scaleX = 1f / pressMotion.scale.floatValue.coerceAtLeast(0.1f)
         }
     }
     BoxWithConstraints(
@@ -3846,8 +3828,76 @@ private fun QSStyleDualSliderCard(
 }
 
 /**
+ * 音量 / 亮度图标「位移叠加」缓出引擎。
+ *
+ * 图标最终位置 = baseY(value) + offset。value 每次变化只把 -Δbase 累加进 offset
+ * （保证当前帧图标位置连续、不跳变），绝不按实时落点重启终点动画；单一 Choreographer
+ * 帧循环让 offset 指数衰减到 0，天然「从快到慢」。连续拖拽与按键调节共用同一叠加，
+ * 零重组、零动画打断：拖拽时衰减极快（tau≈30ms，约 2 帧跟手余量），
+ * 外部按键时较慢（tau≈180ms，明显的从快到慢缓出）。
+ */
+private class SliderIconEase(private val write: (Float) -> Unit) {
+    private var offset = 0f
+    private var lastBase = Float.NaN
+    private var lastFrame = 0L
+    private var tauMs = 180f
+    private var pending = false
+    private val choreographer = Choreographer.getInstance()
+    private val frame = Choreographer.FrameCallback { now ->
+        pending = false
+        val dt = if (lastFrame == 0L) 16.7f else ((now - lastFrame) / 1_000_000f).coerceIn(0f, 50f)
+        lastFrame = now
+        offset *= kotlin.math.exp(-dt / tauMs)
+        if (kotlin.math.abs(offset) < 0.08f) {
+            offset = 0f
+            write(0f)
+            return@FrameCallback
+        }
+        write(offset)
+        schedule()
+    }
+
+    /** 绘制阶段直接读取的当前偏移；绝不在 draw 中写 Compose State，避免双重重绘。 */
+    fun offsetNow(): Float = offset
+
+    fun onBase(base: Float, dragging: Boolean) {
+        tauMs = if (dragging) 30f else 180f
+        if (lastBase.isNaN()) {
+            lastBase = base
+            return
+        }
+        val delta = base - lastBase
+        lastBase = base
+        if (delta == 0f) return
+        offset = (offset - delta).coerceIn(-260f, 260f)
+        // 数值变化本身已使 Canvas 失效，这里只改普通字段并排帧；
+        // 唯一 State 写入在帧回调的衰减里，每帧最多一次重绘触发。
+        lastFrame = 0L
+        schedule()
+    }
+
+    fun onPressChanged(pressed: Boolean) {
+        tauMs = if (pressed) 30f else 180f
+        lastFrame = 0L
+    }
+
+    private fun schedule() {
+        if (!pending) {
+            pending = true
+            choreographer.postFrameCallback(frame)
+        }
+    }
+
+    fun dispose() {
+        if (pending) choreographer.removeFrameCallback(frame)
+        pending = false
+        offset = 0f
+    }
+}
+
+/**
  * Amalor MD3E 竖条：分段圆角轨道 + 按下时只收窄手柄，从下往上增长。
- * 数值在 Canvas 绘制阶段读取 [valueState]，拖动仅重绘 Canvas，不触发重组。
+ * 数值与图标位移全部在 Canvas 绘制阶段读取 [valueState] / 缓出偏移，拖动零重组。
  */
 @Composable
 private fun AmalorVerticalSlider(
@@ -3869,10 +3919,20 @@ private fun AmalorVerticalSlider(
         android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     }
     var pressed by remember { mutableStateOf(false) }
+    val thumbInsetPx = 2f * density
+    val restingOffset = 28f * density
+    val clearance = 24f * density
     // 用 rememberUpdatedState 而非把 onChange 作为 pointerInput key：
     // 父级重组重建 lambda 时不会重启正在进行的拖拽，避免「拖滑块有时没反应」。
     val currentOnChange by rememberUpdatedState(onChange)
     val currentValueState = rememberUpdatedState(valueState)
+    // ★ 位移叠加：基础位移在绘制阶段按原生 QsSliderRules.iconY 即时计算，
+    //   缓出偏移由单一 SliderIconEase 帧循环增量累加并指数衰减（从快到慢）。
+    //   组合层绝不读 valueState.value，拖拽每帧只重绘 Canvas，零重组、零动画重启。
+    // 仅作为帧回调衰减时的重绘触发器，绘制阶段读普通字段 offsetNow()，不在 draw 中写 State
+    val easeOffset = remember { mutableFloatStateOf(0f) }
+    val iconEase = remember { SliderIconEase { easeOffset.floatValue = it } }
+    DisposableEffect(iconEase) { onDispose { iconEase.dispose() } }
     val segmentPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     // 绘制阶段复用 Path / RectF / radii：拖动时每帧只做 reset+set，零对象分配
     val segmentPath = remember { android.graphics.Path() }
@@ -3934,6 +3994,7 @@ private fun AmalorVerticalSlider(
                                     dragging = false
                                     sawMove = false
                                     pressed = true
+                                    iconEase.onPressChanged(true)
                                     change.consume()
                                 }
                                 PointerEventType.Move -> {
@@ -3953,6 +4014,7 @@ private fun AmalorVerticalSlider(
                                         updateFromDelta(change.position.y)
                                     }
                                     pressed = false
+                                    iconEase.onPressChanged(false)
                                     dragging = false
                                     sawMove = false
                                     change.consume()
@@ -3961,6 +4023,7 @@ private fun AmalorVerticalSlider(
                                     // 取消事件：复位按下态，但保持协程存活等待下一次 DOWN
                                     if (!change.pressed) {
                                         pressed = false
+                                        iconEase.onPressChanged(false)
                                         dragging = false
                                         sawMove = false
                                     }
@@ -3978,11 +4041,11 @@ private fun AmalorVerticalSlider(
             val handleW = (w * 0.9375f).coerceAtLeast(trackW)
             // 与基础 QS 磁贴 RoundedCornerShape(20.dp) 同圆角
             val corner = 20f * unit
-            val thumbInset = 2f * unit
             val cx = w / 2f
-            val v = valueState.value.coerceIn(0f, 1f)
+            // 数值在 Canvas 绘制阶段读取 valueState，拖动仅重绘 Canvas，不触发重组
+            val v = currentValueState.value.value.coerceIn(0f, 1f)
             // QsSliderRules.thumbY
-            val centerY = bottom - thumbInset - (bottom - top - 2f * thumbInset).coerceAtLeast(1f) * v
+            val centerY = bottom - thumbInsetPx - (bottom - top - 2f * thumbInsetPx).coerceAtLeast(1f) * v
             val halfHandle = (if (pressed) 1f else 2f) * unit
             val gap = 6f * unit
             fun segment(y0: Float, y1: Float, rTop: Float, rBottom: Float, color: Color) {
@@ -4011,10 +4074,18 @@ private fun AmalorVerticalSlider(
                 size = Size(handleW, halfHandle * 2f),
                 cornerRadius = CornerRadius(halfHandle),
             )
-            // QsSliderRules.iconY：图标默认停在轨道底部上方 28dp，手柄接近时上移避让
-            val resting = bottom - 28f * unit
-            val clearance = 24f * unit
-            val iconY = if (resting - centerY >= clearance) resting else minOf(resting, centerY - clearance)
+            // 位移叠加：baseY（原生 QsSliderRules.iconY 即时基础位移）+
+            // easeOffset（增量累加、指数衰减的从快到慢缓出偏移），拖拽与按键共用、零重组
+            val iconCenterY = centerY
+            val iconResting = bottom - restingOffset
+            // 与修改前 QsSliderRules.iconY 逐字等价，绝不能简化成 maxOf/minOf
+            val iconBaseY = if (iconResting - iconCenterY >= clearance) {
+                iconResting
+            } else {
+                minOf(iconResting, iconCenterY - clearance)
+            }
+            iconEase.onBase(iconBaseY, pressed)
+            val iconY = iconBaseY + iconEase.offsetNow()
             val iconData = if (isBrightness) {
                 SliderIconPaths.BRIGHTNESS
             } else {
@@ -4227,14 +4298,17 @@ private fun QSStyleMediaSlot(
     // 「未在播放」态：整卡使用与普通 QS 磁贴未激活态完全一致的纯色莫奈色，
     // 不叠加封面渐变、alpha 渐隐与文字背衬色块。
     val idle = media == null
+    // 播放无封面曲目时同样回落普通 QS 磁贴背景，不放封面渐变占位与文字背衬色块
+    val noCover = media?.albumArt == null
+    val plain = idle || noCover
     val tileBg = colors?.sliderTrack ?: pc!!.secondary
     // 切歌时莫奈配色渐变，与封面交叉淡入淡出同步
     val palette = animatedMediaPalette(media?.palette)
-    // 封面莫奈取色：浅/深背景与前景反色；无封面时回退到全局莫奈配色
-    val cardBg = if (idle) tileBg else (palette?.background ?: colors?.secondary ?: pc!!.secondary)
+    // 封面莫奈取色：浅/深背景与前景反色；未在播放 / 无封面时回退普通磁贴背景
+    val cardBg = if (plain) tileBg else (palette?.background ?: colors?.secondary ?: pc!!.secondary)
     val accent = colors?.primary ?: pc!!.primary
     val onAccent = colors?.onPrimary ?: pc!!.onPrimary
-    val fg = if (idle) (colors?.iconTint ?: pc!!.iconTint)
+    val fg = if (plain) (colors?.iconTint ?: pc!!.iconTint)
     else (palette?.foreground ?: colors?.iconTint ?: pc!!.iconTint)
     val textBackdrop = palette?.background?.copy(alpha = 1f)
         ?: colors?.secondary?.copy(alpha = 1f)
@@ -4284,14 +4358,13 @@ private fun QSStyleMediaSlot(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .aspectRatio(1f)
-                .let { if (idle) it else it.mediaCoverFade() },
+                .let { if (plain) it else it.mediaCoverFade() },
         ) {
             MediaCoverImage(
                 art = media?.albumArt,
             ) {
-                // 未在播放时整卡纯色莫奈背景，不放居中播放装饰图标；
-                // 有媒体但暂无封面时仅保留柔和渐变占位，同样不画装饰图标。
-                if (!idle) {
+                // 未在播放或播放无封面曲目时整卡纯色莫奈背景，不放封面渐变占位与装饰图标。
+                if (!plain) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -4318,7 +4391,7 @@ private fun QSStyleMediaSlot(
         ) {
             MediaTextBackdrop(
                 color = textBackdrop,
-                enabled = !idle,
+                enabled = !plain,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
@@ -4416,14 +4489,11 @@ fun QSStyleMediaDetailOverlay(
         // 收起动画落定后显式归零，确保状态栏/磁贴透明度与触摸门控必然还原
         if (!open.value) onProgress(0f)
     }
-    val raw = progress.value
-    if (raw <= 0.001f) return
-    // 骨架照搬 QsTileDetailCardHooks.applyTransform：展开允许轻微过冲，收起 clamp 防翻转；
-    // 卡片前段淡入、内容后段 fade-through；不画 50% 黑压暗 scrim。
-    val safe = raw.coerceIn(0f, 1f)
-    val geomU = if (open.value) raw else safe
-    val cardAlpha = ((safe - 0.08f) / 0.42f).coerceIn(0f, 1f)
-    val contentAlpha = ((safe - 0.42f) / 0.58f).coerceIn(0f, 1f)
+    // ★ 只在「是否可见」布尔翻转时重组（整个展开/收起期间两次），
+    //   绝不在组合层逐帧读 progress.value —— 否则详情浮层连同封面、文字、
+    //   拖拽条、三键控制每帧全量重组，拖拽时表现为明显掉帧。
+    val shown by remember { derivedStateOf { progress.value > 0.001f } }
+    if (!shown) return
     val density = LocalDensity.current
     val dismissInteraction = remember { MutableInteractionSource() }
     val media = mediaState.value
@@ -4437,12 +4507,18 @@ fun QSStyleMediaDetailOverlay(
     val cardFg = palette?.foreground ?: colors.iconTint
     val textBackdrop = palette?.background?.copy(alpha = 1f)
         ?: colors.sliderTrack
+    // 骨架照搬 QsTileDetailCardHooks.applyTransform：展开允许轻微过冲，收起 clamp 防翻转；
+    // 卡片前段淡入、内容后段 fade-through；不画 50% 黑压暗 scrim。
+    // 所有进度读取均下推到 graphicsLayer / 点击回调，展开与收起全程零逐帧重组。
+    fun safeProgress(): Float = progress.value.coerceIn(0f, 1f)
+    fun cardAlpha(): Float = ((safeProgress() - 0.08f) / 0.42f).coerceIn(0f, 1f)
+    fun contentAlpha(): Float = ((safeProgress() - 0.42f) / 0.58f).coerceIn(0f, 1f)
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
                 enabled = true,
-                onClick = { if (safe > 0.5f) onDismiss() },
+                onClick = { if (progress.value > 0.5f) onDismiss() },
                 indication = null,
                 interactionSource = dismissInteraction,
             ),
@@ -4471,7 +4547,6 @@ fun QSStyleMediaDetailOverlay(
             // 自绘锚点圆角 20dp，起点按 min(r, min(w,h)/2) 与磁贴对齐，终点 20dp
             val radius = 20.dp.toPx()
             val startRadius = minOf(radius, minOf(from.width, from.height) / 2f)
-            val cardShape = RoundedCornerShape(lerpF(startRadius, radius, safe) / density.density)
             // 全景封面：卡片等宽正方形，顶部/左右贴满卡片边缘，居中裁切；
             // 控件叠在封面之上，封面下缘用大区间柔和 alpha 渐变淡出，保留卡片半透明底色
             val coverHeight = cardW
@@ -4480,14 +4555,19 @@ fun QSStyleMediaDetailOverlay(
                     .offset { IntOffset(target.left.roundToInt(), target.top.roundToInt()) }
                     .size(cardW.toDp(), cardH.toDp())
                     .graphicsLayer {
+                        val raw = progress.value
+                        val safe = raw.coerceIn(0f, 1f)
+                        val geomU = if (open.value) raw else safe
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = lerpF(sx0, 1f, geomU)
                         scaleY = lerpF(sy0, 1f, geomU)
                         translationX = lerpF(tx0, 0f, geomU)
                         translationY = lerpF(ty0, 0f, geomU)
-                        alpha = cardAlpha
+                        alpha = cardAlpha()
+                        // 圆角裁剪随进度连续变化：放在 graphicsLayer 内，只更新 RenderNode clip，零重组
+                        shape = RoundedCornerShape(lerpF(startRadius, radius, safe) / density.density)
+                        clip = true
                     }
-                    .clip(cardShape)
                     // 纯 flat 莫奈取色圆角填充，随封面亮暗切换浅/深；无压暗 scrim
                     .background(monetBg)
                     // 卡片自身吃掉点击，避免点封面/歌名等空白处误触发背景的 dismiss
@@ -4523,7 +4603,7 @@ fun QSStyleMediaDetailOverlay(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .offset(y = 12.dp)
-                        .graphicsLayer { alpha = contentAlpha }
+                        .graphicsLayer { alpha = contentAlpha() }
                         .fillMaxWidth()
                         .padding(horizontal = 28.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -4594,19 +4674,24 @@ fun QSStyleMediaDetailOverlay(
                             }
                         }
                     }
-                    // M3E 拖拽进度条（左上当前进度 / 右上总时长 + 分段轨道 + 竖条 handle + 播放波浪）
-                    QSStyleM3eSeekBar(
-                        fraction = if (playback.durationMs > 0L) {
-                            (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f,
-                        durationMs = playback.durationMs,
-                        playing = media?.playing == true,
-                        accent = fg,
-                        track = fg.copy(alpha = 0.28f),
-                        timeColor = fg.copy(alpha = 0.72f),
-                        timeStyle = labelStyle,
-                        onSeek = { f -> onAction("seek:${(f * playback.durationMs).toLong()}") },
-                    )
+                    // 未在播放时隐藏歌曲进度条与左右进度时间显示
+                    if (!idle) {
+                        // M3E 拖拽进度条（左上当前进度 / 右上总时长 + 分段轨道 + 竖条 handle + 播放波浪）
+                        QSStyleM3eSeekBar(
+                            fraction = if (playback.durationMs > 0L) {
+                                (playback.positionMs.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+                            } else 0f,
+                            durationMs = playback.durationMs,
+                            playing = media.playing,
+                            accent = fg,
+                            track = fg.copy(alpha = 0.28f),
+                            timeColor = fg.copy(alpha = 0.72f),
+                            timeStyle = labelStyle,
+                            // 曲目切换标识：变化时立即对齐新曲目进度，不走上一首的跟随动画
+                            trackKey = "${media.title}\u0000${media.artist}\u0000${mediaArtFingerprint(media.albumArt)}",
+                            onSeek = { f -> onAction("seek:${(f * playback.durationMs).toLong()}") },
+                        )
+                    }
                     // M3E 三键控制：QS 磁贴同款左右连通挤压 + G2 连续圆角保持
                     QSStyleM3eMediaControls(
                         playing = media?.playing == true,
@@ -4641,6 +4726,8 @@ private fun QSStyleM3eSeekBar(
     /** 详情卡片传入 ×1.5 时间文字样式；2×2 磁贴沿用默认小号样式。 */
     timeStyle: TextStyle? = null,
     onSeek: (Float) -> Unit,
+    /** 曲目标识：变化时拖拽条以 420ms「从快到慢」缓出位移到新曲目进度。 */
+    trackKey: Any? = null,
 ) {
     val animFraction = remember { Animatable(0f) }
     var dragging by remember { mutableStateOf(false) }
@@ -4661,29 +4748,48 @@ private fun QSStyleM3eSeekBar(
     var seekTarget by remember { mutableFloatStateOf(0f) }
     /** 非线性位移进行中：屏蔽逐秒播放位置回写，绝不打断 420ms 缓出。 */
     val seeking = remember { mutableStateOf(false) }
-    LaunchedEffect(fraction, dragging) {
+    // ★ 切歌时新曲目进度与上一首不连续（常从上首 0.7 跳回 0）：
+    //   不能交给 followSpec 的 1000ms 线性跟随（异常缓慢），也不能瞬间 snapTo
+    //   （缺少位移动画）；与点击定位 / 详情展开共用 seekSpec 的 420ms「从快到慢」
+    //   缓出。动画期间 seeking.value=true 屏蔽逐秒播放位置回写，保证曲线完整播完。
+    //   必须放在其余 effect 之前，先清掉残留定位态再启动切歌缓出。
+    LaunchedEffect(trackKey) {
+        dragging = false
+        moved = false
+        seekToken = lastSeekToken
+        seeking.value = true
+        try {
+            animFraction.animateTo(fraction.coerceIn(0f, 1f), seekSpec)
+        } finally {
+            seeking.value = false
+        }
+    }
+    // seeking 纳入 key：420ms 缓出结束后自动恢复逐秒跟随，不依赖下一次 fraction 变化
+    LaunchedEffect(fraction, dragging, seeking.value) {
         if (dragging || seeking.value) return@LaunchedEffect
         // 播放中逐秒推进：线性匀速跟随，不再每秒重启缓出动画造成「追一下、停一下」
         animFraction.animateTo(fraction.coerceIn(0f, 1f), followSpec)
     }
-    // ★ 不把 fraction 放进本 effect 的 key：否则 seek 命令回写 fraction 时会重启并
-    //   提前取消 seekSpec 的非线性缓出，位移退化为线性跟随 / 中途停顿。
-    LaunchedEffect(seekToken, dragging, moved, dragFraction) {
-        if (dragging && moved) {
-            // 手指拖动期间完全跟手，不被后台播放位置回写拉扯
+    // ★ 手指拖动跟手：仅在开始拖动时启动一次 snapshotFlow 收集，全程不因 Move 重启协程；
+    //   旧写法 LaunchedEffect(dragging, moved, dragFraction) 每次 Move 都重启，
+    //   叠加宿主乐观更新 progressState 触发的重组，是拖拽条卡顿的直接来源。
+    //   snapTo 同时打断 Press 时启动的定位缓出，无缝交接给手指。
+    LaunchedEffect(dragging, moved) {
+        if (!dragging || !moved) return@LaunchedEffect
+        snapshotFlow { dragFraction }.collect { animFraction.snapTo(it) }
+    }
+    // ★ 非线性定位只由 seekToken 驱动：抬手（dragging 翻转）与播放位置回写都不
+    //   重启/取消本 effect，确保详情展开与点击定位的 420ms「从快到慢」缓出完整播完；
+    //   否则抬手瞬间缓出被截断，剩余距离被 followSpec 线性接管，曲线就变了。
+    LaunchedEffect(seekToken) {
+        if (seekToken == lastSeekToken) return@LaunchedEffect
+        lastSeekToken = seekToken
+        val target = (if (seekToken == 0L) fraction else seekTarget).coerceIn(0f, 1f)
+        seeking.value = true
+        try {
+            animFraction.animateTo(target, seekSpec)
+        } finally {
             seeking.value = false
-            animFraction.snapTo(dragFraction)
-        } else if (dragging || seekToken != lastSeekToken) {
-            // 详情展开 / 点击定位：由快到慢非线性滑向锁定落点
-            lastSeekToken = seekToken
-            val target = (if (dragging) dragFraction
-                          else if (seekToken == 0L) fraction else seekTarget).coerceIn(0f, 1f)
-            seeking.value = true
-            try {
-                animFraction.animateTo(target, seekSpec)
-            } finally {
-                seeking.value = false
-            }
         }
     }
     LaunchedEffect(pressTarget) {
@@ -4705,11 +4811,17 @@ private fun QSStyleM3eSeekBar(
         animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
         label = "media_seek_wave_phase",
     )
-    // 左侧时间文字跟随手柄的真实动画位置；derivedStateOf 仅在格式化秒数变化时重组
+    // 左侧时间文字跟随手柄的真实动画位置；derivedStateOf 仅在格式化秒数变化时重组，
+    // 拖动时不再每次 Move 都重组时间 Text。
     val shownTime by remember(durationMs) {
-        derivedStateOf { formatMediaTime((animFraction.value * durationMs).toLong()) }
+        derivedStateOf {
+            val f = if (dragging && moved) dragFraction else animFraction.value
+            formatMediaTime((f * durationMs).toLong())
+        }
     }
-    val p = press.value.coerceIn(0f, 1f)
+    // onSeek 在宿主乐观更新播放进度时会随重组更换实例：用 rememberUpdatedState +
+    // pointerInput(Unit) 避免每次重组重建手势协程、打断正在进行的拖动。
+    val onSeekState = rememberUpdatedState(onSeek)
     val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
     val segmentPath = remember { android.graphics.Path() }
     val radii = remember { FloatArray(8) }
@@ -4720,7 +4832,7 @@ private fun QSStyleM3eSeekBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                if (dragging) formatMediaTime((dragFraction * durationMs).toLong()) else shownTime,
+                shownTime,
                 style = timeStyle ?: previewLabelTextStyle(),
                 color = timeColor,
                 maxLines = 1,
@@ -4737,7 +4849,7 @@ private fun QSStyleM3eSeekBar(
         modifier = Modifier
             .fillMaxWidth()
             .height(32.dp)
-            .pointerInput(onSeek) {
+            .pointerInput(Unit) {
                 var lastSeekSent = 0L
                 awaitPointerEventScope {
                     while (true) {
@@ -4756,7 +4868,7 @@ private fun QSStyleM3eSeekBar(
                                 seekTarget = dragFraction
                                 seekToken++
                                 lastSeekSent = android.os.SystemClock.uptimeMillis()
-                                onSeek(dragFraction)
+                                onSeekState.value(dragFraction)
                             }
                             PointerEventType.Move -> if (dragging) {
                                 val move = ev.changes.firstOrNull { it.pressed } ?: continue
@@ -4766,7 +4878,7 @@ private fun QSStyleM3eSeekBar(
                                 val now = android.os.SystemClock.uptimeMillis()
                                 if (now - lastSeekSent >= 90L) {
                                     lastSeekSent = now
-                                    onSeek(dragFraction)
+                                    onSeekState.value(dragFraction)
                                 }
                             }
                             PointerEventType.Release -> if (dragging) {
@@ -4775,7 +4887,7 @@ private fun QSStyleM3eSeekBar(
                                 dragging = false
                                 moved = false
                                 pressTarget = 0f
-                                onSeek(dragFraction)
+                                onSeekState.value(dragFraction)
                             }
                             else -> if (dragging && ev.changes.any { !it.pressed }) {
                                 ev.changes.forEach { it.consume() }
@@ -4792,6 +4904,8 @@ private fun QSStyleM3eSeekBar(
                 val w = size.width
                 val cy = size.height / 2f
                 val halfTrack = 3.dp.toPx()
+                // 按下收窄动画只在 Draw 阶段读 press.value，零重组
+                val p = press.value.coerceIn(0f, 1f)
                 // 竖条手柄加粗到 6dp、加高到 26dp，与 6dp 轨道同宽且按下收窄 38%
                 val sepW = 6.dp.toPx() * (1f - 0.38f * p)
                 val sepR = sepW / 2f
@@ -5616,8 +5730,12 @@ internal fun QSStyleStatusBar(
                                     drawProportionalDrawable(solidProgress, batArgb, aspect = 23 to 12)
                                 }
                                 if (percentMode == NevisConfig.QS_BATTERY_PERCENT_INSIDE) {
-                                    // 正常放电（常态纯白高亮电池）：整段纯黑，不随剩余电量变化；
-                                    // 充电 / 省电 / 系统低电特殊状态：一律纯白。
+                                    // 电池内百分比：浅色模式下状态栏 tint 为深色、电池本体为深色，
+                                    // 文字无论充电 / 省电 / 低电都一律纯白；深色模式下维持原规则
+                                    // （常态白色电池黑字，特殊状态纯白）。仅作用于电池图标内，
+                                    // 电池图标外百分比（QS_BATTERY_PERCENT_OUTSIDE）保持 tint 不变。
+                                    val darkBatteryBody =
+                                        0.299f * tint.red + 0.587f * tint.green + 0.114f * tint.blue < 0.5f
                                     batteryPaint.typeface = batteryTypeface
                                     batteryPaint.textAlign = android.graphics.Paint.Align.CENTER
                                     // 内百分比随大小倍率等比放大，与 12dp*s 高的电池本体匹配
@@ -5634,7 +5752,8 @@ internal fun QSStyleStatusBar(
                                     drawIntoCanvas { c ->
                                         batteryPaint.style = android.graphics.Paint.Style.FILL
                                         batteryPaint.color =
-                                            if (specialState) 0xffffffff.toInt() else 0xff000000.toInt()
+                                            if (darkBatteryBody || specialState) 0xffffffff.toInt()
+                                            else 0xff000000.toInt()
                                         c.nativeCanvas.drawText(pctText, cx, baseline, batteryPaint)
                                     }
                                 }

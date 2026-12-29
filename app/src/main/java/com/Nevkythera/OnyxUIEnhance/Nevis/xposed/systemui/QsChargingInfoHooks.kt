@@ -18,6 +18,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QsFrameCoalescer
 import io.github.libxposed.api.XposedInterface
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
@@ -263,8 +264,13 @@ object QsChargingInfoHooks {
                     // 取不到时按 true 兼容，真正门槛交给展开比例判定。
                     val p1 = (chain.args.getOrNull(0) as? Boolean) ?: true
                     if (self != null) {
-                        runCatching { onFrame(module, self, p1) }
-                            .onFailure { HookLog.w(module, TAG, "event=qs_charge_frame result=fail err=$it") }
+                        // 统一合帧：updateDismissAllVisibility 在面板展开期间由
+                        // updateNotificationTranslucency 逐帧触发，与其余 QS 面板 hook
+                        // 共用一帧回调，避免同帧重复反射 / 配置读取。
+                        QsFrameCoalescer.post("qs_charging_info_frame") {
+                            runCatching { onFrame(module, self, p1) }
+                                .onFailure { HookLog.w(module, TAG, "event=qs_charge_frame result=fail err=$it") }
+                        }
                     }
                     null
                 }

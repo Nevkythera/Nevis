@@ -18,7 +18,6 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ScopeTarget
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.FeatureSubPage
-import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.FixEntry
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.OptionWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SliderWidget
@@ -102,6 +101,15 @@ fun QuickSettingsScreen(config: ConfigStore, highlightKey: String? = null, onBac
                             onCheckedChange = config::setStatusbarChargingInfo,
                         )
                     }
+                    entry(NevisConfig.KEY_DISABLE_QS_BOUNCE) {
+                        SwitchWidget(
+                            title = stringResource(R.string.disable_qs_bounce),
+                            description = stringResource(R.string.disable_qs_bounce_desc),
+                            reserveIconSpace = false,
+                            checked = config.disableQsBounce.value,
+                            onCheckedChange = config::setDisableQsBounce,
+                        )
+                    }
                 }
             },
             leadingCardAsGroup = true,
@@ -124,22 +132,6 @@ fun QuickSettingsScreen(config: ConfigStore, highlightKey: String? = null, onBac
                     }
                 }
             },
-            fixEntries = listOf(
-                FixEntry(
-                    configKey = NevisConfig.KEY_FIX_QS_SWIPE_EXIT,
-                    labelRes = R.string.fix_qs_swipe_exit,
-                    descRes = R.string.fix_qs_swipe_exit_desc,
-                    checked = config.fixQsSwipeExit.value,
-                    onCheckedChange = config::setFixQsSwipeExit,
-                ),
-                FixEntry(
-                    configKey = NevisConfig.KEY_DISABLE_QS_BOUNCE,
-                    labelRes = R.string.disable_qs_bounce,
-                    descRes = R.string.disable_qs_bounce_desc,
-                    checked = config.disableQsBounce.value,
-                    onCheckedChange = config::setDisableQsBounce,
-                ),
-            )
         )
     }
 }

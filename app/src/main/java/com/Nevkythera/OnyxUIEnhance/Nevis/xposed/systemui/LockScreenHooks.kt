@@ -1814,7 +1814,8 @@ object LockScreenHooks {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val f = (chain.args.getOrNull(0) as? Float) ?: 0f
-                qsExpansion = f.coerceIn(0f, 1f)
+                val next = f.coerceIn(0f, 1f)
+                if (qsExpansion != next) qsExpansion = next
                 chain.proceed()
             }
         HookLog.i(module, TAG,
@@ -1854,7 +1855,8 @@ object LockScreenHooks {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val f = (chain.args.getOrNull(0) as? Float) ?: 0f
-                panelExpansionPx = f.coerceAtLeast(0f)
+                val next = f.coerceAtLeast(0f)
+                if (panelExpansionPx != next) panelExpansionPx = next
                 chain.proceed()
             }
         HookLog.i(module, TAG,
@@ -1888,7 +1890,8 @@ object LockScreenHooks {
             .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
             .intercept { chain ->
                 val f = (chain.args.getOrNull(0) as? Float) ?: 1f
-                bouncerExpansion = f.coerceIn(0f, 1f)
+                val next = f.coerceIn(0f, 1f)
+                if (bouncerExpansion != next) bouncerExpansion = next
                 chain.proceed()
             }
         HookLog.i(module, TAG,

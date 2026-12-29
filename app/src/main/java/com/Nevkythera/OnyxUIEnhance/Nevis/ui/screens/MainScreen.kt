@@ -908,9 +908,11 @@ private data class FeatureEntry(
     val scope: ScopeTarget,
     val labelRes: Int,
     val fallbackIconRes: Int,
+    /** 非作用域入口的直达路由（如临时功能入口）；非空时点击优先走该路由。 */
+    val route: com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route? = null,
 )
 
-/** 功能主页的入口卡片（顺序与 scope.list 一致，末尾追加「系统框架」）。 */
+/** 功能主页的入口卡片（四个作用域入口 + OnyxUI 修复入口）。 */
 private val FEATURE_ENTRIES = listOf(
     FeatureEntry(ScopeTarget.SYSTEM_UI, R.string.feature_systemui, R.drawable.android),
     FeatureEntry(ScopeTarget.LAUNCHER, R.string.entry_launcher, R.drawable.home_outline),
@@ -918,6 +920,13 @@ private val FEATURE_ENTRIES = listOf(
     FeatureEntry(ScopeTarget.DESKCLOCK, R.string.entry_deskclock, R.drawable.clock),
     // 严格对齐 0.2.47：原包 FEATURE_ENTRIES 只有上述 4 个入口，没有「系统框架」卡片。
     // system_server 作用域的功能（沉浸 / 下沉）改由控制中心页的开关控制。
+    // OnyxUI 修复入口：按「状态栏 / QS 面板 / 其它」分组承载 ROM 修复开关，单项直控 hook 门控。
+    FeatureEntry(
+        ScopeTarget.SYSTEM_UI,
+        R.string.entry_onyxui_fixes,
+        R.drawable.android,
+        route = com.Nevkythera.OnyxUIEnhance.Nevis.ui.Route.OnyxUiFixes,
+    ),
 )
 
 /**
@@ -1080,6 +1089,12 @@ private val SETTING_SEARCH_INDEX = listOf(
     SearchSettingItem(NevisConfig.KEY_ICON_BG_FROM_ICON, R.string.icon_bg_from_icon, R.string.icon_bg_from_icon_desc),
     SearchSettingItem(NevisConfig.KEY_ICON_BG_FROM_ICON_LEGACY_ONLY, R.string.icon_bg_from_icon_legacy_only, R.string.icon_bg_from_icon_legacy_only_desc),
     SearchSettingItem(NevisConfig.KEY_ICON_BG_COLOR_MODE, R.string.icon_bg_color_mode, R.string.icon_bg_color_mode_desc),
+    // ★ 新卡片三处注册②：OnyxUI 修复页（状态栏 / QS 面板 / 其它，单项直控门控）
+    SearchSettingItem(NevisConfig.KEY_W527_STATUS_BAR_TAP_GUARD, R.string.w527_status_bar_tap_guard, R.string.w527_status_bar_tap_guard_desc),
+    SearchSettingItem(NevisConfig.KEY_W527_QS_BOUNCE, R.string.w527_qs_bounce, R.string.w527_qs_bounce_desc),
+    SearchSettingItem(NevisConfig.KEY_W527_QS_EDITOR, R.string.w527_qs_editor, R.string.w527_qs_editor_desc),
+    SearchSettingItem(NevisConfig.KEY_W527_COLOR_FADE, R.string.w527_color_fade, R.string.w527_color_fade_desc),
+    SearchSettingItem(NevisConfig.KEY_W527_RADIO_STATS, R.string.w527_radio_stats, R.string.w527_radio_stats_desc),
     // ★★★ 规则：凡是新增功能所加的卡片，键必须同时注册进三处，否则搜索/跳转/改动清单会漏：
     //   ① ConfigStore.NevisConfig 定义 KEY + CONFIG_LABELS 显示名（+ SCOPE_TAGS 作用域）
     //   ② 本 SETTING_SEARCH_INDEX 搜索索引（键 → 标题/描述 → 经 ChangeNav 跳转）
@@ -1120,7 +1135,7 @@ private sealed interface FeatureRow {
 
     /** 作用域入口卡片。 */
     data class Scope(val entry: FeatureEntry) : FeatureRow {
-        override val key: String get() = entry.scope.scopeKey
+        override val key: String get() = entry.route?.toString() ?: entry.scope.scopeKey
     }
 
     /** 搜索命中的具体设置项卡片。 */
@@ -1490,7 +1505,14 @@ private fun FeatureEntryCardContent(
         iconRes = if (icon == null) entry.fallbackIconRes else null,
         iconPainterTint = null,
         showArrow = true,
-        onClick = { launchScopeActivity(entry.scope) },
+        onClick = {
+            val route = entry.route
+            if (route != null) {
+                com.Nevkythera.OnyxUIEnhance.Nevis.ui.NevisNav.to(route)
+            } else {
+                launchScopeActivity(entry.scope)
+            }
+        },
     )
 }
 

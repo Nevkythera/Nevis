@@ -65,6 +65,16 @@ class XposedRepo private constructor(context: Context) {
          */
         const val ACTION_SYNC_REQUEST = "com.nevkythera.nevis.action.SYNC_CONFIG_REQUEST"
 
+        /**
+         * App → 各作用域进程（Hook）：请求回报当前进程内生效的配置快照。
+         * App 绑定服务时发出，用于回收「只在 SystemUI 进程内编辑保存、远程偏好只读」
+         * 而未能通过 ACTION_LAYOUT_COMMIT 落盘的配置；Hook 回 [ACTION_SYNC_REPORT]。
+         */
+        const val ACTION_CONFIG_REPORT_REQUEST = "com.nevkythera.nevis.action.CONFIG_REPORT_REQUEST"
+
+        /** 各作用域进程（Hook）→ App：回传当前进程内生效配置快照。 */
+        const val ACTION_SYNC_REPORT = "com.nevkythera.nevis.action.SYNC_CONFIG_REPORT"
+
         /** SystemUI（Hook）→ App：同步 QSTileHost 当前真实磁贴列表（含图标与第三方 custom 入口）。 */
         const val ACTION_QS_TILES_SYNC = "com.nevkythera.nevis.action.QS_TILES_SYNC"
         /** App 编辑页进入时向 SystemUI 请求一次全量真实磁贴（含图标）同步。 */
@@ -273,6 +283,7 @@ class XposedRepo private constructor(context: Context) {
     init {
         registerAckReceiver()
         registerSyncRequestReceiver()
+        registerSyncReportReceiver()
         registerPongReceiver()
         registerQsTilesReceiver()
         registerLayoutCommitReceiver()
@@ -285,8 +296,8 @@ class XposedRepo private constructor(context: Context) {
                         s.getRemotePreferences(REMOTE_PREFS_NAME)
                     }.getOrNull()
 
-                    // 把本地已有的配置推一份到远程，保证首次启用时 Hook 侧能读到已保存设置
-                    syncAllToRemote()
+                    // 双向合并而非本地覆盖：先回收 SystemUI 侧编辑保存的配置，再统一广播
+                    mergeOnBind()
 
                     info = buildInfo(s)
 
@@ -450,6 +461,101 @@ class XposedRepo private constructor(context: Context) {
             )
         }.onFailure {
             Log.w(TAG, "event=sync_request result=register_fail err=${it.message}")
+        }
+    }
+
+    /**
+     * 注册「作用域生效配置回报」接收端：App 绑定服务时发出 [ACTION_CONFIG_REPORT_REQUEST]，
+     * 各作用域进程回传其 [HookConfigCache] 快照。控制中心内编辑保存的布局若因远程偏好只读
+     * 未能写进 App 的 localPrefs，就靠这次回报回收，避免 App 启动时用旧值覆盖编辑结果。
+     */
+    private fun registerSyncReportReceiver() {
+        runCatching {
+            ContextCompat.registerReceiver(
+                appContext,
+                object : BroadcastReceiver() {
+                    override fun onReceive(context: Context, intent: Intent) {
+                        val kv = intent.getBundleExtra(EXTRA_KV) ?: return
+                        if (kv.isEmpty) return
+                        val diff = HashMap<String, Any?>()
+                        localPrefs.edit(commit = true) {
+                            for (k in kv.keySet()) {
+                                @Suppress("DEPRECATION")
+                                when (val v = kv.get(k)) {
+                                    is Boolean -> {
+                                        if (!localPrefs.contains(k) || localPrefs.getBoolean(k, false) != v) {
+                                            putBoolean(k, v); diff[k] = v
+                                        }
+                                    }
+                                    is Int -> {
+                                        if (!localPrefs.contains(k) || localPrefs.getInt(k, 0) != v) {
+                                            putInt(k, v); diff[k] = v
+                                        }
+                                    }
+                                    is Long -> {
+                                        if (!localPrefs.contains(k) || localPrefs.getLong(k, 0L) != v) {
+                                            putLong(k, v); diff[k] = v
+                                        }
+                                    }
+                                    is Float -> {
+                                        if (!localPrefs.contains(k) || localPrefs.getFloat(k, 0f) != v) {
+                                            putFloat(k, v); diff[k] = v
+                                        }
+                                    }
+                                    is String -> {
+                                        if (!localPrefs.contains(k) || localPrefs.getString(k, null) != v) {
+                                            putString(k, v); diff[k] = v
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (diff.isEmpty()) return
+                        remotePrefs?.edit {
+                            diff.forEach { (k, v) ->
+                                when (v) {
+                                    is Boolean -> putBoolean(k, v)
+                                    is Int -> putInt(k, v)
+                                    is Long -> putLong(k, v)
+                                    is Float -> putFloat(k, v)
+                                    is String -> putString(k, v)
+                                }
+                            }
+                        }
+                        syncViaBroadcast(diff)
+                        val layout = diff[NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT] as? String
+                        if (layout != null) qsLayoutCommitListeners.forEach { runCatching { it(layout) } }
+                        Log.i(TAG, "event=sync_report result=merged keys=${diff.keys.joinToString(",")}")
+                    }
+                },
+                IntentFilter(ACTION_SYNC_REPORT),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+        }.onFailure {
+            Log.w(TAG, "event=sync_report result=register_fail err=${it.message}")
+        }
+    }
+
+    /** 请求所有作用域进程回传当前生效配置快照（与 [syncViaBroadcast] 同一目标映射）。 */
+    private fun requestConfigReport() {
+        for (pkg in EXPECTED_SCOPE) {
+            val target = if (pkg == "system") SYSTEM_SERVER_PACKAGE else pkg
+            runCatching {
+                appContext.sendBroadcast(
+                    Intent(ACTION_CONFIG_REPORT_REQUEST).setPackage(target)
+                )
+            }.onFailure {
+                Log.w(TAG, "event=config_report_req result=fail target=$target err=${it.message}")
+            }
+        }
+    }
+
+    /** App 冷启动后主动请 SystemUI 重推真实候选磁贴（含第三方 TileService，避免推送在后台期间丢失）。 */
+    private fun requestQsTilesSync() {
+        runCatching {
+            appContext.sendBroadcast(Intent(ACTION_REQUEST_QS_TILES).setPackage("com.android.systemui"))
+        }.onFailure {
+            Log.w(TAG, "event=qs_tiles_req result=fail err=${it.message}")
         }
     }
 
@@ -845,21 +951,41 @@ class XposedRepo private constructor(context: Context) {
         }
     }
 
-    /** 首次绑定服务时，把本地全部配置推到远程（同时走广播兜底）。 */
-    private fun syncAllToRemote() {
-        val remote = remotePrefs ?: return
-        remote.edit {
-            localPrefs.all.forEach { (k, v) ->
-                when (v) {
-                    is Boolean -> putBoolean(k, v)
-                    is Int -> putInt(k, v)
-                    is Long -> putLong(k, v)
-                    is Float -> putFloat(k, v)
-                    is String -> putString(k, v)
+    /**
+     * App 绑定服务时的双向合并（替代原「本地全量覆盖远程」）：
+     *  1. 远端已有而本地缺失/不同的键回填 committed（回收 SystemUI 内编辑保存的配置）；
+     *  2. 请各作用域回报进程内生效快照（兼容远程偏好只读的实现）；
+     *  3. 把合并后的 committed 统一广播给所有作用域；
+     *  4. 主动请求 SystemUI 重推候选磁贴（含第三方 TileService）。
+     */
+    private fun mergeOnBind() {
+        val remote = remotePrefs
+        if (remote != null) {
+            val merged = HashMap<String, Any?>()
+            val local = localPrefs.all
+            remote.all.forEach { (k, v) ->
+                if (v != null && v != local[k]) merged[k] = v
+            }
+            if (merged.isNotEmpty()) {
+                localPrefs.edit(commit = true) {
+                    merged.forEach { (k, v) ->
+                        when (v) {
+                            is Boolean -> putBoolean(k, v)
+                            is Int -> putInt(k, v)
+                            is Long -> putLong(k, v)
+                            is Float -> putFloat(k, v)
+                            is String -> putString(k, v)
+                        }
+                    }
                 }
+                val layout = merged[NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT] as? String
+                if (layout != null) qsLayoutCommitListeners.forEach { runCatching { it(layout) } }
+                Log.i(TAG, "event=merge_on_bind result=remote_restore keys=${merged.keys.joinToString(",")}")
             }
         }
+        requestConfigReport()
         syncViaBroadcast(localPrefs.all)
+        requestQsTilesSync()
     }
 
     // ------------------------------------------------- 热重载 / 重启作用域

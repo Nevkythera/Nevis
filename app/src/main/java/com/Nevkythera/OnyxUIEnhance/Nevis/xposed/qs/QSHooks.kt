@@ -1,5 +1,7 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs
 
+import android.content.SharedPreferences
+import android.os.SystemClock
 import android.util.Log
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
@@ -54,6 +56,31 @@ object QSHooks {
     /** 总开关默认开启；本修复默认**关闭**（需手动启用）。 */
     private const val DEF_MASTER = true
     private const val DEF_FIX = false
+
+    /**
+     * 逐帧 QS hook 的配置缓存：
+     * `collapseEmptyExpandedShadeIfNeeded` 会在面板展开期间每帧被调用，此前每帧两次
+     * `getRemotePreferences`（跨进程读取），是 QS 下拉卡顿与日志桥接压力来源之一。
+     * 与 MonetQSHooks 一致采用 1s TTL 缓存 `SharedPreferences` 活引用。
+     */
+    private const val PREFS_TTL_MS = 1000L
+    /** 诊断 hook 节流：`consumeDragForContentScroll` 在拖动期间每次回调都触发。 */
+    private const val DIAG_THROTTLE_MS = 500L
+    @Volatile private var cachedPrefs: SharedPreferences? = null
+    @Volatile private var cachedPrefsMs = 0L
+    @Volatile private var lastDiagMs = 0L
+
+    private fun cachedPrefs(module: YukiModule): SharedPreferences? {
+        val now = SystemClock.uptimeMillis()
+        val cached = cachedPrefs
+        if (cached != null && now - cachedPrefsMs < PREFS_TTL_MS) return cached
+        val p = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+        if (p != null) {
+            cachedPrefs = p
+            cachedPrefsMs = now
+        }
+        return p ?: cached
+    }
 
     /** 栈帧摘要，用于定位「谁调了 flingQsWithCurrentVelocity」这类问题。 */
     private fun callerSummary(depth: Int = 6): String {
@@ -184,7 +211,7 @@ object QSHooks {
                     .intercept { chain ->
                         val self = chain.thisObject ?: return@intercept chain.proceed()
 
-                        val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+                        val prefs = cachedPrefs(module)
                         val masterOn = prefs?.getBoolean(KEY_MASTER, DEF_MASTER) ?: DEF_MASTER
                         val fixOn = prefs?.getBoolean(KEY_FIX, DEF_FIX) ?: DEF_FIX
                         if (!masterOn || !fixOn) return@intercept chain.proceed()
@@ -287,7 +314,7 @@ object QSHooks {
                         if (!expand) return@intercept chain.proceed()
 
                         val self = chain.thisObject ?: return@intercept chain.proceed()
-                        val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+                        val prefs = cachedPrefs(module)
                         val masterOn = prefs?.getBoolean(KEY_MASTER, DEF_MASTER) ?: DEF_MASTER
                         val fixOn = prefs?.getBoolean(KEY_FIX, DEF_FIX) ?: DEF_FIX
                         if (!masterOn || !fixOn) return@intercept chain.proceed()
@@ -342,7 +369,7 @@ object QSHooks {
 
                     val self = chain.thisObject
                     // 开关实时读取：修复关闭时完全保持原行为
-                    val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+                    val prefs = cachedPrefs(module)
                     val masterOn = prefs?.getBoolean(KEY_MASTER, DEF_MASTER) ?: DEF_MASTER
                     val fixOn = prefs?.getBoolean(KEY_FIX, DEF_FIX) ?: DEF_FIX
 
@@ -428,7 +455,7 @@ object QSHooks {
                     .setPriority(XposedInterface.PRIORITY_DEFAULT)
                     .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                     .intercept { chain ->
-                        val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+                        val prefs = cachedPrefs(module)
                         val masterOn = prefs?.getBoolean(KEY_MASTER, DEF_MASTER) ?: DEF_MASTER
                         val fixOn = prefs?.getBoolean(KEY_FIX, DEF_FIX) ?: DEF_FIX
                         if (!masterOn || !fixOn) return@intercept chain.proceed()
@@ -458,7 +485,12 @@ object QSHooks {
                     .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                     .intercept { chain ->
                         val r = chain.proceed()
-                        HookLog.i(module, TAG, "event=diag id=$id args=${chain.args.joinToString()} ret=$r")
+                        // 逐帧诊断 hook 节流：避免拖动期间每帧字符串拼接 + LSPosed 日志桥接开销
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastDiagMs >= DIAG_THROTTLE_MS) {
+                            lastDiagMs = now
+                            HookLog.i(module, TAG, "event=diag id=$id args=${chain.args.joinToString()} ret=$r")
+                        }
                         r
                     }
             }.onFailure { HookLog.w(module, TAG, "event=diag result=fail id=$id err=${it.message}") }
@@ -497,7 +529,7 @@ object QSHooks {
                     .setPriority(XposedInterface.PRIORITY_DEFAULT)
                     .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                     .intercept { chain ->
-                        val prefs = runCatching { module.getRemotePreferences(PREFS) }.getOrNull()
+                        val prefs = cachedPrefs(module)
                         val masterOn = prefs?.getBoolean(KEY_MASTER, DEF_MASTER) ?: DEF_MASTER
                         val noBounce = prefs?.getBoolean(KEY_NO_BOUNCE, false) ?: false
                         if (!masterOn || !noBounce) return@intercept chain.proceed()

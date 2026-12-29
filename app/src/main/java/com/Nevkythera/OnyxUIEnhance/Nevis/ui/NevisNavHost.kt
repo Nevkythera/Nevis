@@ -27,6 +27,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.StatusBarScreen
 import com.Nevkythera.OnyxUIEnhance.Nevis.SystemUiScreen
 import com.Nevkythera.OnyxUIEnhance.Nevis.SwipeKillAppListScreen
 import com.Nevkythera.OnyxUIEnhance.Nevis.TaskTransitionAnimScreen
+import com.Nevkythera.OnyxUIEnhance.Nevis.OnyxUiFixesScreen
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.MainScreen
@@ -178,6 +179,11 @@ fun NevisRouteContent(route: Route, highlightKey: String?) {
                 onBack = { NevisNav.back() },
                 onConfirmed = { executePendingScopes(context, config, hot, onDone = { NevisNav.back() }) },
             )
+        }
+        Route.OnyxUiFixes -> {
+            val context = LocalContext.current
+            val config = ConfigStore(XposedRepo.getInstance(context))
+            OnyxUiFixesScreen(config = config, highlightKey = highlightKey, onBack = { NevisNav.back() })
         }
     }
 }

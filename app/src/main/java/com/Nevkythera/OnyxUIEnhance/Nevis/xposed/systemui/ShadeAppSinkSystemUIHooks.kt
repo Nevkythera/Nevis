@@ -15,6 +15,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryCounter
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.recovered.RetryRunnable
 import io.github.libxposed.api.XposedInterface
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QsFrameCoalescer
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 
@@ -41,6 +42,16 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         lastSentValue = value
         emitOrigin = origin
         send(module, value)
+    }
+
+    /**
+     * QS 面板逐帧 hook 统一合帧发布：
+     * `onPanelExpansionChanged` / `NPC#setQsExpansion` / `QSFragment#setQsExpansion` /
+     * `WallpaperManager#setWallpaperZoomOut` 同帧都会更新进度状态，
+     * 只在帧末按最新状态计算并广播一次，避免同帧多次 `sendBroadcast` 与偏好读取。
+     */
+    private fun schedulePublish(module: YukiModule) {
+        QsFrameCoalescer.post("shade_sink_publish") { publish(module) }
     }
 
     /** 按原包节流策略发布当前下拉比例；到 0 或 1 时立即发一次。 */
@@ -254,9 +265,22 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         return enabledCache
     }
 
-    private fun remotePrefs(): SharedPreferences? = runCatching {
-        moduleRef?.getRemotePreferences(PREFS)
-    }.getOrNull()
+    /**
+     * 远程偏好对象带 1s TTL 缓存：QS 逐帧 hook 每帧都会读开关，
+     * 不再每帧走一次 `getRemotePreferences`（Binder / 跨进程文件读取）。
+     * `HookConfigCache` 仍是实时优先通道，广播变更不受 TTL 影响。
+     */
+    private fun remotePrefs(): SharedPreferences? {
+        val now = SystemClock.uptimeMillis()
+        val cached = cachedPrefs
+        if (cached != null && now - cachedPrefsMs < PREFS_TTL_MS) return cached
+        val p = runCatching { moduleRef?.getRemotePreferences(PREFS) }.getOrNull()
+        if (p != null) {
+            cachedPrefs = p
+            cachedPrefsMs = now
+        }
+        return p ?: cached
+    }
 
     private fun resolveContext(module: YukiModule) {
         // 共享桩：RetryRunnable 会回调 resolveContext$tryResolve，签名必须保持。
@@ -268,7 +292,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         blurZoom = zoom
         blurZoomSeen = true
         lastZoomMs = SystemClock.elapsedRealtime()
-        publish(module)
+        schedulePublish(module)
     }
 
     private fun findMethod(cls: Class<*>, name: String, vararg params: Class<*>): Method? {
@@ -384,12 +408,15 @@ class ShadeAppSinkSystemUIHooks private constructor() {
         private const val KEY_MASTER = "master_switch"
         private const val MIN_DELTA = 0.003f
         private const val MIN_SEND_INTERVAL_MS = 16L
+        private const val PREFS_TTL_MS = 1000L
         /** 开机早期 AMS 广播诊断短路 hook 可能尚未就绪，此窗口内限制进度广播频率兜底。 */
         private const val BOOT_WTF_GUARD_MS = 30_000L
         private const val BOOT_THROTTLE_MS = 200L
         private const val PREFS = "nevis_prefs"
         private const val TAG = "Nevis.ShadeSink.SysUI"
 
+        @Volatile private var cachedPrefs: SharedPreferences? = null
+        @Volatile private var cachedPrefsMs = 0L
         @Volatile private var blurZoom = 0.0f
         @Volatile private var blurZoomSeen = false
         @Volatile private var ctxRef: Context? = null
@@ -457,7 +484,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
                 shadeExpansion = clamp(a0.toFloat(), 0.0f, 1.0f)
                 lastShadeMs = SystemClock.elapsedRealtime()
             }
-            self.publish(module)
+            self.schedulePublish(module)
             return chain.proceed()
         }
 
@@ -473,7 +500,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
                     lastQsMs = SystemClock.elapsedRealtime()
                 }
             }
-            self.publish(module)
+            self.schedulePublish(module)
             return ret
         }
 
@@ -487,7 +514,7 @@ class ShadeAppSinkSystemUIHooks private constructor() {
                 qsExpansion = clamp(a0.toFloat(), 0.0f, 1.0f)
                 lastQsMs = SystemClock.elapsedRealtime()
             }
-            self.publish(module)
+            self.schedulePublish(module)
             return chain.proceed()
         }
 

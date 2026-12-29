@@ -41,4 +41,6 @@ sealed interface Route : NavKey {
     @Serializable data object DeveloperOptions : Route
     @Serializable data object EasterEgg : Route
     @Serializable data object PendingScopes : Route
+    /** OnyxUI 修复入口（状态栏 / QS 面板 / 其它修复开关）。 */
+    @Serializable data object OnyxUiFixes : Route
 }

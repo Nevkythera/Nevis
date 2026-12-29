@@ -56,6 +56,30 @@ object HookConfigCache {
         revision++
     }
 
+    /** 从远程偏好整表灌入缓存：热重载重建单例后立即恢复框架侧已落盘的配置。 */
+    fun apply(all: Map<String, Any?>) {
+        for ((k, v) in all) {
+            when (v) {
+                is Boolean, is Int, is Long, is Float, is String -> values[k] = v
+                else -> values.remove(k)
+            }
+        }
+        revision++
+    }
+
+    /** 导出当前进程内生效快照，供 App 绑定服务时回填 committed（覆盖远程偏好只读场景）。 */
+    fun snapshot(): Bundle = Bundle().apply {
+        for ((k, v) in values) {
+            when (v) {
+                is Boolean -> putBoolean(k, v)
+                is Int -> putInt(k, v)
+                is Long -> putLong(k, v)
+                is Float -> putFloat(k, v)
+                is String -> putString(k, v)
+            }
+        }
+    }
+
     /** 缓存里是否已有该键（区分「缓存没这条」与「缓存里是默认值」）。 */
     fun contains(key: String): Boolean = values.containsKey(key)
 

@@ -1425,6 +1425,13 @@ class NevisConfig {
         const val KEY_DESKCLOCK_COMPACT_UI = "deskclock_compact_ui"
         const val KEY_QS_APP_WINDOW_SINK = "qs_app_window_sink"
         const val KEY_QS_APP_WINDOW_SINK_FACTOR = "qs_app_window_sink_factor"
+
+        // ---- OnyxUI 修复：五项独立开关，默认全关，单项直控 hook 门控 ----
+        const val KEY_W527_STATUS_BAR_TAP_GUARD = "w527_status_bar_tap_guard"
+        const val KEY_W527_QS_BOUNCE = "w527_qs_bounce"
+        const val KEY_W527_QS_EDITOR = "w527_qs_editor"
+        const val KEY_W527_COLOR_FADE = "w527_color_fade"
+        const val KEY_W527_RADIO_STATS = "w527_radio_stats"
         /**
          * ★ 作用域标记表：键 → 该配置生效所依赖的作用域。
          *
@@ -1533,6 +1540,12 @@ class NevisConfig {
             //   su_ 数值子项刻意不登记：DraftStore 直写 committed + 广播热重载，无需重启框架。
             KEY_CUSTOM_SCREEN_ON_UNLOCK_ANIM to setOf(ScopeTarget.SYSTEM_SERVER),
             KEY_CUSTOM_SCREEN_OFF_UNLOCK_ANIM to setOf(ScopeTarget.SYSTEM_SERVER),
+            // ★ 新卡片三处注册①：OnyxUI 修复五项独立开关（默认关，重启作用域生效）。
+            KEY_W527_STATUS_BAR_TAP_GUARD to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_W527_QS_BOUNCE to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_W527_QS_EDITOR to setOf(ScopeTarget.SYSTEM_UI),
+            KEY_W527_COLOR_FADE to setOf(ScopeTarget.SYSTEM_SERVER),
+            KEY_W527_RADIO_STATS to setOf(ScopeTarget.SYSTEM_SERVER),
         )
 
         /**
@@ -1680,6 +1693,12 @@ class NevisConfig {
             // ★ 新卡片三处注册①：亮屏解锁进入应用界面动画总开关（与 SCOPE_TAGS 配套）。
             KEY_CUSTOM_SCREEN_ON_UNLOCK_ANIM to R.string.entry_screen_on_unlock_anim,
             KEY_CUSTOM_SCREEN_OFF_UNLOCK_ANIM to R.string.entry_aod_unlock_anim,
+            // ★ 新卡片三处注册①：OnyxUI 修复显示名（与 SCOPE_TAGS 配套）。
+            KEY_W527_STATUS_BAR_TAP_GUARD to R.string.w527_status_bar_tap_guard,
+            KEY_W527_QS_BOUNCE to R.string.w527_qs_bounce,
+            KEY_W527_QS_EDITOR to R.string.w527_qs_editor,
+            KEY_W527_COLOR_FADE to R.string.w527_color_fade,
+            KEY_W527_RADIO_STATS to R.string.w527_radio_stats,
         )
 
         /** 自检：[SCOPE_TAGS] 中缺显示名的键（正常应为空集合）。 */
@@ -2211,6 +2230,14 @@ class ConfigStore(private val repo: XposedRepo) {
     /** 禁用 FLAG_SECURE。默认关闭；登记进 SCOPE_TAGS（system_server + SystemUI），确认后重启作用域生效。 */
     val disableFlagSecure: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_DISABLE_FLAG_SECURE, false))
+
+    // ---- OnyxUI 修复（默认全关，经 pending 门控重启作用域生效）----
+    val w527StatusBarTapGuard: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_W527_STATUS_BAR_TAP_GUARD, false))
+    val w527QsBounce: MutableState<Boolean> = mutableStateOf(readB(NevisConfig.KEY_W527_QS_BOUNCE, false))
+    val w527QsEditor: MutableState<Boolean> = mutableStateOf(readB(NevisConfig.KEY_W527_QS_EDITOR, false))
+    val w527ColorFade: MutableState<Boolean> = mutableStateOf(readB(NevisConfig.KEY_W527_COLOR_FADE, false))
+    val w527RadioStats: MutableState<Boolean> = mutableStateOf(readB(NevisConfig.KEY_W527_RADIO_STATS, false))
 
     // ---- 状态栏功能组（「系统界面 → 状态栏」页，先于「修复」组展示）----
     /** 在浅色背景下将状态栏上的图标与文字颜色改为纯黑色。作用于 SystemUI 作用域。默认关。 */
@@ -2854,6 +2881,18 @@ class ConfigStore(private val repo: XposedRepo) {
     /** 禁用 FLAG_SECURE。登记进 SCOPE_TAGS：拨动后走 pending 门控，重启 system_server / SystemUI 作用域后生效。 */
     fun setDisableFlagSecure(v: Boolean) =
         update(NevisConfig.KEY_DISABLE_FLAG_SECURE, v) { disableFlagSecure.value = v }
+
+    // ---- OnyxUI 修复：全部登记进 SCOPE_TAGS，走 pending → 重启作用域生效 ----
+    fun setW527StatusBarTapGuard(v: Boolean) =
+        update(NevisConfig.KEY_W527_STATUS_BAR_TAP_GUARD, v) { w527StatusBarTapGuard.value = v }
+    fun setW527QsBounce(v: Boolean) =
+        update(NevisConfig.KEY_W527_QS_BOUNCE, v) { w527QsBounce.value = v }
+    fun setW527QsEditor(v: Boolean) =
+        update(NevisConfig.KEY_W527_QS_EDITOR, v) { w527QsEditor.value = v }
+    fun setW527ColorFade(v: Boolean) =
+        update(NevisConfig.KEY_W527_COLOR_FADE, v) { w527ColorFade.value = v }
+    fun setW527RadioStats(v: Boolean) =
+        update(NevisConfig.KEY_W527_RADIO_STATS, v) { w527RadioStats.value = v }
 
     // ---- 状态栏功能组：写入统一走 update（本地 + 远程偏好 + pending 门控）----
     /** 在浅色背景下将状态栏上的图标与文字颜色改为纯黑色。登记进 SCOPE_TAGS（SystemUI）。默认关。 */

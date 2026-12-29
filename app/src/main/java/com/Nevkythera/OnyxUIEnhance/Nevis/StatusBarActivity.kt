@@ -44,15 +44,6 @@ fun StatusBarScreen(config: ConfigStore, highlightKey: String? = null, onBack: (
                     onCheckedChange = config::setStatusbarCenterItems,
                 ),
             ),
-            fixEntries = listOf(
-                FixEntry(
-                    configKey = NevisConfig.KEY_FIX_FULLSCREEN_COLLAPSE_BARS,
-                    labelRes = R.string.fix_fullscreen_collapse_bars,
-                    descRes = R.string.fix_fullscreen_collapse_bars_desc,
-                    checked = config.fixFullscreenCollapseBars.value,
-                    onCheckedChange = config::setFixFullscreenCollapseBars,
-                ),
-            ),
         )
     }
 }

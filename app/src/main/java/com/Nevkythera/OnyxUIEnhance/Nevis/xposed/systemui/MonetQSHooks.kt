@@ -18,7 +18,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -29,6 +28,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QsFrameCoalescer
 import io.github.libxposed.api.XposedInterface
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
 import java.lang.ref.WeakReference
@@ -242,28 +242,13 @@ object MonetQSHooks {
     // ---- 逐帧合并与系统态缓存（下拉/收起卡顿与日志噪声的根因修复）----
     // 三个逐帧 hook（setExpandedHeightInternal / updateQsExpansion / ScrimView.setViewAlpha）
     // 会在同一帧重复进入 scrim 刷新，此前每帧最多跑 3 遍完整取色 + 反射 + 系统服务查询。
-    // 用 Choreographer 帧回调合并到每帧唯一一次：FrameCallback 在 performTraversals 前执行，
-    // 视觉上零延迟，且天然与 ROM 绘制同帧。
-    @Volatile private var pendingRefreshNpc: Any? = null
-    @Volatile private var pendingRefreshModule: YukiModule? = null
-    private var refreshFramePosted = false
-
+    // 统一收口到 QsFrameCoalescer：与 QSStyleHooks / ShadeAppSink 等共用同一帧回调，
+    // 每帧唯一一次，FrameCallback 在 performTraversals 前执行，视觉零延迟。
     private fun scheduleRefresh(module: YukiModule, npc: Any?) {
         if (npc == null) return
         lastNpc = npc
-        pendingRefreshNpc = npc
-        pendingRefreshModule = module
-        if (refreshFramePosted) return
-        refreshFramePosted = true
-        Choreographer.getInstance().postFrameCallback { _ ->
-            refreshFramePosted = false
-            val n = pendingRefreshNpc
-            val m = pendingRefreshModule
-            pendingRefreshNpc = null
-            pendingRefreshModule = null
-            if (n != null && m != null) {
-                runCatching { refreshAll(m, n) }.onFailure { logScrimFail(m, it) }
-            }
+        QsFrameCoalescer.post("monet_scrim_refresh") {
+            runCatching { refreshAll(module, npc) }.onFailure { logScrimFail(module, it) }
         }
     }
 
@@ -954,7 +939,7 @@ object MonetQSHooks {
             hideFullScrim(npc)
             refreshLockScreenScrim(module, npc)
         } else {
-            lockScrims[npc]?.visibility = View.GONE
+            hideLockScrim(npc)
             refreshScrim(module, npc, fQsFrame, mFrac, fKeyguard)
         }
         refreshFooters(module)
@@ -971,6 +956,12 @@ object MonetQSHooks {
     private fun hideFullScrim(npc: Any?) {
         val cd = scrims[npc]?.background as? ColorDrawable ?: return
         if (cd.color != 0) cd.setColor(0)
+    }
+
+    /** 隐藏锁屏 QS scrim：只在 visibility 真变化时写，避免每帧无谓 requestLayout。 */
+    private fun hideLockScrim(npc: Any?) {
+        val v = lockScrims[npc] ?: return
+        if (v.visibility != View.GONE) v.visibility = View.GONE
     }
 
     /**
@@ -1092,7 +1083,7 @@ object MonetQSHooks {
         if (npc == null || fQsFrame == null) return
         lastNpc = npc
         if (!isKeyguard(npc)) {
-            lockScrims[npc]?.visibility = View.GONE
+            hideLockScrim(npc)
             return
         }
         val qsFrame = (runCatching { fQsFrame!!.get(npc) }.getOrNull() as? ViewGroup) ?: return
@@ -1105,7 +1096,7 @@ object MonetQSHooks {
         var scrim = lockScrims[npc]
         if (pal == null) {
             // 未启用 / 调色板不可用：直接撤掉，交还 ROM。
-            scrim?.visibility = View.GONE
+            hideLockScrim(npc)
             return
         }
         if (scrim == null || scrim.parent != qsFrame) {
@@ -1144,7 +1135,7 @@ object MonetQSHooks {
         val op = (scrimOpacity(module) / 100f).coerceIn(0f, 1f)
         val a = (op * frac).coerceIn(0f, 1f)
         if (scrim.alpha != a) scrim.alpha = a
-        scrim.visibility = View.VISIBLE
+        if (scrim.visibility != View.VISIBLE) scrim.visibility = View.VISIBLE
     }
 
     /**
