@@ -1168,7 +1168,7 @@
     <string name="group_nevis_qs_tile_bg">Tile background</string>
     <string name="nevis_qs_tile_bg_style">Tile background</string>
     <string name="nevis_qs_tile_bg_default">Default</string>
-    <string name="nevis_qs_tile_bg_liquid">Liquid glass</string>
+    <string name="nevis_qs_tile_bg_liquid">Liquid glass (Experimental)</string>
     <string name="nevis_qs_glass_blur">Blur the background</string>
     <string name="nevis_qs_glass_blur_desc">Frosted glass: the drops refract a blurred background</string>
     <string name="nevis_qs_glass_blur_radius">Blur radius</string>
@@ -1179,9 +1179,12 @@
     <string name="nevis_qs_glass_tint">Tint</string>
     <string name="nevis_qs_glass_rim_light">Rim light</string>
     <string name="nevis_qs_glass_spec">Highlight</string>
-    <string name="nevis_qs_glass_shadow">Shadow</string>
     <string name="nevis_qs_glass_sample_scale">Sample scale</string>
     <string name="nevis_qs_glass_sample_fps">Sample frame rate</string>
+    <string name="nevis_qs_glass_fps_static">Static</string>
+    <string name="nevis_qs_glass_fps_15">15 FPS</string>
+    <string name="nevis_qs_glass_fps_30">30 FPS</string>
+    <string name="nevis_qs_glass_fps_60">60 FPS</string>
     <string name="nevis_qs_glass_scrim_opacity">Sample scrim opacity</string>
     <string name="nevis_qs_glass_scrim_concentration">Sample scrim concentration</string>
     <string name="nevis_qs_glass_scrim_tone">Sample scrim tone</string>

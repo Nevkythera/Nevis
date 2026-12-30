@@ -85,6 +85,8 @@ object YukiHookEntry : YukiHookXposedModule {
                     .onFailure { NevisLog.e(TAG, "event=probe_install result=fail scope=system", it) }
                 runCatching { W527FixesHooks.installSystemServer(mod, hostClassLoader!!) }
                     .onFailure { NevisLog.e(TAG, "event=w527_fixes_install result=fail scope=system", it) }
+                runCatching { GlassLayerBridgeHooks.installSystemServer(mod) }
+                    .onFailure { NevisLog.e(TAG, "event=glass_bridge_install result=fail scope=system", it) }
             }
 
             // ===== com.android.systemui =====
@@ -123,6 +125,8 @@ object YukiHookEntry : YukiHookXposedModule {
                     .onFailure { NevisLog.e(TAG, "event=qs_style_install result=fail", it) }
                 runCatching { W527FixesHooks.installSystemUi(mod, cl) }
                     .onFailure { NevisLog.e(TAG, "event=w527_fixes_install result=fail scope=systemui", it) }
+                runCatching { GlassLayerBridgeHooks.installSystemUi(mod) }
+                    .onFailure { NevisLog.e(TAG, "event=glass_bridge_install result=fail scope=systemui", it) }
             }
 
             // ===== com.android.launcher3 =====

@@ -97,6 +97,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassLook
 import com.Nevkythera.OnyxUIEnhance.Nevis.QsGlassBackdropView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.GlassLayerBridgeHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.YukiModule
@@ -1730,6 +1731,97 @@ object QSStyleHooks {
     private var glassTouchMs = 0L
 
     /**
+     * 展开态实时采样：由抓帧 worker 自调度循环，完全不经过主线程 Handler。
+     * 关键：每次 tick 先无条件安排下一帧，再决定本帧是否真的抓——
+     * 若把下一帧绑定在 capture() 完成回调上，一旦某帧 busy（手势抓帧正在进行）
+     * 或 context 临时为空导致 capture() 早退，循环会永久断链并静默退回静态。
+     */
+    @Volatile private var glassOverlayVisible = false
+    @Volatile private var glassRealtimeActive = false
+    @Volatile private var glassAnchorRef: java.lang.ref.WeakReference<View>? = null
+    private val glassRealtimeLoop: () -> Unit = {
+        val module = lastModule
+        val look = glassLookState.value
+        val fps = look.sampleFps
+        val anchor = glassAnchorRef?.get()
+        if (!glassRealtimeActive || module == null || anchor == null || !glassOverlayVisible ||
+            fps <= 0 || tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID
+        ) {
+            glassRealtimeActive = false
+        } else {
+            // 抓帧耗时主导时只留 2ms 喘息，避免旧实现的 +8ms 空转直接把 60/30 档拖慢一拍
+            QSLiquidGlassBackdrop.postWorker(
+                QSLiquidGlassBackdrop.intervalForFps(fps)
+                    .coerceAtLeast(QSLiquidGlassBackdrop.lastTakenMs + 2L),
+                glassRealtimeLoop,
+            )
+            if (!QSLiquidGlassBackdrop.busy && anchor.context != null) {
+                captureGlassFrom(module, anchor)
+            }
+        }
+    }
+
+    private fun scheduleGlassRealtime() {
+        if (glassRealtimeActive) return
+        val look = glassLookState.value
+        if (look.sampleFps <= 0 || tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID) return
+        val anchor = overlays.values.firstOrNull { it.root.visibility == View.VISIBLE }?.root
+            ?: return
+        glassOverlayVisible = true
+        glassAnchorRef = java.lang.ref.WeakReference(anchor)
+        glassRealtimeActive = true
+        QSLiquidGlassBackdrop.postWorker(0L, glassRealtimeLoop)
+    }
+
+    // 实时采样每帧都要拿 scrim 色与深浅主题；参数不变时 2s 内直接复用，
+    // 避免每帧重复走 Monet 调色板 / UiModeManager 反射拖慢抓帧流水线。
+    @Volatile private var glassScrimCacheKey = ""
+    @Volatile private var glassScrimCacheMs = 0L
+    @Volatile private var glassScrimCacheColor = 0
+    @Volatile private var glassLightTextCache = false
+
+    private fun glassCaptureTint(
+        module: YukiModule,
+        ctx: Context,
+        look: QSLiquidGlassLook,
+    ): Pair<Int, Boolean> {
+        val now = android.os.SystemClock.uptimeMillis()
+        val key = "${look.scrimOpacity}/${look.scrimConcentration}/${look.scrimTone}"
+        if (key == glassScrimCacheKey && now - glassScrimCacheMs < 2000L) {
+            return glassScrimCacheColor to glassLightTextCache
+        }
+        val color = runCatching {
+            MonetQSHooks.glassCaptureScrimColor(
+                module, ctx, look.scrimOpacity, look.scrimConcentration, look.scrimTone,
+            )
+        }.getOrDefault(0)
+        val light = !MonetQSHooks.isDarkTheme()
+        glassScrimCacheKey = key
+        glassScrimCacheMs = now
+        glassScrimCacheColor = color
+        glassLightTextCache = light
+        return color to light
+    }
+
+    /** 从 Shade 内的 View 抓一帧 Shade 后方显示内容；手势触发与实时循环共用。 */
+    private fun captureGlassFrom(module: YukiModule, anchor: View) {
+        val ctx = anchor.context ?: return
+        val look = glassLookState.value
+        glassRetryCount++
+        GlassLayerBridgeHooks.rememberShade(anchor)
+        val (scrimColor, lightText) = glassCaptureTint(module, ctx, look)
+        QSLiquidGlassBackdrop.capture(
+            display = anchor.display,
+            root = anchor.rootView,
+            scrimColor = scrimColor,
+            lightText = lightText,
+            look = look,
+            log = { HookLog.w(module, TAG, it) },
+            onResult = { ok -> if (ok) glassRetryCount = 0 },
+        )
+    }
+
+    /**
      * 预抓液态玻璃背景帧：在面板下拉手势 ACTION_DOWN（shade 尚未展开、scrim 未生效）时立即抓一帧，
      * 拿到的是未被 shade 压黑的下层画面。sampleFps=0 下这一帧会沿用整个展开过程，
      * 避免等到 progress>0.5 再抓时 SurfaceControl.screenshot 已带上 shade scrim（实测平均亮度仅 22）。
@@ -1753,15 +1845,12 @@ object QSStyleHooks {
         )
         lastGlassCaptureMs = now
         glassRetryCount++
+        val (scrimColor, lightText) = glassCaptureTint(module, ctx, look)
         QSLiquidGlassBackdrop.capture(
             display = display,
             root = null,
-            scrimColor = runCatching {
-                MonetQSHooks.glassCaptureScrimColor(
-                    module, ctx, look.scrimOpacity, look.scrimConcentration, look.scrimTone,
-                )
-            }.getOrDefault(0),
-            lightText = !MonetQSHooks.isDarkTheme(),
+            scrimColor = scrimColor,
+            lightText = lightText,
             look = look,
             log = { HookLog.w(module, TAG, it) },
             onResult = { ok -> if (ok) glassRetryCount = 0 },
@@ -2211,9 +2300,10 @@ object QSStyleHooks {
             tint = readInt(module, NevisConfig.KEY_QS_GLASS_TINT, d.tint).coerceIn(0, 30),
             rimLight = readInt(module, NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight).coerceIn(0, 100),
             spec = readInt(module, NevisConfig.KEY_QS_GLASS_SPEC, d.spec).coerceIn(0, 60),
-            shadow = readInt(module, NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow).coerceIn(0, 60),
             sampleScale = readInt(module, NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale).coerceIn(20, 100),
-            sampleFps = readInt(module, NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps).coerceIn(0, 30),
+            sampleFps = QSLiquidGlassLook.normalizeSampleFps(
+                readInt(module, NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps),
+            ),
             scrimOpacity = readInt(
                 module, NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity,
             ).coerceIn(0, 100),
@@ -4276,6 +4366,12 @@ object QSStyleHooks {
         }
         val vis = if (hiddenByAlpha) View.INVISIBLE else View.VISIBLE
         if (cur.root.visibility != vis) cur.root.visibility = vis
+        glassOverlayVisible = vis == View.VISIBLE
+        if (vis == View.VISIBLE) {
+            glassAnchorRef = java.lang.ref.WeakReference(cur.root)
+            // 兜底重启：非 setExpandedHeightInternal 路径唤出面板时也能恢复实时采样
+            scheduleGlassRealtime()
+        }
         // 玻璃蒙版在 TopClipContainer 内，显隐/alpha/位移继承 host；仅标脏触发重绘
         val glass = cur.glassBackdrop
         if (glass != null && cur.root.visibility == View.VISIBLE) glass.invalidate()
@@ -4449,6 +4545,7 @@ object QSStyleHooks {
         val remain = kotlin.math.abs(to - from)
         if (remain <= 0.001f) {
             revealState.value = to
+            QSLiquidGlassBackdrop.notifyRevealFrame()
             revealPhase = if (toExpanded) 2 else 0
             applyNevisQsReveal(cur)
             return
@@ -4462,12 +4559,16 @@ object QSStyleHooks {
                 else NevisQsShadeAnim.COLLAPSE_INTERPOLATOR
             addUpdateListener { a ->
                 revealState.value = a.animatedValue as Float
+                // 与磁贴 graphicsLayer 同一动画帧推进玻璃 Draw：不依赖 worker 抓帧回调，
+                // 也不依赖 Compose 父 DrawNode 对 State 的订阅时序，根除慢一拍分离。
+                QSLiquidGlassBackdrop.notifyRevealFrame()
                 applyNevisQsReveal(cur)
             }
             addListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: Animator) {
                     revealAnimator = null
                     revealPhase = if (toExpanded) 2 else 0
+                    QSLiquidGlassBackdrop.notifyRevealFrame()
                     applyNevisQsReveal(cur)
                     updateShade(cur, npc, fromRevealEnd = true)
                 }
@@ -4480,7 +4581,7 @@ object QSStyleHooks {
 
     private fun applyNevisQsReveal(cur: ShadeOverlay) {
         val r = revealState.value ?: 0f
-        // 缩放已下沉到图标/磁贴层，容器自身不再整体缩放；只快速淡入背景并复位变换属性。
+        // 缩放已下沉到图标/磁贴层，容器自身不再整体缩放；复位变换属性。
         if (cur.root.scaleX != 1f) cur.root.scaleX = 1f
         if (cur.root.scaleY != 1f) cur.root.scaleY = 1f
         val cx = cur.root.width / 2f
@@ -4489,7 +4590,8 @@ object QSStyleHooks {
             cur.root.pivotX = cx
             cur.root.pivotY = cy
         }
-        // 收起态 r=0 隐藏 host；r 略大于 0 即快速淡入背景，避免背景突现
+        // 收起态 r=0 隐藏 host；r 略大于 0 即快速淡入背景，避免背景突现。
+        // 磁贴内容的逐层淡入由 Compose revealTile 与玻璃 contentAlpha 同帧驱动。
         val hostAlpha = (r * 4f).coerceIn(0f, 1f)
         if (cur.root.alpha != hostAlpha) cur.root.alpha = hostAlpha
         if (cur.root.translationY != 0f) cur.root.translationY = 0f
@@ -5558,27 +5660,13 @@ object QSStyleHooks {
                                 )
                                 val anchor = overlays.values.firstOrNull()?.root
                                     ?: runCatching { fQsFrame?.get(chain.thisObject) as? View }.getOrNull()
-                                val ctx = anchor?.context
-                                if (anchor != null && ctx != null) {
+                                if (anchor != null) {
                                     lastGlassCaptureMs = now
-                                    glassRetryCount++
-                                    QSLiquidGlassBackdrop.capture(
-                                        display = anchor.display,
-                                        root = anchor.rootView,
-                                        scrimColor = runCatching {
-                                            MonetQSHooks.glassCaptureScrimColor(
-                                                module, ctx,
-                                                look.scrimOpacity, look.scrimConcentration, look.scrimTone,
-                                            )
-                                        }.getOrDefault(0),
-                                        lightText = !MonetQSHooks.isDarkTheme(),
-                                        look = look,
-                                        log = { HookLog.w(module, TAG, it) },
-                                        onResult = { ok -> if (ok) glassRetryCount = 0 },
-                                    )
+                                    captureGlassFrom(module, anchor)
                                 }
                             }
                         }
+                        if (realtime) scheduleGlassRealtime()
                     }.onFailure { HookLog.w(module, TAG, "event=qs_glass_capture_failed err=$it") }
                     val ret = chain.proceed()
                     val npc = chain.thisObject
@@ -5605,6 +5693,9 @@ object QSStyleHooks {
                         if (tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID ||
                             (progress <= 0.02f && idle)
                         ) {
+                            glassRealtimeActive = false
+                            glassOverlayVisible = false
+                            glassAnchorRef = null
                             QSLiquidGlassBackdrop.release()
                             lastGlassCaptureMs = 0L
                             glassRetryCount = 0

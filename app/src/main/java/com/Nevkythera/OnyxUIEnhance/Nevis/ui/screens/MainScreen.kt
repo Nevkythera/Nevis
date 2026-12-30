@@ -989,7 +989,6 @@ private val SETTING_SEARCH_INDEX = listOf(
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_TINT, R.string.nevis_qs_glass_tint, null),
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_RIM_LIGHT, R.string.nevis_qs_glass_rim_light, null),
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_SPEC, R.string.nevis_qs_glass_spec, null),
-    SearchSettingItem(NevisConfig.KEY_QS_GLASS_SHADOW, R.string.nevis_qs_glass_shadow, null),
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, R.string.nevis_qs_glass_sample_scale, null),
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, R.string.nevis_qs_glass_sample_fps, null),
     SearchSettingItem(NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, R.string.nevis_qs_glass_scrim_opacity, null),

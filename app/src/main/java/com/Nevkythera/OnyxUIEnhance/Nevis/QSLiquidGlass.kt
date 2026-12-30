@@ -2,7 +2,6 @@ package com.Nevkythera.OnyxUIEnhance.Nevis
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -18,6 +17,7 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Display
 import android.view.View
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.GlassLayerBridgeHooks
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -37,12 +37,11 @@ data class QSLiquidGlassLook(
     val tint: Int = 4,
     val rimLight: Int = 64,
     val spec: Int = 60,
-    val shadow: Int = 27,
     /** 采样率（相对屏幕宽度的百分比，20~100）：50% ≈ 360px@720p。 */
     val sampleScale: Int = 50,
     /**
-     * 实时采样帧率（0~30 fps）：0 表示只在下拉首帧抓一次，非 0 时展开态持续刷新。
-     * 默认 0 避免展开态自反馈，设置内仍可手动开启实时采样。
+     * 实时采样帧率档位（0=静态 / 15 / 30 / 60 fps）：0 表示只在下拉首帧抓一次，
+     * 非 0 时展开态持续刷新。默认 0 避免展开态自反馈，设置内仍可手动开启实时采样。
      */
     val sampleFps: Int = 0,
     /** 采样遮罩层（预烧进背景帧）独立调节：不透明度 0..100。 */
@@ -54,6 +53,14 @@ data class QSLiquidGlassLook(
 ) {
     companion object {
         val DEFAULT = QSLiquidGlassLook()
+
+        /** 采样帧率四档：0=静态 / 15 / 30 / 60 fps。 */
+        val SAMPLE_FPS_STEPS = intArrayOf(0, 15, 30, 60)
+
+        /** 读取旧配置时把无级值就近归一到档位，保证 UI 与 Hook 看到同一档位。 */
+        fun normalizeSampleFps(value: Int): Int =
+            SAMPLE_FPS_STEPS.indices.minByOrNull { abs(SAMPLE_FPS_STEPS[it] - value) }
+                ?.let { SAMPLE_FPS_STEPS[it] } ?: 0
     }
 }
 
@@ -79,16 +86,26 @@ object QSLiquidGlassBackdrop {
 
     /** 三块固定 ARGB_8888 缓冲轮转，已发布位图永不 recycle。 */
     private val buffers = arrayOfNulls<Bitmap>(3)
+    /** 每块缓冲独占一份像素数组：getPixels 直接写目标数组，消除每帧 200KB 临时分配与二次拷贝。 */
+    private val bufferPixels = arrayOfNulls<IntArray>(3)
     private var bufferIndex = 0
 
     @Synchronized
-    private fun nextBuffer(w: Int, h: Int): Bitmap {
-        val cur = buffers[bufferIndex]
-        return if (cur != null && !cur.isRecycled && cur.width == w && cur.height == h) {
+    private fun nextBuffer(w: Int, h: Int): Pair<Bitmap, IntArray> {
+        val idx = bufferIndex
+        val need = w * h
+        var px = bufferPixels[idx]
+        if (px == null || px.size < need) {
+            px = IntArray(need)
+            bufferPixels[idx] = px
+        }
+        val cur = buffers[idx]
+        val bmp = if (cur != null && !cur.isRecycled && cur.width == w && cur.height == h) {
             cur
         } else {
-            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { buffers[bufferIndex] = it }
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { buffers[idx] = it }
         }
+        return bmp to px
     }
 
     private fun publish(f: Frame?) {
@@ -96,14 +113,42 @@ object QSLiquidGlassBackdrop {
         listeners.forEach { runCatching { it() } }
     }
 
-    /** 磁贴几何/圆角变化时只标脏蒙版，不触发 Compose 重组。 */
-    fun notifyGeometryChanged() = listeners.forEach { runCatching { it() } }
+    /**
+     * 磁贴几何/圆角变化时只标脏 Draw tick，不触发 Compose 重组。
+     * 滚动时 22 个磁贴的 onGloballyPositioned 在同一帧连续触发，合并为一次通知，
+     * 避免每帧 22 次 listener 遍历与 State 写入风暴；不改变同步语义，不引入滞后帧。
+     */
+    private var lastNotifyMs = 0L
+    fun notifyGeometryChanged() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastNotifyMs < 2L) return
+        lastNotifyMs = now
+        notifyRevealFrame()
+    }
+
+    /**
+     * 逐层 reveal 动画每帧调用：无节流，确保玻璃 Draw 与磁贴 graphicsLayer
+     * 在动画的同一帧失效，不依赖抓帧 worker 回调或 Compose Draw 阶段的 State 订阅时序。
+     */
+    fun notifyRevealFrame() {
+        listeners.forEach { runCatching { it() } }
+    }
 
     fun intervalForFps(fps: Int): Long =
-        if (fps <= 0) 90L else (1000L / fps).coerceIn(33L, 1000L)
+        if (fps <= 0) 90L else (1000L / fps).coerceIn(16L, 1000L)
+
+    /** 在抓帧 worker 上延时执行任务（供实时采样循环自调度，不占用主线程）。 */
+    fun postWorker(delayMs: Long, task: () -> Unit) {
+        worker.postDelayed(task, delayMs.coerceAtLeast(0L))
+    }
 
     @Volatile
     var busy: Boolean = false
+        private set
+
+    /** 最近一帧抓帧实际耗时（ms），供实时采样周期自适应节流，防止 worker 积压。 */
+    @Volatile
+    var lastTakenMs: Long = 0L
         private set
 
     const val intervalMs: Int = 90
@@ -127,7 +172,7 @@ object QSLiquidGlassBackdrop {
 
     class Frame(
         val bitmap: Bitmap,
-        /** 已模糊并预烧 scrim 的纹理像素，供逐像素折射直接读取（与 bitmap 内容一致）。 */
+        /** 原始未模糊、未预烧 scrim 的纹理像素（与 bitmap 内容一致）；GPU 路径直接上传它。 */
         val pixels: IntArray,
         /** 抓帧时的屏幕宽（px），纹理坐标基准。 */
         val screenWidth: Int,
@@ -137,14 +182,104 @@ object QSLiquidGlassBackdrop {
         val scaleX: Float,
         /** 纹理相对屏幕的 Y 缩放比 = bitmap.height / screenHeight。 */
         val scaleY: Float,
-        /** 同源莫奈 scrim（已预烧进 pixels）。 */
+        /** 同源莫奈 scrim：由 GPU shader 在采样时混合；CPU 回退在 [effectivePixels] 中预烧。 */
         val scrimColor: Int,
         /** 浅色主题：高光与边缘光改暗色，避免把采样纹理洗白。 */
         val lightText: Boolean,
         /** 抓到的原始帧平均亮度（0..255），用于区分干净帧与 scrim 压黑帧。 */
         val avgLuma: Int = -1,
+        /** CPU 回退时等效的模糊半径（纹理像素），0 表示关闭模糊。 */
+        val blurRadius: Int = 0,
         val capturedAt: Long = System.currentTimeMillis(),
-    )
+    ) {
+        @Volatile private var processed: IntArray? = null
+
+        /**
+         * 仅 CPU 回退调用：按帧懒计算一次 3 组盒式模糊 + scrim 预烧，结果缓存复用。
+         * GPU 路径完全不触发这段代码，抓帧 worker 也彻底免除全图模糊/混色开销。
+         */
+        @Synchronized
+        fun effectivePixels(): IntArray {
+            processed?.let { return it }
+            val w = bitmap.width
+            val h = bitmap.height
+            val out = pixels.copyOf()
+            if (blurRadius > 0) {
+                repeat(3) { boxBlur(out, w, h, blurRadius) }
+            }
+            val sa = Color.alpha(scrimColor)
+            if (sa > 0) {
+                val sr = Color.red(scrimColor)
+                val sg = Color.green(scrimColor)
+                val sb = Color.blue(scrimColor)
+                val ia = 255 - sa
+                for (i in out.indices) {
+                    val p = out[i]
+                    out[i] = (0xFF shl 24) or
+                        ((((p shr 16 and 0xFF) * ia + sr * sa) / 255) shl 16) or
+                        ((((p shr 8 and 0xFF) * ia + sg * sa) / 255) shl 8) or
+                        (((p and 0xFF) * ia + sb * sa) / 255)
+                }
+            }
+            processed = out
+            return out
+        }
+
+        /** 可分离 3 盒式模糊（近似高斯），与 GPU 两趟 9-tap 高斯观感对齐。 */
+        private fun boxBlur(px: IntArray, w: Int, h: Int, radius: Int) {
+            val n = px.size
+            val tmp = blurTmp?.let { if (it.size >= n) it else IntArray(n).also { a -> blurTmp = a } }
+                ?: IntArray(n).also { a -> blurTmp = a }
+            val size = radius * 2 + 1
+            for (y in 0 until h) {
+                val row = y * w
+                var sumR = 0; var sumG = 0; var sumB = 0
+                for (k in -radius..radius) {
+                    val i = if (k < 0) 0 else if (k >= w) w - 1 else k
+                    val p = px[row + i]
+                    sumR += p shr 16 and 0xFF
+                    sumG += p shr 8 and 0xFF
+                    sumB += p and 0xFF
+                }
+                for (x in 0 until w) {
+                    tmp[row + x] = (0xFF shl 24) or (sumR / size shl 16) or
+                        (sumG / size shl 8) or (sumB / size)
+                    val o = x - radius
+                    val i = x + radius + 1
+                    val out = px[row + if (o < 0) 0 else o]
+                    val inn = px[row + if (i >= w) w - 1 else i]
+                    sumR += (inn shr 16 and 0xFF) - (out shr 16 and 0xFF)
+                    sumG += (inn shr 8 and 0xFF) - (out shr 8 and 0xFF)
+                    sumB += (inn and 0xFF) - (out and 0xFF)
+                }
+            }
+            for (x in 0 until w) {
+                var sumR = 0; var sumG = 0; var sumB = 0
+                for (k in -radius..radius) {
+                    val j = if (k < 0) 0 else if (k >= h) h - 1 else k
+                    val p = tmp[j * w + x]
+                    sumR += p shr 16 and 0xFF
+                    sumG += p shr 8 and 0xFF
+                    sumB += p and 0xFF
+                }
+                for (y in 0 until h) {
+                    px[y * w + x] = (0xFF shl 24) or (sumR / size shl 16) or
+                        (sumG / size shl 8) or (sumB / size)
+                    val o = y - radius
+                    val i = y + radius + 1
+                    val out = tmp[(if (o < 0) 0 else o) * w + x]
+                    val inn = tmp[(if (i >= h) h - 1 else i) * w + x]
+                    sumR += (inn shr 16 and 0xFF) - (out shr 16 and 0xFF)
+                    sumG += (inn shr 8 and 0xFF) - (out shr 8 and 0xFF)
+                    sumB += (inn and 0xFF) - (out and 0xFF)
+                }
+            }
+        }
+
+        companion object {
+            private var blurTmp: IntArray? = null
+        }
+    }
 
     /** 触发一次抓帧；[log] 回传诊断信息给 HookLog。 */
     fun capture(
@@ -177,89 +312,78 @@ object QSLiquidGlassBackdrop {
                         .coerceIn(120, screenW).coerceAtMost(screenW)
                     val outH = (screenH.toFloat() * outW.toFloat() / screenW.toFloat()).toInt()
                         .coerceIn(120, screenH).coerceAtMost(screenH)
-                    // 仅实时采样需要抑制玻璃自绘：展开首帧玻璃尚未绘制无需抑制，
-                    // 避免默认模式下引入额外等待。等两帧 VSync 让隐藏生效后再抓。
+                    // 优先走 SurfaceFlinger 排除 Shade 子树的 layer 捕获：
+                    // 直接得到 Shade 后方壁纸 + 应用窗口，无需 suppressDraw / sleep，
+                    // 实时采样无自反馈也无额外两帧等待。失败时回退全屏 screenshot。
                     val realtime = look.sampleFps > 0
-                    if (realtime) {
-                        suppressDraw = true
-                        notifyGeometryChanged()
-                        Thread.sleep(32)
-                    }
-                    try {
-                        hw = grabScreen(crop, outW, outH)
-                    } finally {
+                    val layerBmp = runCatching {
+                        GlassLayerBridgeHooks.captureBehindShade(crop, outW, outH)
+                    }.getOrNull()
+                    val path = if (layerBmp != null) "layer_excluding" else "screenshot"
+                    if (layerBmp != null) {
+                        hw = layerBmp
+                    } else {
+                        // 仅回退路径的实时采样需要抑制玻璃自绘；等两帧 VSync 让隐藏生效后再抓
                         if (realtime) {
-                            suppressDraw = false
+                            suppressDraw = true
                             notifyGeometryChanged()
+                            Thread.sleep(32)
+                        }
+                        try {
+                            hw = grabScreen(crop, outW, outH)
+                        } finally {
+                            if (realtime) {
+                                suppressDraw = false
+                                notifyGeometryChanged()
+                            }
                         }
                     }
                     val source = hw
                     if (source != null && !source.isRecycled && source.width > 0 && source.height > 0) {
-                        val copy = runCatching {
+                        // layer_excluding 已返回独立 ARGB_8888 位图，直接 getPixels；
+                        // 回退 screenshot 路径可能得到 Config#HARDWARE，必须先拷成软件位图。
+                        val sw = if (source.config == Bitmap.Config.HARDWARE) {
                             source.copy(Bitmap.Config.ARGB_8888, false)
-                        }.getOrNull()
-                        if (copy != null && !copy.isRecycled && copy.width > 0 && copy.height > 0) {
-                            val bw = copy.width; val bh = copy.height
-                            val px = IntArray(bw * bh)
-                            copy.getPixels(px, 0, bw, 0, 0, bw, bh)
-                            runCatching { copy.recycle() }
-                            val white = whiteRatio(px)
-                            val luma = avgLuma(px)
-                            if (white > 92) {
-                                log("event=qs_glass_capture result=fail reason=white_frame white=$white% luma=$luma")
-                            } else {
-                                val down = (screenW / bw).coerceIn(1, 8)
-                                val blurRadius = if (strength > 0) {
-                                    (strength.toFloat() * 2.6f / down).toInt().coerceIn(1, 24)
-                                } else 0
-                                // 仅开启模糊时做盒式模糊；关闭时保留清晰采样，
-                                // 让液态玻璃的边缘折射与色散真实可见
-                                if (blurRadius > 0) {
-                                    repeat(3) { runCatching { boxBlur(px, bw, bh, blurRadius) } }
-                                }
-                                val scaleX = bw.toFloat() / screenW.toFloat()
-                                val scaleY = bh.toFloat() / screenH.toFloat()
-                                // 采样遮罩层不透明度由独立滑块直接给出，不再固定乘 0.85
-                                val glassScrim = scrimColor
-                                // scrim 直接混入 px，使 Frame.pixels 与 Frame.bitmap 严格一致；
-                                // 渲染器只读 pixels，不再有第二份数据源
-                                val sa = Color.alpha(glassScrim)
-                                if (sa > 0) {
-                                    val sr = Color.red(glassScrim)
-                                    val sg = Color.green(glassScrim)
-                                    val sb = Color.blue(glassScrim)
-                                    val ia = 255 - sa
-                                    for (i in px.indices) {
-                                        val p = px[i]
-                                        px[i] = (0xFF shl 24) or
-                                            ((((p shr 16 and 0xFF) * ia + sr * sa) / 255) shl 16) or
-                                            ((((p shr 8 and 0xFF) * ia + sg * sa) / 255) shl 8) or
-                                            (((p and 0xFF) * ia + sb * sa) / 255)
-                                    }
-                                }
-                                val bmp = nextBuffer(bw, bh)
-                                bmp.setPixels(px, 0, bw, 0, 0, bw, bh)
-                                bufferIndex = (bufferIndex + 1) % 3
-                                if (gen == generation) {
-                                    publish(
-                                        Frame(
-                                            bmp, px, screenW, screenH, scaleX, scaleY,
-                                            glassScrim, lightText, luma,
-                                        ),
-                                    )
-                                    ok = true
-                                    log(
-                                        "event=qs_glass_capture result=ok path=screenshot root=$rootInfo " +
-                                            "screen=${screenW}x${screenH} out=${bw}x${bh} " +
-                                            "blur=$strength blurRadius=$blurRadius " +
-                                            "scaleX=$scaleX scaleY=$scaleY white=$white% luma=$luma " +
-                                            "fps=${look.sampleFps} buf=$bufferIndex gen=$gen " +
-                                            "takenMs=${android.os.SystemClock.uptimeMillis() - startMs}",
-                                    )
-                                }
-                            }
+                                ?: throw IllegalStateException("hardware_bitmap_copy_null")
+                        } else source
+                        val bw = sw.width; val bh = sw.height
+                        val (bmp, px) = nextBuffer(bw, bh)
+                        sw.getPixels(px, 0, bw, 0, 0, bw, bh)
+                        if (sw !== source) runCatching { sw.recycle() }
+                        val stats = frameStats(px)
+                        val white = (stats ushr 32).toInt()
+                        val luma = stats.toInt()
+                        if (white > 92) {
+                            log("event=qs_glass_capture result=fail reason=white_frame white=$white% luma=$luma")
                         } else {
-                            log("event=qs_glass_capture result=fail reason=copy_null")
+                            val down = (screenW / bw).coerceIn(1, 8)
+                            val blurRadius = if (strength > 0) {
+                                (strength.toFloat() * 2.6f / down).toInt().coerceIn(1, 24)
+                            } else 0
+                            // 模糊与 scrim 预烧已全部移到 GPU shader：
+                            // 抓帧 worker 只保留原始像素拷贝，避免每帧在 CPU 上做 6 遍全图盒式模糊与混色。
+                            val scaleX = bw.toFloat() / screenW.toFloat()
+                            val scaleY = bh.toFloat() / screenH.toFloat()
+                            val glassScrim = scrimColor
+                            bmp.setPixels(px, 0, bw, 0, 0, bw, bh)
+                            bufferIndex = (bufferIndex + 1) % 3
+                            if (gen == generation) {
+                                publish(
+                                    Frame(
+                                        bmp, px, screenW, screenH, scaleX, scaleY,
+                                        glassScrim, lightText, luma, blurRadius,
+                                    ),
+                                )
+                                ok = true
+                                log(
+                                    "event=qs_glass_capture result=ok path=$path root=$rootInfo " +
+                                        "screen=${screenW}x${screenH} out=${bw}x${bh} " +
+                                        "blur=$strength blurRadius=$blurRadius gpuFx=1 " +
+                                        "scaleX=$scaleX scaleY=$scaleY white=$white% luma=$luma " +
+                                        "fps=${look.sampleFps} buf=$bufferIndex gen=$gen " +
+                                        "takenMs=${android.os.SystemClock.uptimeMillis() - startMs}",
+                                )
+                            }
                         }
                     } else {
                         log("event=qs_glass_capture result=fail reason=bitmap_null")
@@ -271,6 +395,7 @@ object QSLiquidGlassBackdrop {
                 } else ""
                 log("event=qs_glass_capture result=error err=$t$stack")
             } finally {
+                lastTakenMs = android.os.SystemClock.uptimeMillis() - startMs
                 runCatching { hw?.recycle() }
                 busy = false
                 onResult(ok)
@@ -278,74 +403,30 @@ object QSLiquidGlassBackdrop {
         }
     }
 
-    /** 可分离 3 盒式模糊（近似高斯），只在小分辨率像素数组上执行。 */
-    private fun boxBlur(px: IntArray, w: Int, h: Int, radius: Int) {
-        val tmp = IntArray(px.size)
-        val size = radius * 2 + 1
-        for (y in 0 until h) {
-            val row = y * w
-            var sumR = 0; var sumG = 0; var sumB = 0; var sumA = 0
-            for (k in -radius..radius) {
-                val p = px[row + k.coerceIn(0, w - 1)]
-                sumA += p ushr 24; sumR += p shr 16 and 0xFF
-                sumG += p shr 8 and 0xFF; sumB += p and 0xFF
-            }
-            for (x in 0 until w) {
-                tmp[row + x] = (sumA / size shl 24) or (sumR / size shl 16) or
-                    (sumG / size shl 8) or (sumB / size)
-                val out = px[row + (x - radius).coerceIn(0, w - 1)]
-                val inn = px[row + (x + radius + 1).coerceIn(0, w - 1)]
-                sumA += (inn ushr 24) - (out ushr 24)
-                sumR += (inn shr 16 and 0xFF) - (out shr 16 and 0xFF)
-                sumG += (inn shr 8 and 0xFF) - (out shr 8 and 0xFF)
-                sumB += (inn and 0xFF) - (out and 0xFF)
-            }
-        }
-        for (x in 0 until w) {
-            var sumR = 0; var sumG = 0; var sumB = 0; var sumA = 0
-            for (k in -radius..radius) {
-                val p = tmp[k.coerceIn(0, h - 1) * w + x]
-                sumA += p ushr 24; sumR += p shr 16 and 0xFF
-                sumG += p shr 8 and 0xFF; sumB += p and 0xFF
-            }
-            for (y in 0 until h) {
-                px[y * w + x] = (sumA / size shl 24) or (sumR / size shl 16) or
-                    (sumG / size shl 8) or (sumB / size)
-                val out = tmp[(y - radius).coerceIn(0, h - 1) * w + x]
-                val inn = tmp[(y + radius + 1).coerceIn(0, h - 1) * w + x]
-                sumA += (inn ushr 24) - (out ushr 24)
-                sumR += (inn shr 16 and 0xFF) - (out shr 16 and 0xFF)
-                sumG += (inn shr 8 and 0xFF) - (out shr 8 and 0xFF)
-                sumB += (inn and 0xFF) - (out and 0xFF)
-            }
-        }
-    }
-
-    private fun grabScreen(crop: Rect, outW: Int, outH: Int): Bitmap? {
-        val sc = Class.forName("android.view.SurfaceControl")
-        val m = sc.getDeclaredMethod(
+    private val screenshotMethod: java.lang.reflect.Method by lazy {
+        Class.forName("android.view.SurfaceControl").getDeclaredMethod(
             "screenshot",
             Rect::class.java, Int::class.javaPrimitiveType,
             Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
         )
-        return m.invoke(null, Rect(crop), outW, outH, 0) as? Bitmap
     }
 
-    private fun whiteRatio(px: IntArray): Int {
+    private fun grabScreen(crop: Rect, outW: Int, outH: Int): Bitmap? =
+        screenshotMethod.invoke(null, Rect(crop), outW, outH, 0) as? Bitmap
+
+    /** 单次遍历同时算白帧占比与平均亮度，打包为 (white% shl 32) or luma，零额外分配。 */
+    private fun frameStats(px: IntArray): Long {
         var white = 0
-        for (p in px) if ((p and 0xFFFFFF) >= 0xE0E0E0) white++
-        return white * 100 / px.size.coerceAtLeast(1)
-    }
-
-    private fun avgLuma(px: IntArray): Int {
         var sum = 0L
         for (p in px) {
+            if ((p and 0xFFFFFF) >= 0xE0E0E0) white++
             val r = p shr 16 and 0xFF
             val g = p shr 8 and 0xFF
             val b = p and 0xFF
             sum += (r * 77 + g * 150 + b * 29) shr 8
         }
-        return (sum / px.size.coerceAtLeast(1)).toInt()
+        val n = px.size.coerceAtLeast(1)
+        return ((white * 100L / n) shl 32) or ((sum / n) and 0xFFFFFFFFL)
     }
 
     fun release() {
@@ -361,8 +442,18 @@ object QSLiquidGlassBackdrop {
         var width: Float = 0f,
         var height: Float = 0f,
         var radius: Float = 0f,
-        var shadow: Boolean = true,
         var active: Boolean = false,
+        /** 逐帧绘制变换（HyperOS reveal 缩放/位移/淡入）：由 Draw 阶段回调写入，零状态零重组。 */
+        var scaleX: Float = 1f,
+        var scaleY: Float = 1f,
+        var translationX: Float = 0f,
+        var translationY: Float = 0f,
+        var contentAlpha: Float = 1f,
+        var revealUpdate: (() -> Unit)? = null,
+        /** 下边两角圆角；普通磁贴与 [radius] 相同，滑块分段轨道内端小圆角。 */
+        var radiusBottom: Float = 0f,
+        /** 滑块分段轨道：只参与 GPU 折射图元，不创建高光叠加层（与滑块自绘观感一致）。 */
+        var isSliderSegment: Boolean = false,
     )
 
     private val tiles = java.util.Collections.synchronizedList(ArrayList<GlassTile>())
@@ -373,6 +464,18 @@ object QSLiquidGlassBackdrop {
     fun snapshotTiles(owner: View? = null): List<GlassTile> = synchronized(tiles) {
         tiles.filter {
             it.active && it.width >= 2f && it.height >= 2f && (owner == null || it.owner === owner)
+        }
+    }
+
+    /** 每帧复用的快照写入：滚动时省去 filter 的 ArrayList 分配。 */
+    fun snapshotTilesInto(owner: View?, out: MutableList<GlassTile>) {
+        synchronized(tiles) {
+            out.clear()
+            for (t in tiles) {
+                if (t.active && t.width >= 2f && t.height >= 2f &&
+                    (owner == null || t.owner === owner)
+                ) out.add(t)
+            }
         }
     }
 
@@ -472,10 +575,6 @@ internal class QSLiquidGlassTileRenderer(
     private val outPx: IntArray
     private val dst = RectF()
 
-    private var shadow: Bitmap? = null
-    private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
-    private val shadowRect = RectF()
-
     /** 诊断用：最近一次 render 的首像素纹理锚点。 */
     var diagTex = ""
     var diagScreen = ""
@@ -488,11 +587,10 @@ internal class QSLiquidGlassTileRenderer(
     private var lastBuf: Bitmap? = null
 
     init {
-        // 0.45x、上限 88 生成折射位图并由 GPU drawBitmap 双线性放大：
-        // 折射是连续的柔和光学畸变，低分辨率放大后肉眼几乎无差，
-        // 但主线程逐像素采样量降到原先 (0.65x/128) 的约 40%。
-        outW = (w * 0.45f).toInt().coerceIn(12, 88)
-        outH = (h * 0.45f).toInt().coerceIn(12, 88)
+        // 0.7x、上限 140：CPU 回退路径也保证折射轮廓边缘锐度，
+        // alpha 按输出像素跨度做精确抗锯齿，避免放大后产生宽糊边
+        outW = (w * 0.70f).toInt().coerceIn(12, 140)
+        outH = (h * 0.70f).toInt().coerceIn(12, 140)
         val n = outW * outH
         mapX = FloatArray(n); mapY = FloatArray(n)
         chroma = FloatArray(n)
@@ -527,7 +625,8 @@ internal class QSLiquidGlassTileRenderer(
                 val qx = abs(lx) - (hw - radius)
                 val qy = abs(ly) - (hh - radius)
                 val d = if (qx > 0f && qy > 0f) sqrt(qx * qx + qy * qy) - radius else max(qx, qy) - radius
-                alpha[i] = ((0.5f - d) * 255f).toInt().coerceIn(0, 255)
+                // 过渡宽度 = 1 输出像素对应的屏幕距离，避免降采样欠采样导致放大糊边
+                alpha[i] = ((0.5f - d / max(stepX, stepY)) * 255f).toInt().coerceIn(0, 255)
                 if (alpha[i] == 0) continue
 
                 val ax = if (lx < 0f) -1f else 1f
@@ -559,17 +658,17 @@ internal class QSLiquidGlassTileRenderer(
      * 渲染本磁贴的折射位图。[screenLeft]/[screenTop] 是磁贴在屏幕中的绝对左上角。
      */
     fun render(frame: QSLiquidGlassBackdrop.Frame, screenLeft: Float, screenTop: Float): Bitmap {
-        // 屏幕坐标量化到 3px 网格：滚动/动画每帧位移 1~2px 时直接复用上次折射位图，
-        // 目标绘制矩形仍使用精确 localLeft/localTop，采样偏差 ≤3px（0.45x 纹理下 <1.4 纹素）。
-        val qx = (screenLeft / 3f).toInt().toFloat() * 3f
-        val qy = (screenTop / 3f).toInt().toFloat() * 3f
+        // 不量化屏幕锚点：0.7x 输出下 3px 量化会造成边缘采样错位与模糊；
+        // 完全静止时 qx/qy 不变仍可零成本复用上次位图
+        val qx = screenLeft
+        val qy = screenTop
         if (lastFrameAt == frame.capturedAt && lastScreenX == qx && lastScreenY == qy) {
             lastBuf?.let { return it }
         }
         val bmp = outBmp ?: Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             .also { outBmp = it }
 
-        val src = frame.pixels
+        val src = frame.effectivePixels()
         val bw = frame.bitmap.width
         val bh = frame.bitmap.height
         val maxX = (bw - 1).toFloat()
@@ -642,9 +741,13 @@ internal class QSLiquidGlassTileRenderer(
         localLeft: Float, localTop: Float,
         scrimColor: Int,
         lightText: Boolean,
+        alpha: Float = 1f,
     ) {
+        val a = (alpha * 255f).toInt().coerceIn(0, 255)
+        overlayPaint.alpha = a
+        rimPaint.alpha = a
         val specV = if (lightText) 0 else 255
-        val key = scrimColor.toLong()
+        val key = (scrimColor.toLong() shl 1) or (if (lightText) 1L else 0L)
         if (cachedShaderKey != key) {
             cachedShaderKey = key
             cachedSpecShader = if (specAlpha > 0) RadialGradient(
@@ -667,7 +770,7 @@ internal class QSLiquidGlassTileRenderer(
             if (tintAlpha > 0) {
                 overlayPaint.shader = null
                 overlayPaint.color = Color.argb(
-                    tintAlpha,
+                    (tintAlpha * alpha).toInt().coerceIn(0, 255),
                     Color.red(scrimColor), Color.green(scrimColor), Color.blue(scrimColor),
                 )
                 c.drawRect(0f, 0f, w, h, overlayPaint)
@@ -686,34 +789,6 @@ internal class QSLiquidGlassTileRenderer(
         }
     }
 
-    /** 软阴影：ALPHA_8 1/3 降采样 + BlurMaskFilter，调用前已平移到磁贴左上角。 */
-    fun drawShadow(c: Canvas, density: Float, alpha: Float) {
-        val strength = look.shadow / 100f
-        if (strength <= 0f || density <= 0f) return
-        val pad = 12f * density
-        val bmp = shadow ?: run {
-            val k = 1f / 3f
-            Bitmap.createBitmap(
-                ((w + 2f * pad) * k).toInt().coerceAtLeast(1),
-                ((h + 2f * pad) * k).toInt().coerceAtLeast(1),
-                Bitmap.Config.ALPHA_8,
-            ).also { b ->
-                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    maskFilter = BlurMaskFilter((5f * density * k).coerceAtLeast(0.5f), BlurMaskFilter.Blur.NORMAL)
-                }
-                Canvas(b).drawRoundRect(
-                    pad * k, pad * k, (pad + w) * k, (pad + h) * k,
-                    radius * k, radius * k, p,
-                )
-                shadow = b
-            }
-        }
-        shadowPaint.alpha = (strength * alpha * 255f).toInt().coerceIn(0, 255)
-        val dy = 3.6f * density
-        shadowRect.set(-pad, -pad + dy, w + pad, h + pad + dy)
-        c.drawBitmap(bmp, null, shadowRect, shadowPaint)
-    }
-
     companion object {
         /**
          * 按精确几何/参数构造独立渲染器，绝不跨磁贴共享。
@@ -724,11 +799,6 @@ internal class QSLiquidGlassTileRenderer(
             w: Float, h: Float, radius: Float, look: QSLiquidGlassLook, lightText: Boolean,
         ): QSLiquidGlassTileRenderer =
             QSLiquidGlassTileRenderer(w, h, radius, look, lightText)
-
-        fun geometryKey(
-            w: Float, h: Float, radius: Float, look: QSLiquidGlassLook, lightText: Boolean,
-        ): String = "$w:$h:$radius:${look.refract}:${look.rim}:${look.mag}:" +
-            "${look.chroma}:${look.rimLight}:${look.spec}:${look.tint}:${look.shadow}:$lightText"
 
         /** 双线性采样单通道（色散边缘用），快速 clamp。 */
         private fun sampleChannel(
@@ -872,7 +942,7 @@ class QsGlassBackdropView(
                 val screenTop = cvOrigin[1] + t.y
                 val localLeft = screenLeft - backdropOrigin[0]
                 val localTop = screenTop - backdropOrigin[1]
-                // 屏幕外磁贴直接跳过，不浪费逐像素采样（留出阴影边距）
+                // 屏幕外磁贴直接跳过，不浪费逐像素采样
                 val pad = 24f
                 if (localLeft + t.width < -pad || localTop + t.height < -pad ||
                     localLeft > width + pad || localTop > height + pad
@@ -881,15 +951,6 @@ class QsGlassBackdropView(
                     t.width, t.height, t.radius, cfg, lightText,
                 ).also { renderers[t] = it }
                 renderer.setBackdropOrigin(backdropOrigin[0], backdropOrigin[1])
-                if (t.shadow) {
-                    val sv = c.save()
-                    try {
-                        c.translate(localLeft, localTop)
-                        renderer.drawShadow(c, density, 1f)
-                    } finally {
-                        c.restoreToCount(sv)
-                    }
-                }
                 val bmp = renderer.render(frame, screenLeft, screenTop)
                 c.drawBitmap(bmp, null, renderer.dstRect(localLeft, localTop), drawPaint)
                 renderer.drawOverlays(c, localLeft, localTop, frame.scrimColor, lightText)
@@ -980,19 +1041,47 @@ class QsGlassBackdropView(
 object QSLiquidGlassComposeLayer {
     private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val cvOrigin = FloatArray(2)
+    private val dstRect = RectF()
 
     /** 每磁贴独占渲染器与输出位图；几何/参数变化时才重建，绝不跨磁贴共享。 */
     private class Entry(
-        var key: String,
+        var look: QSLiquidGlassLook,
+        var lightText: Boolean,
+        var w: Float,
+        var h: Float,
+        var radius: Float,
         var renderer: QSLiquidGlassTileRenderer,
-    )
+    ) {
+        fun matches(l: QSLiquidGlassLook, lt: Boolean, tw: Float, th: Float, tr: Float): Boolean =
+            (look === l || look == l) && lightText == lt && w == tw && h == th && radius == tr
+    }
     private val renderers = java.util.IdentityHashMap<QSLiquidGlassBackdrop.GlassTile, Entry>()
+    /** Draw 每帧复用的容器与 Tile 对象，滚动时零集合/对象分配。 */
+    private val snapshot = ArrayList<QSLiquidGlassBackdrop.GlassTile>(32)
+    private val visible = ArrayList<QSLiquidGlassBackdrop.GlassTile>(32)
+    private val gpuTiles = ArrayList<QSLiquidGlassGpu.Tile>(32)
+    private val entries = ArrayList<QSLiquidGlassTileRenderer?>(32)
     private var diagFrameAt = -1L
     private var diagCount = 0
     private var diagLastMs = 0L
 
     /** 参数变化时清空独占渲染器，使其按新 look 重建。 */
     fun invalidate() { synchronized(renderers) { renderers.clear() } }
+
+    /** 玻璃层相对磁贴色块四周内缩，避免 SDF 抗锯齿边缘与 dstRect 亚像素溢出色块轮廓。 */
+    private const val INSET = 2f
+    private fun effLeft(t: QSLiquidGlassBackdrop.GlassTile) =
+        t.x + (t.width - t.width * t.scaleX) * 0.5f + t.translationX
+    private fun effTop(t: QSLiquidGlassBackdrop.GlassTile) =
+        t.y + (t.height - t.height * t.scaleY) * 0.5f + t.translationY
+    private fun effW(t: QSLiquidGlassBackdrop.GlassTile) = t.width * t.scaleX
+    private fun effH(t: QSLiquidGlassBackdrop.GlassTile) = t.height * t.scaleY
+    private fun glassLeft(t: QSLiquidGlassBackdrop.GlassTile) = effLeft(t) + INSET
+    private fun glassTop(t: QSLiquidGlassBackdrop.GlassTile) = effTop(t) + INSET
+    private fun glassW(t: QSLiquidGlassBackdrop.GlassTile) = (effW(t) - INSET * 2f).coerceAtLeast(2f)
+    private fun glassH(t: QSLiquidGlassBackdrop.GlassTile) = (effH(t) - INSET * 2f).coerceAtLeast(2f)
+    private fun glassR(t: QSLiquidGlassBackdrop.GlassTile) =
+        (t.radius * minOf(t.scaleX, t.scaleY) - INSET).coerceAtLeast(0f)
 
     fun draw(
         c: Canvas,
@@ -1011,7 +1100,8 @@ object QSLiquidGlassComposeLayer {
             frame.scaleX <= 0f || frame.scaleY <= 0f ||
             frame.scaleX.isNaN() || frame.scaleY.isNaN()
         ) return
-        val tiles = QSLiquidGlassBackdrop.snapshotTiles(composeView)
+        QSLiquidGlassBackdrop.snapshotTilesInto(composeView, snapshot)
+        val tiles = snapshot
         if (tiles.isEmpty()) return
         QSLiquidGlassBackdrop.offsetOf(composeView, cvOrigin)
 
@@ -1032,47 +1122,156 @@ object QSLiquidGlassComposeLayer {
             ok
         }
 
+        // 先让每个磁贴写入当前帧的 reveal 变换（Draw 阶段纯计算，零状态/零重组），
+        // 再按变换后的矩形筛可见磁贴并求并集 bbox：动画期间每个磁贴精确跟随缩放/位移/淡入。
+        for (t in tiles) t.revealUpdate?.invoke()
+
+        // GPU 正向折射只需覆盖磁贴本体 + 2px 抗锯齿，
+        // 折射采样超出 bbox 的部分由 shader 直接从全屏 backdrop 纹理读取。
+        val pad = 24f
+        visible.clear()
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
         for (t in tiles) {
-            // 三个显式锚点，无任何隐式矩阵
-            val screenLeft = cvOrigin[0] + t.x
-            val screenTop = cvOrigin[1] + t.y
-            val localLeft = t.x - layerOriginX
-            val localTop = t.y - layerOriginY
-            val pad = 24f
-            if (localLeft + t.width < -pad || localTop + t.height < -pad ||
+            val w = glassW(t)
+            val h = glassH(t)
+            val left = glassLeft(t)
+            val top = glassTop(t)
+            val localLeft = left - layerOriginX
+            val localTop = top - layerOriginY
+            if (localLeft + w < -pad || localTop + h < -pad ||
                 localLeft > canvasWidth + pad || localTop > canvasHeight + pad
             ) continue
-            val key = QSLiquidGlassTileRenderer.geometryKey(
-                t.width, t.height, t.radius, look, lightText,
+            visible.add(t)
+            minX = min(minX, left)
+            minY = min(minY, top)
+            maxX = max(maxX, left + w)
+            maxY = max(maxY, top + h)
+        }
+        if (visible.isEmpty()) return
+
+        // 方案 B：离屏 GLES 3.0 一次提交全部兄弟磁贴；失败自动回退 CPU 渲染器
+        for (i in visible.indices) {
+            val t = visible[i]
+            val x = cvOrigin[0] + glassLeft(t)
+            val y = cvOrigin[1] + glassTop(t)
+            // 滑块分段轨道上下圆角不同：外端大圆角、内端小圆角；普通磁贴沿用统一圆角
+            val rt = if (t.isSliderSegment) (t.radius - INSET).coerceAtLeast(0f) else glassR(t)
+            val rb = if (t.isSliderSegment) (t.radiusBottom - INSET).coerceAtLeast(0f) else glassR(t)
+            if (i < gpuTiles.size) {
+                gpuTiles[i].set(x, y, glassW(t), glassH(t), rt, t.contentAlpha, rb)
+            } else {
+                gpuTiles.add(QSLiquidGlassGpu.Tile(
+                    x, y, glassW(t), glassH(t), rt, t.contentAlpha, rb,
+                ))
+            }
+        }
+        while (gpuTiles.size > visible.size) gpuTiles.removeAt(gpuTiles.size - 1)
+        var anchor = "EXPLICIT"
+        val gpu = if (gpuTiles.size <= 32) {
+            QSLiquidGlassGpu.render(
+                frame, cvOrigin[0], cvOrigin[1],
+                minX - 3f, minY - 3f, maxX - minX + 6f, maxY - minY + 6f,
+                gpuTiles, look,
             )
-            val renderer = synchronized(renderers) {
-                val e = renderers[t]
-                if (e != null && e.key == key) e.renderer
-                else QSLiquidGlassTileRenderer.create(
-                    t.width, t.height, t.radius, look, lightText,
-                ).also { r ->
-                    if (e != null) e.renderer = r else renderers[t] = Entry(key, r)
+        } else null
+
+        if (gpu != null) {
+            anchor = "GPU_ES3"
+            // 高光叠加层渲染器：按字段直接比对，零字符串分配；复用列表免每帧分配
+            entries.clear()
+            synchronized(renderers) {
+                for (t in visible) {
+                    // 滑块分段轨道不需要磁贴高光叠加层，直接跳过渲染器创建与叠加绘制
+                    if (t.isSliderSegment) {
+                        entries.add(null)
+                        continue
+                    }
+                    val existing = renderers[t]
+                    val e = if (existing != null && existing.matches(look, lightText, t.width, t.height, t.radius)) {
+                        existing.renderer
+                    } else QSLiquidGlassTileRenderer.create(
+                        t.width, t.height, t.radius, look, lightText,
+                    ).also { r ->
+                        if (existing != null) {
+                            existing.look = look; existing.lightText = lightText
+                            existing.w = t.width; existing.h = t.height; existing.radius = t.radius
+                            existing.renderer = r
+                        } else renderers[t] = Entry(look, lightText, t.width, t.height, t.radius, r)
+                    }
+                    entries.add(e)
                 }
             }
-            if (t.shadow) {
+            // 输出位图是 0.68x 分辨率但内容与 bbox 一一对应，dstRect 用原始 bbox 尺寸，
+            // 绝不能再除 outScale（否则整层被二次放大 1/scale 倍并向右下错位）
+            dstRect.set(
+                gpu.bboxLocalX - layerOriginX, gpu.bboxLocalY - layerOriginY,
+                gpu.bboxLocalX - layerOriginX + gpu.bboxWidth,
+                gpu.bboxLocalY - layerOriginY + gpu.bboxHeight,
+            )
+            drawPaint.alpha = 255
+            c.drawBitmap(gpu.bitmap, null, dstRect, drawPaint)
+            for (i in visible.indices) {
+                val t = visible[i]
+                // 叠加层按未缩放几何缓存，用 Canvas 矩阵跟随 reveal 缩放与内缩，避免动画期间反复重建渲染器
+                val sx = glassW(t) / t.width
+                val sy = glassH(t) / t.height
                 val sv = c.save()
                 try {
-                    c.translate(localLeft, localTop)
-                    renderer.drawShadow(c, density, 1f)
+                    c.translate(glassLeft(t) - layerOriginX, glassTop(t) - layerOriginY)
+                    if (sx != 1f || sy != 1f) c.scale(sx, sy)
+                    entries[i]?.drawOverlays(c, 0f, 0f, frame.scrimColor, lightText, t.contentAlpha)
                 } finally {
                     c.restoreToCount(sv)
                 }
             }
+            if (emitDiag && first === visible[0]) {
+                QSLiquidGlassBackdrop.diagLog(
+                    "event=qs_glass_diag_compose anchor=GPU_ES3 " +
+                        "cv=(${cvOrigin[0].toInt()},${cvOrigin[1].toInt()}) " +
+                        "bbox=(${minX.toInt()},${minY.toInt()})-(${maxX.toInt()},${maxY.toInt()}) " +
+                        "gpu=${gpu.bitmap.width}x${gpu.bitmap.height} " +
+                        "ms=${gpu.elapsedMs} tiles=${visible.size} look=${look.refract}/${look.rim}/${look.mag}",
+                )
+            }
+            return
+        }
+
+        // CPU 回退：保持原有逐磁贴显式单锚点正向折射，同样内缩避免溢出色块边缘
+        for (t in visible) {
+            val drawW = glassW(t)
+            val drawH = glassH(t)
+            val screenLeft = cvOrigin[0] + glassLeft(t)
+            val screenTop = cvOrigin[1] + glassTop(t)
+            val localLeft = glassLeft(t) - layerOriginX
+            val localTop = glassTop(t) - layerOriginY
+            val drawR = if (t.isSliderSegment) minOf(t.radius, t.radiusBottom) else glassR(t)
+            val renderer = synchronized(renderers) {
+                val e = renderers[t]
+                if (e != null && e.matches(look, lightText, drawW, drawH, drawR)) e.renderer
+                else QSLiquidGlassTileRenderer.create(
+                    drawW, drawH, drawR, look, lightText,
+                ).also { r ->
+                    if (e != null) {
+                        e.look = look; e.lightText = lightText
+                        e.w = drawW; e.h = drawH; e.radius = drawR
+                        e.renderer = r
+                    } else renderers[t] = Entry(look, lightText, drawW, drawH, drawR, r)
+                }
+            }
             val bmp = renderer.render(frame, screenLeft, screenTop)
+            drawPaint.alpha = (t.contentAlpha * 255f).toInt().coerceIn(0, 255)
             c.drawBitmap(bmp, null, renderer.dstRect(localLeft, localTop), drawPaint)
-            renderer.drawOverlays(c, localLeft, localTop, frame.scrimColor, lightText)
+            renderer.drawOverlays(c, localLeft, localTop, frame.scrimColor, lightText, t.contentAlpha)
             if (emitDiag && t === first) {
                 QSLiquidGlassBackdrop.diagLog(
                     "event=qs_glass_diag_compose screen=(${screenLeft.toInt()},${screenTop.toInt()}) " +
                         "local=(${localLeft.toInt()},${localTop.toInt()}) " +
                         "cv=(${cvOrigin[0].toInt()},${cvOrigin[1].toInt()}) " +
                         "layer=(${layerOriginX.toInt()},${layerOriginY.toInt()}) " +
-                        "tex=${renderer.diagTex} anchor=EXPLICIT " +
+                        "tex=${renderer.diagTex} anchor=$anchor " +
                         "tiles=${tiles.size} wh=${t.width.toInt()}x${t.height.toInt()} r=${t.radius.toInt()}",
                 )
             }

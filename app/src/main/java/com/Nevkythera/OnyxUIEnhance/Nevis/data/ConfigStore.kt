@@ -899,7 +899,6 @@ class NevisConfig {
         const val KEY_QS_GLASS_TINT = "nevis_qs_glass_tint"
         const val KEY_QS_GLASS_RIM_LIGHT = "nevis_qs_glass_rim_light"
         const val KEY_QS_GLASS_SPEC = "nevis_qs_glass_spec"
-        const val KEY_QS_GLASS_SHADOW = "nevis_qs_glass_shadow"
         const val KEY_QS_GLASS_SAMPLE_SCALE = "nevis_qs_glass_sample_scale"
         const val KEY_QS_GLASS_SAMPLE_FPS = "nevis_qs_glass_sample_fps"
         /** 采样遮罩层（预烧进玻璃背景帧）独立调节：不透明度 / 染色浓度 / 深浅色色调。 */
@@ -912,7 +911,7 @@ class NevisConfig {
         val QS_GLASS_KEYS = listOf(
             KEY_QS_GLASS_BLUR, KEY_QS_GLASS_BLUR_RADIUS, KEY_QS_GLASS_REFRACT, KEY_QS_GLASS_RIM,
             KEY_QS_GLASS_MAG, KEY_QS_GLASS_CHROMA, KEY_QS_GLASS_TINT, KEY_QS_GLASS_RIM_LIGHT,
-            KEY_QS_GLASS_SPEC, KEY_QS_GLASS_SHADOW, KEY_QS_GLASS_SAMPLE_SCALE, KEY_QS_GLASS_SAMPLE_FPS,
+            KEY_QS_GLASS_SPEC, KEY_QS_GLASS_SAMPLE_SCALE, KEY_QS_GLASS_SAMPLE_FPS,
             KEY_QS_GLASS_SCRIM_OPACITY, KEY_QS_GLASS_SCRIM_CONCENTRATION, KEY_QS_GLASS_SCRIM_TONE,
         )
         /** 自绘控制中心状态栏对齐方式：right=居右（默认）、center=居中、left=居左。 */
@@ -1491,8 +1490,8 @@ class NevisConfig {
             KEY_QS_TILE_DETAIL_CARD to setOf(ScopeTarget.SYSTEM_UI),
             // ★ 新卡片三处注册①：NevisQS 面板总门控（SystemUI hook 门控）。
             KEY_NEVIS_QS_PANEL to setOf(ScopeTarget.SYSTEM_UI),
-            KEY_NEVIS_QS_SCRIM_OPACITY to setOf(ScopeTarget.SYSTEM_UI),
-            KEY_NEVIS_QS_SCRIM_CONCENTRATION to setOf(ScopeTarget.SYSTEM_UI),
+            // NevisQS 面板内的 scrim 不透明度/染色浓度刻意不登记 SCOPE_TAGS：
+            // 直写 committed + 广播热更新，由 MonetQSHooks 直读 HookConfigCache 实时生效，不进重启菜单。
             // M3E 样式 QS 磁贴图标刻意不登记 SCOPE_TAGS：与 QS 磁贴样式一致，直写 committed +
             // 广播，由 QSStyleHooks.onConfigChanged 实时切换，不进「待改动配置」清单。
             // 按压效果与圆角自定义同样直写 committed + 广播实时生效，不进「待改动配置」清单。
@@ -1635,7 +1634,6 @@ class NevisConfig {
             KEY_QS_GLASS_TINT to R.string.nevis_qs_glass_tint,
             KEY_QS_GLASS_RIM_LIGHT to R.string.nevis_qs_glass_rim_light,
             KEY_QS_GLASS_SPEC to R.string.nevis_qs_glass_spec,
-            KEY_QS_GLASS_SHADOW to R.string.nevis_qs_glass_shadow,
             KEY_QS_GLASS_SAMPLE_SCALE to R.string.nevis_qs_glass_sample_scale,
             KEY_QS_GLASS_SAMPLE_FPS to R.string.nevis_qs_glass_sample_fps,
             KEY_QS_GLASS_SCRIM_OPACITY to R.string.nevis_qs_glass_scrim_opacity,
@@ -2373,9 +2371,10 @@ class ConfigStore(private val repo: XposedRepo) {
             tint = readI(NevisConfig.KEY_QS_GLASS_TINT, d.tint).coerceIn(0, 30),
             rimLight = readI(NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight).coerceIn(0, 100),
             spec = readI(NevisConfig.KEY_QS_GLASS_SPEC, d.spec).coerceIn(0, 60),
-            shadow = readI(NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow).coerceIn(0, 60),
             sampleScale = readI(NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale).coerceIn(20, 100),
-            sampleFps = readI(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps).coerceIn(0, 30),
+            sampleFps = QSLiquidGlassLook.normalizeSampleFps(
+                readI(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps),
+            ),
             scrimOpacity = readI(NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity).coerceIn(0, 100),
             scrimConcentration = readI(
                 NevisConfig.KEY_QS_GLASS_SCRIM_CONCENTRATION, d.scrimConcentration,
@@ -3093,16 +3092,12 @@ class ConfigStore(private val repo: XposedRepo) {
                 val v = (value as Int).coerceIn(0, 60)
                 update(key, v) { nevisQsGlassLook.value = cur.copy(spec = v) }
             }
-            NevisConfig.KEY_QS_GLASS_SHADOW -> {
-                val v = (value as Int).coerceIn(0, 60)
-                update(key, v) { nevisQsGlassLook.value = cur.copy(shadow = v) }
-            }
             NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE -> {
                 val v = (value as Int).coerceIn(20, 100)
                 update(key, v) { nevisQsGlassLook.value = cur.copy(sampleScale = v) }
             }
             NevisConfig.KEY_QS_GLASS_SAMPLE_FPS -> {
-                val v = (value as Int).coerceIn(0, 30)
+                val v = QSLiquidGlassLook.normalizeSampleFps(value as Int)
                 update(key, v) { nevisQsGlassLook.value = cur.copy(sampleFps = v) }
             }
             NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY -> {
@@ -3133,7 +3128,6 @@ class ConfigStore(private val repo: XposedRepo) {
         writeInt(NevisConfig.KEY_QS_GLASS_TINT, d.tint)
         writeInt(NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight)
         writeInt(NevisConfig.KEY_QS_GLASS_SPEC, d.spec)
-        writeInt(NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow)
         writeInt(NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale)
         writeInt(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps)
         writeInt(NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity)
