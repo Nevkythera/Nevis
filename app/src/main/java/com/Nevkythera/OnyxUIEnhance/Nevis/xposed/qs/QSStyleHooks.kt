@@ -92,6 +92,9 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleStatusBar
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleStatusIcon
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleStrings
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleTileData
+import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassBackdrop
+import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassLook
+import com.Nevkythera.OnyxUIEnhance.Nevis.QsGlassBackdropView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.XposedRepo
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
@@ -1004,8 +1007,14 @@ object QSStyleHooks {
             clipToPadding = false
         }
 
+        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+            super.onScrollChanged(l, t, oldl, oldt)
+            QSLiquidGlassBackdrop.notifyGeometryChanged()
+        }
+
         private fun onOverscrollOffsetChanged(value: Float) {
             getChildAt(0)?.translationY = value
+            QSLiquidGlassBackdrop.notifyGeometryChanged()
         }
 
         private fun cancelContentFling() {
@@ -1409,6 +1418,8 @@ object QSStyleHooks {
         var collapsing: Boolean = false,
         /** 上次处于完全收起态：下拉重新展开时把内部滚动容器复位到顶部。 */
         var wasCollapsed: Boolean = true,
+        /** 全屏液态玻璃蒙版：屏幕坐标系采样，一次绘出全部磁贴折射，与滚动/下拉位移解耦。 */
+        val glassBackdrop: QsGlassBackdropView?,
     )
 
     private val overlays = WeakHashMap<ViewGroup, ShadeOverlay>()
@@ -1704,6 +1715,59 @@ object QSStyleHooks {
     /** QS 磁贴未启用 / 启用态圆角百分比（0~100，G2 连续圆角）。 */
     private val tileCornerInactiveState = mutableStateOf(NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT)
     private val tileCornerActiveState = mutableStateOf(NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT)
+    /** QS 磁贴未启用 / 已启用态背景色透明度百分比（0=原色，100=全透明）。 */
+    private val tileBgInactiveOpacityState = mutableStateOf(0)
+    private val tileBgActiveOpacityState = mutableStateOf(0)
+    /** 磁贴背景：default=默认，liquid=液态玻璃。 */
+    private val tileBgStyleState = mutableStateOf(NevisConfig.QS_TILE_BG_DEFAULT)
+    /** 液态玻璃调节参数（对齐 clox droplet 参数）。 */
+    private val glassLookState = mutableStateOf(QSLiquidGlassLook.DEFAULT)
+    /** 液态玻璃抓帧节流时间戳（uptimeMillis）。 */
+    private var lastGlassCaptureMs = 0L
+    /** 液态玻璃抓帧连续失败次数；成功后清零，避免偶发失败导致整次下拉无采样。 */
+    private var glassRetryCount = 0
+    /** 最近一次面板触摸（DOWN/MOVE）时间戳；用于区分「展开初期的 progress≈0」与「已收起」。 */
+    private var glassTouchMs = 0L
+
+    /**
+     * 预抓液态玻璃背景帧：在面板下拉手势 ACTION_DOWN（shade 尚未展开、scrim 未生效）时立即抓一帧，
+     * 拿到的是未被 shade 压黑的下层画面。sampleFps=0 下这一帧会沿用整个展开过程，
+     * 避免等到 progress>0.5 再抓时 SurfaceControl.screenshot 已带上 shade scrim（实测平均亮度仅 22）。
+     */
+    private fun preCaptureGlass(module: YukiModule, reason: String, progress: Float) {
+        if (tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID) return
+        if (QSLiquidGlassBackdrop.busy || QSLiquidGlassBackdrop.frame != null) return
+        if (glassRetryCount >= 24) return
+        val look = glassLookState.value
+        val ctx = hostContext() ?: return
+        val display = runCatching {
+            val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        }.getOrNull()
+        val now = android.os.SystemClock.uptimeMillis()
+        HookLog.w(
+            module, TAG,
+            "event=qs_glass_diag_trigger reason=$reason progress=$progress " +
+                "dt=${now - lastGlassCaptureMs} frameNull=${QSLiquidGlassBackdrop.frame == null} " +
+                "retry=$glassRetryCount fps=${look.sampleFps}",
+        )
+        lastGlassCaptureMs = now
+        glassRetryCount++
+        QSLiquidGlassBackdrop.capture(
+            display = display,
+            root = null,
+            scrimColor = runCatching {
+                MonetQSHooks.glassCaptureScrimColor(
+                    module, ctx, look.scrimOpacity, look.scrimConcentration, look.scrimTone,
+                )
+            }.getOrDefault(0),
+            lightText = !MonetQSHooks.isDarkTheme(),
+            look = look,
+            log = { HookLog.w(module, TAG, it) },
+            onResult = { ok -> if (ok) glassRetryCount = 0 },
+        )
+    }
+    /** 上一帧展开高度 px，用于驱动液态玻璃弯曲弹簧。 */
     private val statusBarAlignState = mutableStateOf(NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
     private val statusBarOffsetState = mutableStateOf(0)
     private val statusBarScaleState = mutableStateOf(1f)
@@ -2134,6 +2198,48 @@ object QSStyleHooks {
         if (next != colorsState.value) colorsState.value = next
     }
 
+    /** 读取液态玻璃参数（对齐 clox droplet 默认值与范围）。 */
+    private fun readGlassLook(module: YukiModule): QSLiquidGlassLook {
+        val d = QSLiquidGlassLook.DEFAULT
+        return QSLiquidGlassLook(
+            blur = readBool(module, NevisConfig.KEY_QS_GLASS_BLUR, d.blur),
+            blurPx = readInt(module, NevisConfig.KEY_QS_GLASS_BLUR_RADIUS, d.blurPx).coerceIn(2, 40),
+            refract = readInt(module, NevisConfig.KEY_QS_GLASS_REFRACT, d.refract).coerceIn(-100, 100),
+            rim = readInt(module, NevisConfig.KEY_QS_GLASS_RIM, d.rim).coerceIn(10, 100),
+            mag = readInt(module, NevisConfig.KEY_QS_GLASS_MAG, d.mag).coerceIn(0, 40),
+            chroma = readInt(module, NevisConfig.KEY_QS_GLASS_CHROMA, d.chroma).coerceIn(0, 100),
+            tint = readInt(module, NevisConfig.KEY_QS_GLASS_TINT, d.tint).coerceIn(0, 30),
+            rimLight = readInt(module, NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight).coerceIn(0, 100),
+            spec = readInt(module, NevisConfig.KEY_QS_GLASS_SPEC, d.spec).coerceIn(0, 60),
+            shadow = readInt(module, NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow).coerceIn(0, 60),
+            sampleScale = readInt(module, NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale).coerceIn(20, 100),
+            sampleFps = readInt(module, NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps).coerceIn(0, 30),
+            scrimOpacity = readInt(
+                module, NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity,
+            ).coerceIn(0, 100),
+            scrimConcentration = readInt(
+                module, NevisConfig.KEY_QS_GLASS_SCRIM_CONCENTRATION, d.scrimConcentration,
+            ).coerceIn(0, 100),
+            scrimTone = readInt(module, NevisConfig.KEY_QS_GLASS_SCRIM_TONE, d.scrimTone).coerceIn(0, 2),
+        )
+    }
+
+    /** 同步磁贴背景样式与液态玻璃参数；样式或参数变化时作废旧帧，下次展开重抓。 */
+    private fun syncGlassConfig(module: YukiModule) {
+        val style = readString(
+            module, NevisConfig.KEY_NEVIS_QS_TILE_BG_STYLE, NevisConfig.QS_TILE_BG_DEFAULT,
+        )
+        val look = readGlassLook(module)
+        val changed = style != tileBgStyleState.value || look != glassLookState.value
+        tileBgStyleState.value = style
+        glassLookState.value = look
+        if (style != NevisConfig.QS_TILE_BG_LIQUID || changed) {
+            runCatching { QSLiquidGlassBackdrop.release() }
+            glassRetryCount = 0
+            lastGlassCaptureMs = 0L
+        }
+    }
+
     private fun ensureHostState(module: YukiModule, context: Context) {
         layoutState.value = normalizeLayout(
             readString(module, NevisConfig.KEY_NEVIS_QS_TILE_LAYOUT, NevisConfig.DEFAULT_NEVIS_QS_TILE_LAYOUT)
@@ -2151,6 +2257,13 @@ object QSStyleHooks {
             module, NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE,
             NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
         ).coerceIn(0, 100)
+        tileBgInactiveOpacityState.value = readInt(
+            module, NevisConfig.KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY, 0,
+        ).coerceIn(0, 100)
+        tileBgActiveOpacityState.value = readInt(
+            module, NevisConfig.KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY, 0,
+        ).coerceIn(0, 100)
+        syncGlassConfig(module)
         statusBarAlignState.value = readString(module, NevisConfig.KEY_NEVIS_QS_STATUS_BAR_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
         statusBarOffsetState.value = readInt(module, NevisConfig.KEY_NEVIS_QS_STATUS_BAR_OFFSET, 0).coerceIn(0, 25)
         dateAlignState.value = readString(
@@ -3703,10 +3816,11 @@ object QSStyleHooks {
      * 自绘磁贴的实时屏幕矩形：
      * tileBounds 缓存的是相对 ComposeView 根的布局坐标（boundsInRoot），不含任何 View 层变换；
      * 这里实时补齐两段变换，使滚动 / 展开 / 超限回弹期间的起点仍然准确：
-     *  1) ComposeView 的屏幕位置：已含祖先 View 的 translationY（默认展开动画）与 scrollY；
-     *  2) ComposeView 自身 matrix：COUI 严格弹簧把超限位移直接写在 sv.getChildAt(0).translationY，
-     *     而 getLocationOnScreen() 不计自身 matrix，故必须单独映射，否则回弹瞬间起点漏算位移。
-     * 注意切勿再改用 boundsInWindow()：它已含 View 层变换，叠加后会重复计入祖先位移。
+     *  1) ComposeView 的屏幕位置：AOSP 11 transformFromViewToWindowSpace() 已同时应用
+     *     祖先 translation/scroll 与 ComposeView 自身 matrix（COUI 严格弹簧的超限位移）；
+     *  2) 由于 getLocationOnScreen() 的 (0,0) 已带自身 matrix 平移，映射局部点时
+     *     必须先扣除该平移、再对局部点施加完整 matrix，否则弹簧位移会被双算。
+     * 注意切勿改用 boundsInWindow()：它已含 View 层变换，叠加后会重复计入祖先位移。
      */
     private fun customAnchorFor(spec: String): android.graphics.Rect? {
         val local = tileBounds[spec] ?: return null
@@ -3714,15 +3828,23 @@ object QSStyleHooks {
         val cv = cur.composeView
         val loc = IntArray(2)
         cv.getLocationOnScreen(loc)
+        var ox = loc[0].toFloat()
+        var oy = loc[1].toFloat()
         val pts = floatArrayOf(
             local.left.toFloat(), local.top.toFloat(),
             local.right.toFloat(), local.bottom.toFloat(),
         )
         val m = cv.matrix
-        if (!m.isIdentity) m.mapPoints(pts)
+        if (!m.isIdentity) {
+            val v = FloatArray(9)
+            m.getValues(v)
+            ox -= v[2]
+            oy -= v[5]
+            m.mapPoints(pts)
+        }
         return android.graphics.Rect(
-            (pts[0] + loc[0]).toInt(), (pts[1] + loc[1]).toInt(),
-            (pts[2] + loc[0]).toInt(), (pts[3] + loc[1]).toInt(),
+            (pts[0] + ox).toInt(), (pts[1] + oy).toInt(),
+            (pts[2] + ox).toInt(), (pts[3] + oy).toInt(),
         )
     }
 
@@ -4154,6 +4276,9 @@ object QSStyleHooks {
         }
         val vis = if (hiddenByAlpha) View.INVISIBLE else View.VISIBLE
         if (cur.root.visibility != vis) cur.root.visibility = vis
+        // 玻璃蒙版在 TopClipContainer 内，显隐/alpha/位移继承 host；仅标脏触发重绘
+        val glass = cur.glassBackdrop
+        if (glass != null && cur.root.visibility == View.VISIBLE) glass.invalidate()
         // 锁屏与非锁屏 QS 展开时逐帧强制压回原生 QS 隐藏/禁点，
         // 覆盖 ROM 手势回调中重新 setVisibility(VISIBLE) 的情况。
         enforceNativeQsHidden(cur.nativeQs, keyguard, npc)
@@ -4538,6 +4663,7 @@ object QSStyleHooks {
         var recomposer: Recomposer? = null
         var recomposerJob: Job? = null
         var owners: HostOwners? = null
+        var glassBackdrop: QsGlassBackdropView? = null
         var nativeQsRef: List<NativeState> = emptyList()
         var attached = false
         try {
@@ -4558,9 +4684,12 @@ object QSStyleHooks {
             val barJob = CoroutineScope(AndroidUiDispatcher.Main + SupervisorJob() + errHandler).launch {
                 barRc.runRecomposeAndApplyChanges()
             }.also { statusBarRecomposerJob = it }
+            // 液态玻璃已迁入 Compose 兄弟层（与磁贴同帧同 Canvas），不再挂载独立全屏蒙版 View；
+            // 诊断日志仍走 HookLog 通道。glassBackdrop 保留用于热重载清理旧版本残留。
+            QSLiquidGlassBackdrop.diagLog = { HookLog.w(module, TAG, it) }
             val h = QsStyleHost(shadeRoot.context, false).apply {
                 setTag("nevis_qs_style_root")
-                setBackgroundColor(colors.container?.toArgb() ?: AColor.TRANSPARENT)
+                setBackgroundColor(AColor.TRANSPARENT)
                 // ★ 不设 LAYER_TYPE_HARDWARE：硬件加速下每个 View 自带 RenderNode，
                 //   alpha / translationY 逐帧动画直接写 RenderNode 属性即可，无需整棵子树
                 //   额外光栅化到一块全屏硬件层。实测给 QsStyleHost 加硬件层会让：
@@ -4591,6 +4720,7 @@ object QSStyleHooks {
             }.also { composeView = it }
             sv.addView(cv)
             val clipBox = TopClipContainer(shadeRoot.context).apply {
+                // 顶部裁切由 TopClipContainer 提供，玻璃层在 Compose 内随滚动容器绘制
                 addView(sv, matchParentParams(this))
             }
             // 状态栏图标挂在滚动容器之上的独立顶部行（不重叠、不随滚动）；
@@ -4761,6 +4891,10 @@ object QSStyleHooks {
                     tilePressEffect = tilePressEffectState.value,
                     cornerInactivePercent = tileCornerInactiveState.value,
                     cornerActivePercent = tileCornerActiveState.value,
+                    tileBgInactiveOpacity = tileBgInactiveOpacityState.value,
+                    tileBgActiveOpacity = tileBgActiveOpacityState.value,
+                    tileBgStyle = tileBgStyleState.value,
+                    glassLook = glassLookState.value,
                     revealState = revealState,
                     revealExpanding = revealExpanding,
                 )
@@ -4789,15 +4923,16 @@ object QSStyleHooks {
             val overlay = ShadeOverlay(
                 h, sv, cv, rc, job, hostOwners,
                 statusBarView, statusBarOwners, statusBarRecomposer, statusBarRecomposerJob,
-                detailCv, nativeQs,
+                detailCv, nativeQs, glassBackdrop = null,
             )
             enforceNativeQsHidden(nativeQs, isKeyguard(npc), npc)
             // 热重载重建单例后旧面板可能仍挂在 shadeRoot 上：先剥离带同 tag 的残留
             // 与旧媒体详情浮层，并释放旧 Composition / Recomposer，保证任意时刻
             // shadeRoot 下只有一个由当前 ClassLoader 驱动的 nevis_qs_style_root，
             // 避免旧状态残留导致部分界面不显示或叠加卡顿。
-            clearStaleOverlayViews(shadeRoot, h, detailCv)
+            clearStaleOverlayViews(shadeRoot, h, detailCv, null)
             overlays[shadeRoot]?.let { stale -> detachShade(module, shadeRoot, stale) }
+            // 玻璃在 Compose 内绘制，shadeRoot 下只添加 host 与详情浮层
             shadeRoot.addView(h, shadeRoot.childCount, matchParentParams(shadeRoot))
             shadeRoot.addView(detailCv, shadeRoot.childCount, matchParentParams(shadeRoot))
 
@@ -4824,6 +4959,7 @@ object QSStyleHooks {
                 mediaDetailProgressJob?.cancel()
                 mediaDetailProgressJob = null
                 runCatching { host?.let { shadeRoot.removeView(it) } }
+                runCatching { glassBackdrop?.let { (it.parent as? ViewGroup)?.removeView(it); it.dispose() } }
                 runCatching { detailView?.let { shadeRoot.removeView(it) } }
                 runCatching { detailView?.disposeComposition() }
                 runCatching { composeView?.disposeComposition() }
@@ -4852,17 +4988,35 @@ object QSStyleHooks {
         shadeRoot: ViewGroup,
         keepRoot: View? = null,
         keepDetail: View? = null,
+        keepGlass: View? = null,
     ) {
         for (i in shadeRoot.childCount - 1 downTo 0) {
             val child = shadeRoot.getChildAt(i) ?: continue
-            val isStaleRoot = child !== keepRoot &&
-                child.getTag() as? String == "nevis_qs_style_root"
+            val tag = child.getTag() as? String
+            val isStaleRoot = child !== keepRoot && tag == "nevis_qs_style_root"
+            val isStaleGlass = child !== keepGlass && tag == "nevis_qs_glass_backdrop"
             val isStaleDetail = child !== keepDetail &&
                 child.elevation == 200f &&
                 child.javaClass.name.contains("ComposeView")
-            if (!isStaleRoot && !isStaleDetail) continue
+            if (!isStaleRoot && !isStaleGlass && !isStaleDetail) continue
             runCatching { disposeStaleComposeTree(child) }
+            // 旧 host 的 TopClipContainer 内可能嵌有上一版玻璃蒙版，需递归释放并移除
+            if (isStaleRoot && child is ViewGroup) removeStaleGlassChildren(child)
+            if (isStaleGlass && child is QsGlassBackdropView) child.dispose()
             runCatching { shadeRoot.removeView(child) }
+        }
+    }
+
+    private fun removeStaleGlassChildren(group: ViewGroup) {
+        val found = ArrayList<View>()
+        fun scan(v: View) {
+            if (v.getTag() as? String == "nevis_qs_glass_backdrop") found += v
+            if (v is ViewGroup) for (i in 0 until v.childCount) v.getChildAt(i)?.let { scan(it) }
+        }
+        scan(group)
+        for (v in found) {
+            if (v is QsGlassBackdropView) runCatching { v.dispose() }
+            runCatching { (v.parent as? ViewGroup)?.removeView(v) }
         }
     }
 
@@ -4891,6 +5045,10 @@ object QSStyleHooks {
         mediaDetailProgressJob = null
         runCatching {
             shadeRoot.removeView(cur.root)
+            cur.glassBackdrop?.let { gb ->
+                runCatching { (gb.parent as? ViewGroup)?.removeView(gb) }
+                runCatching { gb.dispose() }
+            }
             cur.detailView?.let {
                 runCatching { shadeRoot.removeView(it) }
                 runCatching { it.disposeComposition() }
@@ -5171,6 +5329,13 @@ object QSStyleHooks {
                 module, NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE,
                 NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
             ).coerceIn(0, 100)
+            tileBgInactiveOpacityState.value = readInt(
+                module, NevisConfig.KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY, 0,
+            ).coerceIn(0, 100)
+            tileBgActiveOpacityState.value = readInt(
+                module, NevisConfig.KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY, 0,
+            ).coerceIn(0, 100)
+            syncGlassConfig(module)
             statusBarAlignState.value = readString(
                 module, NevisConfig.KEY_NEVIS_QS_STATUS_BAR_ALIGN, NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT,
             )
@@ -5365,6 +5530,56 @@ object QSStyleHooks {
                 .setId("qs_style_shade_host")
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
+                    // 液态玻璃抓帧：排除 SystemUI shade 层抓其下壁纸与应用窗口，纹理固定在屏幕坐标系。
+                    // sampleFps=0 时只抓首帧并在失败时重试；sampleFps>0 时展开态按帧率持续实时采样。
+                    runCatching {
+                        val look = glassLookState.value
+                        val realtime = look.sampleFps > 0
+                        if (tileBgStyleState.value == NevisConfig.QS_TILE_BG_LIQUID &&
+                            !QSLiquidGlassBackdrop.busy &&
+                            (realtime || (QSLiquidGlassBackdrop.frame == null && glassRetryCount < 24))
+                        ) {
+                            val exp = (chain.args.firstOrNull() as? Number)?.toFloat() ?: -1f
+                            // setExpandedHeightInternal 的形参是展开高度（px），不是 0..1 进度。
+                            // 真机日志 exp=15.344437 时抓帧，采样四角 ff16151a（scrim 压黑的过渡帧）。
+                            // 必须除以 getMaxPanelHeight() 归一化，等到展开过半再抓真实背景。
+                            val maxPanelH = readMaxPanelHeight(chain.thisObject)
+                            val progress = if (maxPanelH != null && maxPanelH > 0f) {
+                                (exp / maxPanelH).coerceIn(0f, 1f)
+                            } else -1f
+                            val now = android.os.SystemClock.uptimeMillis()
+                            val interval = QSLiquidGlassBackdrop.intervalForFps(look.sampleFps)
+                            if (progress > 0.5f && now - lastGlassCaptureMs >= interval) {
+                                HookLog.w(
+                                    module, TAG,
+                                    "event=qs_glass_diag_trigger exp=$exp maxPanelH=$maxPanelH progress=$progress " +
+                                        "dt=${now - lastGlassCaptureMs} interval=$interval fps=${look.sampleFps} " +
+                                        "frameNull=${QSLiquidGlassBackdrop.frame == null} retry=$glassRetryCount",
+                                )
+                                val anchor = overlays.values.firstOrNull()?.root
+                                    ?: runCatching { fQsFrame?.get(chain.thisObject) as? View }.getOrNull()
+                                val ctx = anchor?.context
+                                if (anchor != null && ctx != null) {
+                                    lastGlassCaptureMs = now
+                                    glassRetryCount++
+                                    QSLiquidGlassBackdrop.capture(
+                                        display = anchor.display,
+                                        root = anchor.rootView,
+                                        scrimColor = runCatching {
+                                            MonetQSHooks.glassCaptureScrimColor(
+                                                module, ctx,
+                                                look.scrimOpacity, look.scrimConcentration, look.scrimTone,
+                                            )
+                                        }.getOrDefault(0),
+                                        lightText = !MonetQSHooks.isDarkTheme(),
+                                        look = look,
+                                        log = { HookLog.w(module, TAG, it) },
+                                        onResult = { ok -> if (ok) glassRetryCount = 0 },
+                                    )
+                                }
+                            }
+                        }
+                    }.onFailure { HookLog.w(module, TAG, "event=qs_glass_capture_failed err=$it") }
                     val ret = chain.proceed()
                     val npc = chain.thisObject
                     // 锁屏上滑收起（含抬手 fling）期间，按 ROM 锁屏同源公式逐帧同步
@@ -5376,6 +5591,25 @@ object QSStyleHooks {
                         syncKeyguardQsExpansion(npc)
                     }
                     scheduleSyncShade(module, npc)
+                    // 收起或关闭液态玻璃时释放旧帧，保证下一次下拉重新抓干净背景
+                    runCatching {
+                        val exp = (chain.args.firstOrNull() as? Number)?.toFloat() ?: -1f
+                        val maxPanelH = readMaxPanelHeight(npc)
+                        val progress = if (maxPanelH != null && maxPanelH > 0f) {
+                            (exp / maxPanelH).coerceIn(0f, 1f)
+                        } else -1f
+                        // 只在真正收起（exp≈0 且触摸已结束 300ms）时释放：
+                        // 预抓发生在 ACTION_DOWN、progress≈0，若沿用旧的 progress<=0.5 释放条件，
+                        // 展开初期每一帧都会把刚预抓到的干净帧释放掉。
+                        val idle = android.os.SystemClock.uptimeMillis() - glassTouchMs > 500L
+                        if (tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID ||
+                            (progress <= 0.02f && idle)
+                        ) {
+                            QSLiquidGlassBackdrop.release()
+                            lastGlassCaptureMs = 0L
+                            glassRetryCount = 0
+                        }
+                    }
                     ret
                 }
             HookLog.w(module, TAG, "event=qs_style_install result=ok target=$CLS_PVC#setExpandedHeightInternal")
@@ -5693,6 +5927,18 @@ object QSStyleHooks {
                 .setId("qs_style_media_detail_touch")
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .intercept { chain ->
+                    // 面板触摸起点预抓液态玻璃背景帧：此刻 shade 尚未展开、scrim 未生效，
+                    // SurfaceControl.screenshot 抓到的是干净的桌面/应用画面；等到 progress>0.5
+                    // 再抓时合成帧已被 shade scrim 压黑（实测四角 ff16151a）。
+                    runCatching {
+                        val ev = chain.args.firstOrNull() as? android.view.MotionEvent
+                        if (ev != null) {
+                            glassTouchMs = android.os.SystemClock.uptimeMillis()
+                            if (ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                                preCaptureGlass(module, "touch_down", 0f)
+                            }
+                        }
+                    }
                     if (mediaDetailOpenState.value) false else chain.proceed()
                 }
             HookLog.w(module, TAG, "event=qs_style_install result=ok id=qs_style_media_detail_touch")

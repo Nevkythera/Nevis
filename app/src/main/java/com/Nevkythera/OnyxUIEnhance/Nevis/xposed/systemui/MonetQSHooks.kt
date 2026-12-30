@@ -26,6 +26,7 @@ import android.widget.ImageView
 import android.widget.SeekBar
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
+import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookConfigCache
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.HookLog
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QSStyleHooks
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.qs.QsFrameCoalescer
@@ -309,6 +310,46 @@ object MonetQSHooks {
     internal fun paletteForScrim(module: YukiModule, ctx: Context?): QsColorEngine.QsPalette? =
         paletteForGate(module, isDark(ctx), ctx) { scrimGate(module) }
 
+    /**
+     * 供液态玻璃采样层叠加的同源莫奈 scrim（全展开目标色，alpha=配置不透明度）。
+     * 与 [refreshScrim] 完全同色同源，但不乘展开进度 frac，保证展开起点抓的帧
+     * 在整段展开动画里色调稳定。
+     */
+    internal fun liquidGlassScrimColor(module: YukiModule, ctx: Context): Int {
+        val pal = paletteForScrim(module, ctx) ?: return 0
+        val op = (scrimOpacity(module) / 100f).coerceIn(0f, 1f)
+        if (op <= 0f) return 0
+        val conc = (scrimConcentration(module) / 100f).coerceIn(0f, 1f)
+        val neutral = if (isDark(ctx)) Color.BLACK else Color.WHITE
+        val rgb = blendArgb(neutral, pal.scrim, conc)
+        return Color.argb((op * 255f).toInt().coerceIn(0, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+    }
+
+    /**
+     * 采样遮罩层独立配色：与 [liquidGlassScrimColor] 同源莫奈 scrim，但使用玻璃自己的
+     * 不透明度 / 染色浓度 / 深浅色色调（0=跟随系统，1=深色，2=亮色），不与全屏 scrim 耦合。
+     */
+    internal fun glassCaptureScrimColor(
+        module: YukiModule,
+        ctx: Context,
+        opacity: Int,
+        concentration: Int,
+        tone: Int,
+    ): Int {
+        val pal = paletteForScrim(module, ctx) ?: return 0
+        val op = (opacity / 100f).coerceIn(0f, 1f)
+        if (op <= 0f) return 0
+        val conc = (concentration / 100f).coerceIn(0f, 1f)
+        val dark = when (tone) {
+            NevisConfig.QS_GLASS_SCRIM_TONE_DARK -> true
+            NevisConfig.QS_GLASS_SCRIM_TONE_LIGHT -> false
+            else -> isDark(ctx)
+        }
+        val neutral = if (dark) Color.BLACK else Color.WHITE
+        val rgb = blendArgb(neutral, pal.scrim, conc)
+        return Color.argb((op * 255f).toInt().coerceIn(0, 255), Color.red(rgb), Color.green(rgb), Color.blue(rgb))
+    }
+
     // accent 色解析缓存：getIdentifier 结果（id 稳定，永久缓存）+ 色值（2s TTL，
     // 兜住「不重启进程就换壁纸 / 切主题」的罕见场景）。
     @Volatile private var accentColorId = 0
@@ -374,6 +415,9 @@ object MonetQSHooks {
 
     /** 用 Context 判断当前是否深色主题（兼容旧调用点）。 */
     private fun isDark(ctx: Context?): Boolean = realIsDark()
+
+    /** 供液态玻璃判定高光/边缘光的明暗极性。 */
+    internal fun isDarkTheme(): Boolean = realIsDark()
 
     /**
      * 可靠深色检测：不读 SystemUI 那一份「重启后易过期」的 context config，而是
@@ -1142,16 +1186,24 @@ object MonetQSHooks {
      * 「NevisQS 面板」总开关开启时，由 NevisQS 面板的 scrim 设置接管
      * 「莫奈取色优化」中的同名设置；关闭后继续沿用莫奈取色优化的值，两套配置互不覆盖。
      */
+    /**
+     * NevisQS 面板背景 scrim 实时生效：直读配置同步广播写入的 [HookConfigCache]，
+     * 绕开 [cachedInt] 的 1s TTL；仅受「功能总开关」门控，其余逻辑不变。
+     */
     private fun scrimOpacity(module: YukiModule): Int =
         if (QSStyleHooks.isActive(module)) {
-            cachedInt(module, NevisConfig.KEY_NEVIS_QS_SCRIM_OPACITY, 70)
+            val key = NevisConfig.KEY_NEVIS_QS_SCRIM_OPACITY
+            if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, 70)
+            else cachedInt(module, key, 70)
         } else {
             cachedInt(module, NevisConfig.KEY_QS_SCRIM_OPACITY, 70)
         }
 
     private fun scrimConcentration(module: YukiModule): Int =
         if (QSStyleHooks.isActive(module)) {
-            cachedInt(module, NevisConfig.KEY_NEVIS_QS_SCRIM_CONCENTRATION, 50)
+            val key = NevisConfig.KEY_NEVIS_QS_SCRIM_CONCENTRATION
+            if (HookConfigCache.contains(key)) HookConfigCache.getInt(key, 50)
+            else cachedInt(module, key, 50)
         } else {
             cachedInt(module, NevisConfig.KEY_QS_SCRIM_CONCENTRATION, 50)
         }

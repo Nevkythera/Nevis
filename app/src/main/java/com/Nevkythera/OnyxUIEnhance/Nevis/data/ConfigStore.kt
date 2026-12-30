@@ -6,6 +6,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassLook
 import com.Nevkythera.OnyxUIEnhance.Nevis.R
 import com.Nevkythera.OnyxUIEnhance.Nevis.xposed.FineCurve
 
@@ -880,6 +881,40 @@ class NevisConfig {
         const val KEY_NEVIS_QS_TILE_CORNER_ACTIVE = "nevis_qs_tile_corner_active"
         /** 圆角默认百分比：20dp / 约 43dp 半边长 ≈ 46%，保持既有 20dp 圆角观感。 */
         const val DEFAULT_QS_TILE_CORNER_PERCENT = 46
+        /** QS 磁贴未启用态背景色透明度（0~100%）：0%=保持原色，100%=全透明。 */
+        const val KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY = "nevis_qs_tile_bg_inactive_opacity"
+        /** QS 磁贴已启用态背景色透明度（0~100%）：0%=保持原色，100%=全透明。 */
+        const val KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY = "nevis_qs_tile_bg_active_opacity"
+        /** ★ 新卡片三处注册①：磁贴背景：default=默认（色块/线框），liquid=液态玻璃。 */
+        const val KEY_NEVIS_QS_TILE_BG_STYLE = "nevis_qs_tile_bg_style"
+        const val QS_TILE_BG_DEFAULT = "default"
+        const val QS_TILE_BG_LIQUID = "liquid"
+        /** 液态玻璃参数键（对齐 clox droplet 参数，直写 committed + 广播即时生效）。 */
+        const val KEY_QS_GLASS_BLUR = "nevis_qs_glass_blur"
+        const val KEY_QS_GLASS_BLUR_RADIUS = "nevis_qs_glass_blur_radius"
+        const val KEY_QS_GLASS_REFRACT = "nevis_qs_glass_refract"
+        const val KEY_QS_GLASS_RIM = "nevis_qs_glass_rim"
+        const val KEY_QS_GLASS_MAG = "nevis_qs_glass_mag"
+        const val KEY_QS_GLASS_CHROMA = "nevis_qs_glass_chroma"
+        const val KEY_QS_GLASS_TINT = "nevis_qs_glass_tint"
+        const val KEY_QS_GLASS_RIM_LIGHT = "nevis_qs_glass_rim_light"
+        const val KEY_QS_GLASS_SPEC = "nevis_qs_glass_spec"
+        const val KEY_QS_GLASS_SHADOW = "nevis_qs_glass_shadow"
+        const val KEY_QS_GLASS_SAMPLE_SCALE = "nevis_qs_glass_sample_scale"
+        const val KEY_QS_GLASS_SAMPLE_FPS = "nevis_qs_glass_sample_fps"
+        /** 采样遮罩层（预烧进玻璃背景帧）独立调节：不透明度 / 染色浓度 / 深浅色色调。 */
+        const val KEY_QS_GLASS_SCRIM_OPACITY = "nevis_qs_glass_scrim_opacity"
+        const val KEY_QS_GLASS_SCRIM_CONCENTRATION = "nevis_qs_glass_scrim_concentration"
+        const val KEY_QS_GLASS_SCRIM_TONE = "nevis_qs_glass_scrim_tone"
+        const val QS_GLASS_SCRIM_TONE_FOLLOW = 0
+        const val QS_GLASS_SCRIM_TONE_DARK = 1
+        const val QS_GLASS_SCRIM_TONE_LIGHT = 2
+        val QS_GLASS_KEYS = listOf(
+            KEY_QS_GLASS_BLUR, KEY_QS_GLASS_BLUR_RADIUS, KEY_QS_GLASS_REFRACT, KEY_QS_GLASS_RIM,
+            KEY_QS_GLASS_MAG, KEY_QS_GLASS_CHROMA, KEY_QS_GLASS_TINT, KEY_QS_GLASS_RIM_LIGHT,
+            KEY_QS_GLASS_SPEC, KEY_QS_GLASS_SHADOW, KEY_QS_GLASS_SAMPLE_SCALE, KEY_QS_GLASS_SAMPLE_FPS,
+            KEY_QS_GLASS_SCRIM_OPACITY, KEY_QS_GLASS_SCRIM_CONCENTRATION, KEY_QS_GLASS_SCRIM_TONE,
+        )
         /** 自绘控制中心状态栏对齐方式：right=居右（默认）、center=居中、left=居左。 */
         const val KEY_NEVIS_QS_STATUS_BAR_ALIGN = "nevis_qs_status_bar_align"
         const val QS_STATUS_BAR_ALIGN_RIGHT = "right"
@@ -1588,6 +1623,24 @@ class NevisConfig {
             KEY_NEVIS_QS_TILE_PRESS_EFFECT to R.string.nevis_qs_tile_press_effect,
             KEY_NEVIS_QS_TILE_CORNER_INACTIVE to R.string.nevis_qs_tile_corner_inactive,
             KEY_NEVIS_QS_TILE_CORNER_ACTIVE to R.string.nevis_qs_tile_corner_active,
+            KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY to R.string.nevis_qs_tile_bg_inactive_opacity,
+            KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY to R.string.nevis_qs_tile_bg_active_opacity,
+            KEY_NEVIS_QS_TILE_BG_STYLE to R.string.nevis_qs_tile_bg_style,
+            KEY_QS_GLASS_BLUR to R.string.nevis_qs_glass_blur,
+            KEY_QS_GLASS_BLUR_RADIUS to R.string.nevis_qs_glass_blur_radius,
+            KEY_QS_GLASS_REFRACT to R.string.nevis_qs_glass_refract,
+            KEY_QS_GLASS_RIM to R.string.nevis_qs_glass_rim,
+            KEY_QS_GLASS_MAG to R.string.nevis_qs_glass_mag,
+            KEY_QS_GLASS_CHROMA to R.string.nevis_qs_glass_chroma,
+            KEY_QS_GLASS_TINT to R.string.nevis_qs_glass_tint,
+            KEY_QS_GLASS_RIM_LIGHT to R.string.nevis_qs_glass_rim_light,
+            KEY_QS_GLASS_SPEC to R.string.nevis_qs_glass_spec,
+            KEY_QS_GLASS_SHADOW to R.string.nevis_qs_glass_shadow,
+            KEY_QS_GLASS_SAMPLE_SCALE to R.string.nevis_qs_glass_sample_scale,
+            KEY_QS_GLASS_SAMPLE_FPS to R.string.nevis_qs_glass_sample_fps,
+            KEY_QS_GLASS_SCRIM_OPACITY to R.string.nevis_qs_glass_scrim_opacity,
+            KEY_QS_GLASS_SCRIM_CONCENTRATION to R.string.nevis_qs_glass_scrim_concentration,
+            KEY_QS_GLASS_SCRIM_TONE to R.string.nevis_qs_glass_scrim_tone,
             KEY_NEVIS_QS_STATUS_BAR_ALIGN to R.string.nevis_qs_status_bar_align,
             KEY_NEVIS_QS_STATUS_BAR_OFFSET to R.string.nevis_qs_status_bar_offset_left,
             KEY_NEVIS_QS_STATUS_BAR_SCALE to R.string.nevis_qs_status_bar_scale,
@@ -2295,6 +2348,41 @@ class ConfigStore(private val repo: XposedRepo) {
                 NevisConfig.DEFAULT_QS_TILE_CORNER_PERCENT,
             ).coerceIn(0, 100)
         )
+    /** QS 磁贴未启用态背景色透明度百分比（0~100），默认 0%=保持原色。 */
+    val nevisQsTileBgInactiveOpacity: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY, 0).coerceIn(0, 100))
+    /** QS 磁贴已启用态背景色透明度百分比（0~100），默认 0%=保持原色。 */
+    val nevisQsTileBgActiveOpacity: MutableState<Int> =
+        mutableStateOf(readI(NevisConfig.KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY, 0).coerceIn(0, 100))
+    /** 磁贴背景：default=默认（色块/线框），liquid=液态玻璃。 */
+    val nevisQsTileBgStyle: MutableState<String> =
+        mutableStateOf(readS(NevisConfig.KEY_NEVIS_QS_TILE_BG_STYLE, NevisConfig.QS_TILE_BG_DEFAULT))
+    /** 液态玻璃调节参数（对齐 clox droplet 参数，默认与 clox PANEL 一致）。 */
+    val nevisQsGlassLook: MutableState<QSLiquidGlassLook> =
+        mutableStateOf(readGlassLook())
+
+    private fun readGlassLook(): QSLiquidGlassLook {
+        val d = QSLiquidGlassLook.DEFAULT
+        return QSLiquidGlassLook(
+            blur = readB(NevisConfig.KEY_QS_GLASS_BLUR, d.blur),
+            blurPx = readI(NevisConfig.KEY_QS_GLASS_BLUR_RADIUS, d.blurPx).coerceIn(2, 40),
+            refract = readI(NevisConfig.KEY_QS_GLASS_REFRACT, d.refract).coerceIn(-100, 100),
+            rim = readI(NevisConfig.KEY_QS_GLASS_RIM, d.rim).coerceIn(10, 100),
+            mag = readI(NevisConfig.KEY_QS_GLASS_MAG, d.mag).coerceIn(0, 40),
+            chroma = readI(NevisConfig.KEY_QS_GLASS_CHROMA, d.chroma).coerceIn(0, 100),
+            tint = readI(NevisConfig.KEY_QS_GLASS_TINT, d.tint).coerceIn(0, 30),
+            rimLight = readI(NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight).coerceIn(0, 100),
+            spec = readI(NevisConfig.KEY_QS_GLASS_SPEC, d.spec).coerceIn(0, 60),
+            shadow = readI(NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow).coerceIn(0, 60),
+            sampleScale = readI(NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale).coerceIn(20, 100),
+            sampleFps = readI(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps).coerceIn(0, 30),
+            scrimOpacity = readI(NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity).coerceIn(0, 100),
+            scrimConcentration = readI(
+                NevisConfig.KEY_QS_GLASS_SCRIM_CONCENTRATION, d.scrimConcentration,
+            ).coerceIn(0, 100),
+            scrimTone = readI(NevisConfig.KEY_QS_GLASS_SCRIM_TONE, d.scrimTone).coerceIn(0, 2),
+        )
+    }
     /** 状态栏对齐方式：默认居右。 */
     val nevisQsStatusBarAlign: MutableState<String> =
         mutableStateOf(
@@ -2947,6 +3035,112 @@ class ConfigStore(private val repo: XposedRepo) {
         update(NevisConfig.KEY_NEVIS_QS_TILE_CORNER_ACTIVE, v.coerceIn(0, 100)) {
             nevisQsTileCornerActive.value = v.coerceIn(0, 100)
         }
+
+    /** QS 磁贴未启用态背景色透明度（0~100）：直写 committed + 广播，实时生效。 */
+    fun setNevisQsTileBgInactiveOpacity(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_BG_INACTIVE_OPACITY, v.coerceIn(0, 100)) {
+            nevisQsTileBgInactiveOpacity.value = v.coerceIn(0, 100)
+        }
+
+    /** QS 磁贴已启用态背景色透明度（0~100）：直写 committed + 广播，实时生效。 */
+    fun setNevisQsTileBgActiveOpacity(v: Int) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_BG_ACTIVE_OPACITY, v.coerceIn(0, 100)) {
+            nevisQsTileBgActiveOpacity.value = v.coerceIn(0, 100)
+        }
+
+    /** 磁贴背景：直写 committed + 广播，实时切换默认 / 液态玻璃。 */
+    fun setNevisQsTileBgStyle(v: String) =
+        update(NevisConfig.KEY_NEVIS_QS_TILE_BG_STYLE, v) { nevisQsTileBgStyle.value = v }
+
+    /** 液态玻璃单项参数：直写 committed + 广播，实时生效。 */
+    fun setNevisQsGlass(key: String, value: Any) {
+        val cur = nevisQsGlassLook.value
+        // update<reified T> 要求具体 T，不能传 Any；按参数类型分别调用
+        when (key) {
+            NevisConfig.KEY_QS_GLASS_BLUR -> {
+                val v = value as Boolean
+                update(key, v) { nevisQsGlassLook.value = cur.copy(blur = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_BLUR_RADIUS -> {
+                val v = (value as Int).coerceIn(2, 40)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(blurPx = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_REFRACT -> {
+                val v = (value as Int).coerceIn(-100, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(refract = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_RIM -> {
+                val v = (value as Int).coerceIn(10, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(rim = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_MAG -> {
+                val v = (value as Int).coerceIn(0, 40)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(mag = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_CHROMA -> {
+                val v = (value as Int).coerceIn(0, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(chroma = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_TINT -> {
+                val v = (value as Int).coerceIn(0, 30)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(tint = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_RIM_LIGHT -> {
+                val v = (value as Int).coerceIn(0, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(rimLight = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SPEC -> {
+                val v = (value as Int).coerceIn(0, 60)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(spec = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SHADOW -> {
+                val v = (value as Int).coerceIn(0, 60)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(shadow = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE -> {
+                val v = (value as Int).coerceIn(20, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(sampleScale = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SAMPLE_FPS -> {
+                val v = (value as Int).coerceIn(0, 30)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(sampleFps = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY -> {
+                val v = (value as Int).coerceIn(0, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(scrimOpacity = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SCRIM_CONCENTRATION -> {
+                val v = (value as Int).coerceIn(0, 100)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(scrimConcentration = v) }
+            }
+            NevisConfig.KEY_QS_GLASS_SCRIM_TONE -> {
+                val v = (value as Int).coerceIn(0, 2)
+                update(key, v) { nevisQsGlassLook.value = cur.copy(scrimTone = v) }
+            }
+        }
+    }
+
+    /** 液态玻璃恢复 clox PANEL 默认参数。 */
+    fun resetNevisQsGlass() {
+        val d = QSLiquidGlassLook.DEFAULT
+        fun writeInt(key: String, v: Int) = update(key, v) { }
+        update(NevisConfig.KEY_QS_GLASS_BLUR, d.blur) { }
+        writeInt(NevisConfig.KEY_QS_GLASS_BLUR_RADIUS, d.blurPx)
+        writeInt(NevisConfig.KEY_QS_GLASS_REFRACT, d.refract)
+        writeInt(NevisConfig.KEY_QS_GLASS_RIM, d.rim)
+        writeInt(NevisConfig.KEY_QS_GLASS_MAG, d.mag)
+        writeInt(NevisConfig.KEY_QS_GLASS_CHROMA, d.chroma)
+        writeInt(NevisConfig.KEY_QS_GLASS_TINT, d.tint)
+        writeInt(NevisConfig.KEY_QS_GLASS_RIM_LIGHT, d.rimLight)
+        writeInt(NevisConfig.KEY_QS_GLASS_SPEC, d.spec)
+        writeInt(NevisConfig.KEY_QS_GLASS_SHADOW, d.shadow)
+        writeInt(NevisConfig.KEY_QS_GLASS_SAMPLE_SCALE, d.sampleScale)
+        writeInt(NevisConfig.KEY_QS_GLASS_SAMPLE_FPS, d.sampleFps)
+        writeInt(NevisConfig.KEY_QS_GLASS_SCRIM_OPACITY, d.scrimOpacity)
+        writeInt(NevisConfig.KEY_QS_GLASS_SCRIM_CONCENTRATION, d.scrimConcentration)
+        writeInt(NevisConfig.KEY_QS_GLASS_SCRIM_TONE, d.scrimTone)
+        nevisQsGlassLook.value = d
+    }
 
     /** 状态栏对齐方式：直写 committed + 广播，热更新 SystemUI 宿主。 */
     fun setNevisQsStatusBarAlign(v: String) =
