@@ -22,6 +22,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
@@ -1042,6 +1043,29 @@ object QSLiquidGlassComposeLayer {
     private val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val cvOrigin = FloatArray(2)
     private val dstRect = RectF()
+    private val srcRect = Rect()
+
+    /**
+     * 整层 GPU 折射图集：由 Column drawBehind 每帧计算一次，各磁贴在自身
+     * revealTile(graphicsLayer) 内部按逆矩阵裁剪自己那块绘制。
+     * 玻璃与磁贴色块/图标/高光由此处于同一 RenderNode，共用同一变换与 alpha，
+     * 物理上不可能出现动画期间磁贴与模糊层分离。
+     */
+    private class Atlas(
+        val gpu: QSLiquidGlassGpu.Result?,
+        val frame: QSLiquidGlassBackdrop.Frame,
+        val cvX: Float,
+        val cvY: Float,
+        val layerOriginX: Float,
+        val layerOriginY: Float,
+        val bboxX: Float,
+        val bboxY: Float,
+        val outScaleX: Float,
+        val outScaleY: Float,
+        val lightText: Boolean,
+        val look: QSLiquidGlassLook,
+    )
+    @Volatile private var atlas: Atlas? = null
 
     /** 每磁贴独占渲染器与输出位图；几何/参数变化时才重建，绝不跨磁贴共享。 */
     private class Entry(
@@ -1060,7 +1084,6 @@ object QSLiquidGlassComposeLayer {
     private val snapshot = ArrayList<QSLiquidGlassBackdrop.GlassTile>(32)
     private val visible = ArrayList<QSLiquidGlassBackdrop.GlassTile>(32)
     private val gpuTiles = ArrayList<QSLiquidGlassGpu.Tile>(32)
-    private val entries = ArrayList<QSLiquidGlassTileRenderer?>(32)
     private var diagFrameAt = -1L
     private var diagCount = 0
     private var diagLastMs = 0L
@@ -1083,8 +1106,8 @@ object QSLiquidGlassComposeLayer {
     private fun glassR(t: QSLiquidGlassBackdrop.GlassTile) =
         (t.radius * minOf(t.scaleX, t.scaleY) - INSET).coerceAtLeast(0f)
 
-    fun draw(
-        c: Canvas,
+    /** 在 Column 的 drawBehind 中每帧调用一次：统一计算整层折射图集，不直接绘制。 */
+    fun prepare(
         composeView: View,
         layerOriginX: Float,
         layerOriginY: Float,
@@ -1094,6 +1117,7 @@ object QSLiquidGlassComposeLayer {
         density: Float,
         liquidEnabled: Boolean,
     ) {
+        atlas = null
         if (!liquidEnabled || QSLiquidGlassBackdrop.suppressDraw) return
         val frame = QSLiquidGlassBackdrop.frame
         if (frame == null || frame.bitmap.isRecycled ||
@@ -1160,16 +1184,17 @@ object QSLiquidGlassComposeLayer {
             // 滑块分段轨道上下圆角不同：外端大圆角、内端小圆角；普通磁贴沿用统一圆角
             val rt = if (t.isSliderSegment) (t.radius - INSET).coerceAtLeast(0f) else glassR(t)
             val rb = if (t.isSliderSegment) (t.radiusBottom - INSET).coerceAtLeast(0f) else glassR(t)
+            // alpha 统一交给磁贴自身的 revealTile(graphicsLayer)：
+            // shader 不再预乘动画透明度，避免与 graphicsLayer.alpha 双重相乘
             if (i < gpuTiles.size) {
-                gpuTiles[i].set(x, y, glassW(t), glassH(t), rt, t.contentAlpha, rb)
+                gpuTiles[i].set(x, y, glassW(t), glassH(t), rt, 1f, rb)
             } else {
                 gpuTiles.add(QSLiquidGlassGpu.Tile(
-                    x, y, glassW(t), glassH(t), rt, t.contentAlpha, rb,
+                    x, y, glassW(t), glassH(t), rt, 1f, rb,
                 ))
             }
         }
         while (gpuTiles.size > visible.size) gpuTiles.removeAt(gpuTiles.size - 1)
-        var anchor = "EXPLICIT"
         val gpu = if (gpuTiles.size <= 32) {
             QSLiquidGlassGpu.render(
                 frame, cvOrigin[0], cvOrigin[1],
@@ -1178,55 +1203,18 @@ object QSLiquidGlassComposeLayer {
             )
         } else null
 
+        val bboxX = minX - 3f
+        val bboxY = minY - 3f
+        val bboxW = maxX - minX + 6f
+        val bboxH = maxY - minY + 6f
         if (gpu != null) {
-            anchor = "GPU_ES3"
-            // 高光叠加层渲染器：按字段直接比对，零字符串分配；复用列表免每帧分配
-            entries.clear()
-            synchronized(renderers) {
-                for (t in visible) {
-                    // 滑块分段轨道不需要磁贴高光叠加层，直接跳过渲染器创建与叠加绘制
-                    if (t.isSliderSegment) {
-                        entries.add(null)
-                        continue
-                    }
-                    val existing = renderers[t]
-                    val e = if (existing != null && existing.matches(look, lightText, t.width, t.height, t.radius)) {
-                        existing.renderer
-                    } else QSLiquidGlassTileRenderer.create(
-                        t.width, t.height, t.radius, look, lightText,
-                    ).also { r ->
-                        if (existing != null) {
-                            existing.look = look; existing.lightText = lightText
-                            existing.w = t.width; existing.h = t.height; existing.radius = t.radius
-                            existing.renderer = r
-                        } else renderers[t] = Entry(look, lightText, t.width, t.height, t.radius, r)
-                    }
-                    entries.add(e)
-                }
-            }
-            // 输出位图是 0.68x 分辨率但内容与 bbox 一一对应，dstRect 用原始 bbox 尺寸，
-            // 绝不能再除 outScale（否则整层被二次放大 1/scale 倍并向右下错位）
-            dstRect.set(
-                gpu.bboxLocalX - layerOriginX, gpu.bboxLocalY - layerOriginY,
-                gpu.bboxLocalX - layerOriginX + gpu.bboxWidth,
-                gpu.bboxLocalY - layerOriginY + gpu.bboxHeight,
+            atlas = Atlas(
+                gpu, frame, cvOrigin[0], cvOrigin[1], layerOriginX, layerOriginY,
+                bboxX, bboxY,
+                gpu.bitmap.width / bboxW.coerceAtLeast(1f),
+                gpu.bitmap.height / bboxH.coerceAtLeast(1f),
+                lightText, look,
             )
-            drawPaint.alpha = 255
-            c.drawBitmap(gpu.bitmap, null, dstRect, drawPaint)
-            for (i in visible.indices) {
-                val t = visible[i]
-                // 叠加层按未缩放几何缓存，用 Canvas 矩阵跟随 reveal 缩放与内缩，避免动画期间反复重建渲染器
-                val sx = glassW(t) / t.width
-                val sy = glassH(t) / t.height
-                val sv = c.save()
-                try {
-                    c.translate(glassLeft(t) - layerOriginX, glassTop(t) - layerOriginY)
-                    if (sx != 1f || sy != 1f) c.scale(sx, sy)
-                    entries[i]?.drawOverlays(c, 0f, 0f, frame.scrimColor, lightText, t.contentAlpha)
-                } finally {
-                    c.restoreToCount(sv)
-                }
-            }
             if (emitDiag && first === visible[0]) {
                 QSLiquidGlassBackdrop.diagLog(
                     "event=qs_glass_diag_compose anchor=GPU_ES3 " +
@@ -1239,14 +1227,97 @@ object QSLiquidGlassComposeLayer {
             return
         }
 
-        // CPU 回退：保持原有逐磁贴显式单锚点正向折射，同样内缩避免溢出色块边缘
-        for (t in visible) {
+        // CPU 回退：图集为 null，由 drawTile 按磁贴独占渲染器显式单锚点正向折射
+        atlas = Atlas(
+            null, frame, cvOrigin[0], cvOrigin[1], layerOriginX, layerOriginY,
+            bboxX, bboxY, 1f, 1f, lightText, look,
+        )
+        if (emitDiag && first === visible[0]) {
+            QSLiquidGlassBackdrop.diagLog(
+                "event=qs_glass_diag_compose anchor=CPU_FALLBACK " +
+                    "cv=(${cvOrigin[0].toInt()},${cvOrigin[1].toInt()}) " +
+                    "tiles=${tiles.size} look=${look.refract}/${look.rim}/${look.mag}",
+            )
+        }
+    }
+
+    /**
+     * 在磁贴自身的 drawBehind 中调用（位于 revealTile 的 graphicsLayer 内部）。
+     * GPU 图集按「变换后几何」采样，这里先施加 graphicsLayer 的逆矩阵把图集放回
+     * 磁贴静止局部坐标，正变换再由 HWUI 统一施加；玻璃与色块/图标物理同层，
+     * alpha 也统一由 graphicsLayer 控制，不再出现一快一慢的分离。
+     */
+    fun drawTile(
+        c: Canvas,
+        tile: QSLiquidGlassBackdrop.GlassTile,
+        density: Float,
+    ) {
+        val a = atlas ?: return
+        val look = a.look
+        if (QSLiquidGlassBackdrop.suppressDraw) return
+        val t = tile
+        if (!visible.contains(t)) return
+        val frame = a.frame
+        val lightText = a.lightText
+
+        // 高光叠加层渲染器：静止几何缓存，在磁贴自身坐标系 (0,0,w,h) 直接绘制，
+        // 随 graphicsLayer 一起变换，无需额外 save/translate/scale。
+        val overlayRenderer = if (t.isSliderSegment) null else synchronized(renderers) {
+            val existing = renderers[t]
+            if (existing != null && existing.matches(look, lightText, t.width, t.height, t.radius)) {
+                existing.renderer
+            } else QSLiquidGlassTileRenderer.create(
+                t.width, t.height, t.radius, look, lightText,
+            ).also { r ->
+                if (existing != null) {
+                    existing.look = look; existing.lightText = lightText
+                    existing.w = t.width; existing.h = t.height; existing.radius = t.radius
+                    existing.renderer = r
+                } else renderers[t] = Entry(look, lightText, t.width, t.height, t.radius, r)
+            }
+        }
+
+        val gpu = a.gpu
+        val rx: Float
+        val ry: Float
+        val rw: Float
+        val rh: Float
+        if (gpu != null) {
+            rx = INSET + (t.width - t.width * t.scaleX) * 0.5f + t.translationX
+            ry = INSET + (t.height - t.height * t.scaleY) * 0.5f + t.translationY
+            rw = glassW(t)
+            rh = glassH(t)
+            val glassLeft = effLeft(t) + INSET
+            val glassTop = effTop(t) + INSET
+            val sx = (glassLeft - a.bboxX) * a.outScaleX
+            val sy = (glassTop - a.bboxY) * a.outScaleY
+            srcRect.set(
+                sx.coerceAtLeast(0f).roundToInt(), sy.coerceAtLeast(0f).roundToInt(),
+                (sx + rw * a.outScaleX).coerceAtMost(gpu.bitmap.width.toFloat()).roundToInt(),
+                (sy + rh * a.outScaleY).coerceAtMost(gpu.bitmap.height.toFloat()).roundToInt(),
+            )
+            if (srcRect.width() <= 0f || srcRect.height() <= 0f) return
+            dstRect.set(rx, ry, rx + rw, ry + rh)
+            val sv = c.save()
+            try {
+                // 逆 graphicsLayer 变换：q = w/2 + (r - (w/2 + T)) / S
+                c.translate(t.width * 0.5f, t.height * 0.5f)
+                c.scale(
+                    1f / t.scaleX.coerceAtLeast(0.001f),
+                    1f / t.scaleY.coerceAtLeast(0.001f),
+                )
+                c.translate(-(t.width * 0.5f + t.translationX), -(t.height * 0.5f + t.translationY))
+                drawPaint.alpha = 255
+                c.drawBitmap(gpu.bitmap, srcRect, dstRect, drawPaint)
+            } finally {
+                c.restoreToCount(sv)
+            }
+        } else {
+            // CPU 回退：同样在逆变换坐标系内绘制，alpha 由 graphicsLayer 统一控制
             val drawW = glassW(t)
             val drawH = glassH(t)
-            val screenLeft = cvOrigin[0] + glassLeft(t)
-            val screenTop = cvOrigin[1] + glassTop(t)
-            val localLeft = glassLeft(t) - layerOriginX
-            val localTop = glassTop(t) - layerOriginY
+            val screenLeft = a.cvX + glassLeft(t)
+            val screenTop = a.cvY + glassTop(t)
             val drawR = if (t.isSliderSegment) minOf(t.radius, t.radiusBottom) else glassR(t)
             val renderer = synchronized(renderers) {
                 val e = renderers[t]
@@ -1262,19 +1333,24 @@ object QSLiquidGlassComposeLayer {
                 }
             }
             val bmp = renderer.render(frame, screenLeft, screenTop)
-            drawPaint.alpha = (t.contentAlpha * 255f).toInt().coerceIn(0, 255)
-            c.drawBitmap(bmp, null, renderer.dstRect(localLeft, localTop), drawPaint)
-            renderer.drawOverlays(c, localLeft, localTop, frame.scrimColor, lightText, t.contentAlpha)
-            if (emitDiag && t === first) {
-                QSLiquidGlassBackdrop.diagLog(
-                    "event=qs_glass_diag_compose screen=(${screenLeft.toInt()},${screenTop.toInt()}) " +
-                        "local=(${localLeft.toInt()},${localTop.toInt()}) " +
-                        "cv=(${cvOrigin[0].toInt()},${cvOrigin[1].toInt()}) " +
-                        "layer=(${layerOriginX.toInt()},${layerOriginY.toInt()}) " +
-                        "tex=${renderer.diagTex} anchor=$anchor " +
-                        "tiles=${tiles.size} wh=${t.width.toInt()}x${t.height.toInt()} r=${t.radius.toInt()}",
+            rx = INSET + (t.width - t.width * t.scaleX) * 0.5f + t.translationX
+            ry = INSET + (t.height - t.height * t.scaleY) * 0.5f + t.translationY
+            val sv = c.save()
+            try {
+                c.translate(t.width * 0.5f, t.height * 0.5f)
+                c.scale(
+                    1f / t.scaleX.coerceAtLeast(0.001f),
+                    1f / t.scaleY.coerceAtLeast(0.001f),
                 )
+                c.translate(-(t.width * 0.5f + t.translationX), -(t.height * 0.5f + t.translationY))
+                drawPaint.alpha = 255
+                c.drawBitmap(bmp, null, renderer.dstRect(rx, ry), drawPaint)
+            } finally {
+                c.restoreToCount(sv)
             }
+            overlayRenderer?.drawOverlays(c, 0f, 0f, frame.scrimColor, lightText, 1f)
+            return
         }
+        overlayRenderer?.drawOverlays(c, 0f, 0f, frame.scrimColor, lightText, 1f)
     }
 }

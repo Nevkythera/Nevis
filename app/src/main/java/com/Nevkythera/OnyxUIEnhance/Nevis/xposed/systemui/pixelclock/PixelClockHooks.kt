@@ -135,15 +135,6 @@ object PixelClockHooks {
     private const val AOD_ICON_EXIT_DOWN_RATIO = 0.9f
     private const val AOD_ICON_EXIT_DOWN_MS = 200L
 
-    // ★ 时钟淡出动画：hook StatusBarKeyguardViewManager 在解锁消亡前给全体锁屏控件叠加 alpha 淡出。
-    private const val CLS_SKVM =
-        "com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager"
-    private const val METHOD_REGISTER_STATUS_BAR = "registerStatusBar"
-    private const val METHOD_HIDE = "hide"
-    private const val METHOD_SHOW = "show"
-    /** ROM 退出动画基准时长兜底（ms）：实测 @android:anim/lock_screen_behind_enter=300ms。 */
-    private const val FADE_BASE_MS_FALLBACK = 300L
-
     /** 每个进程缓存一份代理（含形变 View），避免重复创建。 */
     @Volatile private var cachedProxy: Any? = null
     /**
@@ -194,11 +185,6 @@ object PixelClockHooks {
     @Volatile private var cachedDateText: String = ""
     /** KeyguardStatusView 实例（由 setDarkAmount hook 缓存），供 AOD 通知图标对齐兜底。 */
     @Volatile private var liveStatusView: Any? = null
-    /**
-     * 锁屏根容器（StatusBarKeyguardViewManager.registerStatusBar 的 p2，全体锁屏控件之父）。
-     * 时钟淡出动画对它整体做 alpha 淡出，覆盖自绘时钟与原生控件；销毁时机仍交 ROM。
-     */
-    @Volatile private var keyguardRoot: java.lang.ref.WeakReference<View>? = null
     /**
      * AOD 图标权威控制器实例（由 NotificationIconAreaController hook 缓存）。
      * mAodIcons 与 KeyguardStatusView.mNotificationIcons 是【同一个 View】（都由
@@ -511,9 +497,6 @@ object PixelClockHooks {
         installIconAreaControllerHook(module, cl)
         installAodIconPositionHook(module, cl)
         installChargeTitleHook(module, cl)
-        // ★ 时钟淡出动画：解锁消亡时给全体锁屏控件叠加 alpha 淡出（默认关闭）。
-        installFadeOutHook(module, cl)
-
         // ★ 热重载最终兜底★：若热重载重建了本类，静态字段全清，且开关是在热重载【之前】
         // 关闭的（广播已发过、热重载后不会再有），则 onSwitchChanged 不会触发、高频 hook
         // 又可能因无锁屏交互而永不进来。这里在 hook 重装后主动延迟定位宿主并对齐一次：
@@ -527,116 +510,6 @@ object PixelClockHooks {
                 HookLog.d(module, TAG, "event=pixel_clock_install_align result=wait_no_host")
             }
         }, 800L)
-    }
-
-    /**
-     * ★ 时钟淡出动画★：指纹解锁消亡时，在 ROM 硬切销毁之前给全体锁屏控件叠加一段 alpha 淡出。
-     *
-     * 落点（均来自本机 ROM SystemUI 反编译实证）：
-     *  - registerStatusBar(StatusBar, ViewGroup keyguardRoot, ...)：缓存全体锁屏控件根容器；
-     *    若 hook 晚于它安装（或热重载清了静态字段），hide/show 会从宿主 mContainer 字段兜底回填；
-     *  - hide(J startUp, J duration)：解锁消亡开始，duration 即 ROM 退出动画时长（≈300ms），
-     *    在这里按倍率对 keyguardRoot 启动 alpha 淡出；0x 时立即置 0；
-     *  - show(Bundle)：重新上锁/亮屏时取消动画并恢复 alpha=1，避免下次残留透明。
-     *
-     * 只改 alpha，绝不 setVisibility/removeView —— 控件的销毁时机完全交 ROM 官方逻辑。
-     */
-    private fun installFadeOutHook(module: YukiModule, cl: ClassLoader) {
-        val skvm = runCatching { cl.loadClass(CLS_SKVM) }.getOrNull()
-        if (skvm == null) {
-            HookLog.w(module, TAG,
-                "event=fade_out_install result=skip reason=class_not_found cls=$CLS_SKVM")
-            return
-        }
-
-        // ① 缓存 keyguard 根容器（全体锁屏控件之父）。
-        runCatching {
-            skvm.declaredMethods.firstOrNull {
-                it.name == METHOD_REGISTER_STATUS_BAR && it.parameterTypes.size >= 2 &&
-                    ViewGroup::class.java.isAssignableFrom(it.parameterTypes[1])
-            }
-        }.getOrNull()?.let { m ->
-            m.isAccessible = true
-            module.hook(m)
-                .setId("pixel_fade_register")
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .intercept { chain ->
-                    (chain.args.getOrNull(1) as? View)?.let {
-                        keyguardRoot = java.lang.ref.WeakReference(it)
-                    }
-                    chain.proceed()
-                }
-        }
-
-        // ② hide(JJ)：解锁消亡时按倍率淡出。
-        runCatching {
-            skvm.declaredMethods.firstOrNull {
-                it.name == METHOD_HIDE && it.parameterTypes.size == 2 &&
-                    it.parameterTypes[0] == java.lang.Long.TYPE &&
-                    it.parameterTypes[1] == java.lang.Long.TYPE
-            }
-        }.getOrNull()?.let { m ->
-            m.isAccessible = true
-            module.hook(m)
-                .setId("pixel_fade_hide")
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .intercept { chain ->
-                    chain.proceed()
-                    try {
-                        if (!fadeOutOn(module)) return@intercept null
-                        val root = resolveKeyguardRoot(chain.thisObject) ?: return@intercept null
-                        val scale = fadeOutScale(module)
-                        // 基准时长取 ROM 传入的 fade duration（p2），<=0 回退兜底值。
-                        val romDuration = (chain.args.getOrNull(1) as? Number)?.toLong() ?: 0L
-                        val base = if (romDuration > 0L) romDuration else FADE_BASE_MS_FALLBACK
-                        root.animate().cancel()
-                        if (scale <= 0) {
-                            root.alpha = 0f
-                        } else {
-                            val ms = (base * scale / 100L).coerceAtLeast(1L)
-                            root.animate()
-                                .alpha(0f)
-                                .setDuration(ms)
-                                .setInterpolator(android.view.animation.LinearInterpolator())
-                                .start()
-                        }
-                        HookLog.d(module, TAG,
-                            "event=pixel_fade_out result=ok scale=$scale base=$base")
-                    } catch (t: Throwable) {
-                        HookLog.e(module, TAG,
-                            "event=pixel_fade_out result=fail err=${t.javaClass.simpleName}:${t.message}")
-                    }
-                    null
-                }
-        }
-
-        // ③ show(Bundle)：恢复 alpha，避免下次亮屏残留透明。
-        runCatching {
-            skvm.declaredMethods.firstOrNull {
-                it.name == METHOD_SHOW && it.parameterTypes.size == 1 &&
-                    it.parameterTypes[0] == android.os.Bundle::class.java
-            }
-        }.getOrNull()?.let { m ->
-            m.isAccessible = true
-            module.hook(m)
-                .setId("pixel_fade_show")
-                .setPriority(XposedInterface.PRIORITY_DEFAULT)
-                .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
-                .intercept { chain ->
-                    chain.proceed()
-                    try {
-                        val root = resolveKeyguardRoot(chain.thisObject) ?: return@intercept null
-                        root.animate().cancel()
-                        if (root.alpha != 1f) root.alpha = 1f
-                    } catch (_: Throwable) {
-                    }
-                    null
-                }
-        }
-
-        HookLog.i(module, TAG, "event=fade_out_install result=ok cls=$CLS_SKVM")
     }
 
     /**
@@ -1537,39 +1410,6 @@ object PixelClockHooks {
         readBool(module, NevisConfig.KEY_MASTER_SWITCH, true) &&
             readBool(module, NevisConfig.KEY_PIXEL_CLOCK, false)
 
-    /** 时钟淡出动画是否生效：总开关 + Pixel 时钟 + 淡出开关三者同时打开。 */
-    private fun fadeOutOn(module: YukiModule): Boolean =
-        switchOn(module) && readBool(module, NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, false)
-
-    /** 淡出倍率（0~100，100=1.00x）。0 表示立即消失。 */
-    private fun fadeOutScale(module: YukiModule): Int =
-        readInt(module, NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100)
-
-    /**
-     * 解析全体锁屏控件根容器（StatusBarKeyguardViewManager.mContainer，ViewGroup）。
-     *  ① 优先复用 registerStatusBar 缓存的弱引用；
-     *  ② 缓存为空（hook 安装晚于 registerStatusBar / 热重载清了静态字段）时，
-     *     直接从当前宿主实例反射 mContainer 并回填缓存，避免功能静默失效。
-     */
-    private fun resolveKeyguardRoot(host: Any?): View? {
-        keyguardRoot?.get()?.let { return it }
-        if (host == null) return null
-        var cls: Class<*>? = host.javaClass
-        while (cls != null) {
-            val field = runCatching { cls.getDeclaredField("mContainer") }.getOrNull()
-            if (field != null) {
-                field.isAccessible = true
-                val v = runCatching { field.get(host) as? View }.getOrNull()
-                if (v != null) {
-                    keyguardRoot = java.lang.ref.WeakReference(v)
-                    return v
-                }
-            }
-            cls = cls.superclass
-        }
-        return null
-    }
-
     private fun appContext(module: YukiModule): Context? = runCatching {
         Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentApplication").invoke(null) as? Application
@@ -2032,6 +1872,16 @@ object PixelClockHooks {
      * （解锁后通知中心彻底隐藏，杜绝时钟透出）。零参数依赖，供 alpha hook / 场景回调复用。
      */
     private fun setBigClockContainerVisible(clockSwitch: Any?, show: Boolean) {
+        // ★ 时钟淡出动画保护★（状态机归 LockScreenHooks）：解锁瞬间 ROM 会把大钟容器
+        // 直接 GONE / alpha=0，淡出动画来不及播放。期间暂缓可见性与 alpha 改动，
+        // 等淡出结束再提交隐藏。
+        if (com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.LockScreenHooks.isClockFadeOutRunning()) {
+            if (!show) {
+                com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.LockScreenHooks
+                    .deferBigClockHide { setBigClockContainerVisible(clockSwitch, false) }
+            }
+            return
+        }
         runCatching {
             val f = clockSwitch?.javaClass?.getDeclaredField("mBigClockContainer")
             f?.isAccessible = true
@@ -2044,6 +1894,13 @@ object PixelClockHooks {
                 container.visibility = View.GONE
             }
         }
+    }
+
+    /** 供 LockScreenHooks 时钟淡出恢复路径调用：锁屏/下拉态时还原大钟容器可见性与 alpha。 */
+    fun restoreBigClockContainer() {
+        val csw = liveClockSwitch ?: return
+        val s = statusBarState(csw)
+        if (s == 1 || s == 2) setBigClockContainerVisible(csw, true)
     }
 
     /**
