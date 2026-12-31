@@ -125,8 +125,9 @@ object QSLiquidGlassGpu {
         }
 
         void main() {
-            // GL 的 y 轴向上，readPixels 首行是底部；倒转 y 后与 Android Bitmap 顶行对齐
-            vec2 outPx = vec2(gl_FragCoord.x, uOutH - 1.0 - gl_FragCoord.y);
+            // GL 的 y 轴向上，readPixels 首行是底部；与顺序读回配合时
+            // 该坐标等价于原 uOutH - 1.0 - gl_FragCoord.y 再逐行倒序，省去 oh 次分段读回
+            vec2 outPx = vec2(gl_FragCoord.x, gl_FragCoord.y - 1.0);
             vec2 screenPos = uCvOrigin + uBboxLocal + outPx / uOutScale;
             // uOutScale 为 (ow / bboxWidth, oh / bboxHeight) 的精确比值，
             // 避免 toInt() 截断后右/下边缘留出未绘制的透明细边
@@ -229,6 +230,48 @@ object QSLiquidGlassGpu {
 
     /** GL 线程是否有未完成的渲染请求：用于合并积压帧，避免主线程 await 排队超时。 */
     private val glBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** 背景预上传/预模糊是否已在 GL 线程排队：避免抓帧 worker 堆积预准备任务。 */
+    private val prepQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** 主线程折射帧已在 GL 线程排队：预上传绝不能插到它前面，否则 await 计入预模糊耗时并超时回退 CPU。 */
+    private val renderQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * 预热 EGL context、shader program、VBO/FBO 与纹理结构；只做初始化，
+     * 不上传背景、不发布结果、不触碰签名，因此绝不改变首帧像素输出。
+     * 在面板挂载阶段异步调用，消除冷启动首次 Draw 的编译长帧。
+     */
+    fun warmUp() {
+        if (initialized || initError.isNotEmpty()) return
+        glHandler.post { runCatching { ensureEgl() } }
+    }
+
+    /**
+     * B 批：抓帧 worker 发布新帧后异步预上传 + 预模糊，按 [Frame.frameId] 绑定。
+     * 非阻塞投递，不占用抓帧 worker；GL 线程串行执行，与主线程 render 不会竞争 GL 资源。
+     * 仅当该帧仍是当前发布帧时才执行，避免三缓冲轮转后读到已被覆写的像素。
+     */
+    fun preupload(frame: QSLiquidGlassBackdrop.Frame) {
+        if (!initialized || frame.bitmap.isRecycled) return
+        // GL 线程正忙或主线程折射帧已排队时跳过预准备：
+        // 预模糊一旦排在折射帧前面，主线程 await 会把两趟全屏高斯计入超时窗口，
+        // 超时后又回退到 CPU 全屏盒式模糊 + 逐磁贴重建，是动画期卡顿与抽动的主因。
+        // 跳过不丢帧，renderLocked 的幂等 prepareBackgroundLocked 会在当帧兜底。
+        if (glBusy.get() || renderQueued.get()) return
+        if (!prepQueued.compareAndSet(false, true)) return
+        glHandler.post {
+            try {
+                if (!glBusy.get() && !renderQueued.get() &&
+                    initialized && QSLiquidGlassBackdrop.frame === frame && !frame.bitmap.isRecycled
+                ) {
+                    prepareBackgroundLocked(frame, frame.blurRadius > 0)
+                }
+            } catch (_: Throwable) {
+                // 异常由 renderLocked 的正常路径诊断，绝不发布异常帧
+            } finally {
+                prepQueued.set(false)
+            }
+        }
+    }
 
     private var initialized = false
     private var initError = ""
@@ -249,11 +292,14 @@ object QSLiquidGlassGpu {
     private var blurFboB = 0
     private var blurTexW = 0
     private var blurTexH = 0
-    /** 模糊纹理对应的 (frame.capturedAt, blurRadius) 签名；未变时同帧折射直接复用。 */
+    /** 模糊纹理对应的 (frameId, blurRadius) 签名；未变时同帧折射直接复用。 */
     private var blurredSig = Long.MIN_VALUE
+    /** bgTex 当前已分配的存储尺寸：同尺寸沿用 texSubImage2D，仅尺寸变化时重建。 */
+    private var bgTexW = 0
+    private var bgTexH = 0
     private var outW = 0
     private var outH = 0
-    private var uploadedFrameAt = -1L
+    private var uploadedFrameId = -1L
 
     private val tileUniform = FloatArray(MAX_TILES * 4)
     private val radiusUniform = FloatArray(MAX_TILES * 2)
@@ -331,7 +377,7 @@ object QSLiquidGlassGpu {
         tiles: List<Tile>,
         look: QSLiquidGlassLook,
     ): Long {
-        var sig = frame.capturedAt xor frame.bitmap.width.toLong() xor (frame.bitmap.height.toLong() shl 16)
+        var sig = frame.frameId xor frame.bitmap.width.toLong() xor (frame.bitmap.height.toLong() shl 16)
         sig = sig * 31L + frame.scrimColor.toLong()
         sig = sig * 31L + frame.blurRadius.toLong()
         sig = sig * 31L + (if (look.blur) 1L else 0L)
@@ -378,6 +424,7 @@ object QSLiquidGlassGpu {
         val done = CountDownLatch(1)
         var result: Result? = null
         var failure = ""
+        renderQueued.set(true)
         glHandler.post {
             try {
                 if (!ensureEgl()) failure = initError
@@ -385,18 +432,22 @@ object QSLiquidGlassGpu {
             } catch (t: Throwable) {
                 failure = t.toString()
             } finally {
+                renderQueued.set(false)
                 glBusy.set(false)
                 done.countDown()
             }
         }
         // 首次渲染含 EGL 配置 + shader 编译，冷启动可超过 120ms；之后单帧正常 <30ms
         val waitMs = if (firstInit) 400L else 150L
-        val ok = try {
-            done.await(waitMs, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {
-            false
+        val ok = QSGlassCounters.trace("NevisGlass/UIAwait") {
+            try {
+                done.await(waitMs, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                false
+            }
         }
         if (!ok) {
+            QSGlassCounters.gpuTimeout.incrementAndGet()
             QSLiquidGlassBackdrop.diagLog(
                 "event=qs_glass_gpu result=timeout first=$firstInit cfg=$initCfg " +
                     "waited=$waitMs elapsed=${android.os.SystemClock.uptimeMillis() - start}",
@@ -466,7 +517,7 @@ object QSLiquidGlassGpu {
             tried.append("$name=${n[0]} ")
             if (ok) { chosenConfig = configs[0]; chosenName = name; break }
         }
-        QSLiquidGlassBackdrop.diagLog("event=qs_glass_gpu result=config cfg=$chosenName tried=$tried")
+        QSLiquidGlassBackdrop.diagInfo { "event=qs_glass_gpu result=config cfg=$chosenName tried=$tried" }
         val cfg = chosenConfig ?: return fail("eglChooseConfig all: $tried")
 
         for (v in intArrayOf(3, 2)) {
@@ -585,9 +636,9 @@ object QSLiquidGlassGpu {
         GLES20.glDisable(GLES20.GL_BLEND)
         initialized = true
         initCfg = chosenName
-        QSLiquidGlassBackdrop.diagLog(
-            "event=qs_glass_gpu result=init_ok cfg=$chosenName gl=${GLES20.glGetString(GLES20.GL_VERSION)}",
-        )
+        QSLiquidGlassBackdrop.diagInfo {
+            "event=qs_glass_gpu result=init_ok cfg=$chosenName gl=${GLES20.glGetString(GLES20.GL_VERSION)}"
+        }
         return true
     }
 
@@ -607,6 +658,80 @@ object QSLiquidGlassGpu {
         return id
     }
 
+    /**
+     * 背景上传 + 两趟可分离 9-tap 高斯模糊的幂等实现，只在 GL 线程调用。
+     * 抓帧 worker 通过 [preupload] 提前完成；主线程 [renderLocked] 命中 (frameId, blurRadius)
+     * 后直接跳过，当前帧同步区只剩折射提交与回读，不改变任何采样公式或输出尺寸。
+     */
+    private fun prepareBackgroundLocked(
+        frame: QSLiquidGlassBackdrop.Frame,
+        blurEnabled: Boolean,
+    ) {
+        val bw = frame.bitmap.width
+        val bh = frame.bitmap.height
+        if (bw < 2 || bh < 2 || frame.bitmap.isRecycled) return
+        val fid = frame.frameId
+
+        // 同尺寸/格式首次分配 bgTex，之后用 texSubImage2D 只更新 texel，
+        // 减少纹理存储重定义机会（不消除上传字节与驱动同步）。
+        if (uploadedFrameId != fid || bgTexW != bw || bgTexH != bh) {
+            QSGlassCounters.trace("NevisGlass/Upload") {
+                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
+                if (bgTexW == bw && bgTexH == bh) {
+                    android.opengl.GLUtils.texSubImage2D(
+                        GLES20.GL_TEXTURE_2D, 0, 0, 0, frame.bitmap,
+                    )
+                } else {
+                    android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame.bitmap, 0)
+                    bgTexW = bw; bgTexH = bh
+                }
+            }
+            uploadedFrameId = fid
+            blurredSig = Long.MIN_VALUE
+        }
+
+        // 模糊 pass 与 bgTex 保持同分辨率：高模糊半径下额外降采样会产生明显像素感，
+        // 已按真机反馈去除降采样计算；无模糊时仍完全跳过 blur pass。
+        if (!blurEnabled || frame.blurRadius <= 0) {
+            // 关闭模糊时清掉版本，保证下次开启必须重算，绝不复用陈旧模糊纹理
+            blurredSig = Long.MIN_VALUE
+            return
+        }
+        if (blurTexW != bw || blurTexH != bh) {
+            for (t in intArrayOf(blurTexA, blurTexB)) {
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t)
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, bw, bh, 0,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
+                )
+            }
+            blurTexW = bw; blurTexH = bh
+            blurredSig = Long.MIN_VALUE
+        }
+        val blurKey = fid * 31L + frame.blurRadius.toLong()
+        if (blurredSig == blurKey) return
+        QSGlassCounters.trace("NevisGlass/Blur") {
+            val stepTexels = frame.blurRadius * 0.55f
+            GLES20.glUseProgram(blurProgram)
+            GLES20.glUniform1i(locBlurSrc, 0)
+            GLES20.glUniform2f(locBlurTexSize, bw.toFloat(), bh.toFloat())
+            GLES20.glViewport(0, 0, bw, bh)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            // Pass 1：水平模糊 bgTex -> blurTexA
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurFboA)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
+            GLES20.glUniform2f(locBlurStep, stepTexels / bw, 0f)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            // Pass 2：垂直模糊 blurTexA -> blurTexB
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurFboB)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blurTexA)
+            GLES20.glUniform2f(locBlurStep, 0f, stepTexels / bh)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        }
+        blurredSig = blurKey
+    }
+
     private fun renderLocked(
         req: Request,
         startMs: Long,
@@ -616,54 +741,8 @@ object QSLiquidGlassGpu {
         val bh = frame.bitmap.height
         if (bw < 2 || bh < 2 || frame.bitmap.isRecycled) return null
 
-        // 背景帧变化时才重传纹理：直接用 GLUtils 上传 native Bitmap，
-        // 省去 Java 侧逐像素 ARGB→RGBA ByteBuffer 转换
-        if (uploadedFrameAt != frame.capturedAt) {
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
-            android.opengl.GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, frame.bitmap, 0)
-            uploadedFrameAt = frame.capturedAt
-            blurredSig = Long.MIN_VALUE
-        }
-
-        // 模糊移到 GPU：两趟可分离 9-tap 高斯（水平 + 垂直），与 CPU 3 组盒式模糊观感对齐。
-        // 仅在背景帧或模糊半径变化时执行；同一帧内的滚动/动画折射直接复用模糊纹理。
         val blurEnabled = req.look.blur && frame.blurRadius > 0
-        // 模糊 pass 与 bgTex 保持同分辨率：高模糊半径下额外降采样会产生明显像素感，
-        // 已按真机反馈去除降采样计算；无模糊时仍完全跳过 blur pass。
-        if (blurEnabled) {
-            if (blurTexW != bw || blurTexH != bh) {
-                for (t in intArrayOf(blurTexA, blurTexB)) {
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, t)
-                    GLES20.glTexImage2D(
-                        GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, bw, bh, 0,
-                        GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
-                    )
-                }
-                blurTexW = bw; blurTexH = bh
-                blurredSig = Long.MIN_VALUE
-            }
-            val blurKey = frame.capturedAt * 31L + frame.blurRadius.toLong()
-            if (blurredSig != blurKey) {
-                val stepTexels = frame.blurRadius * 0.55f
-                GLES20.glUseProgram(blurProgram)
-                GLES20.glUniform1i(locBlurSrc, 0)
-                GLES20.glUniform2f(locBlurTexSize, bw.toFloat(), bh.toFloat())
-                GLES20.glViewport(0, 0, bw, bh)
-                GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                // Pass 1：水平模糊 bgTex -> blurTexA
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurFboA)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, bgTex)
-                GLES20.glUniform2f(locBlurStep, stepTexels / bw, 0f)
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                // Pass 2：垂直模糊 blurTexA -> blurTexB
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, blurFboB)
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, blurTexA)
-                GLES20.glUniform2f(locBlurStep, 0f, stepTexels / bh)
-                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                blurredSig = blurKey
-            }
-        }
+        prepareBackgroundLocked(frame, blurEnabled)
 
         // 0.68x 输出：1 输出像素 ≈ 1.47 屏幕像素，配合 1 输出像素宽的精确 AA，
         // 折射轮廓边缘接近原生锐度；像素量仍受 MAX_OUTPUT_PIXELS 封顶，
@@ -675,55 +754,57 @@ object QSLiquidGlassGpu {
         }
         val ow = max(2, (req.bboxWidth * scale).toInt())
         val oh = max(2, (req.bboxHeight * scale).toInt())
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outTex)
-        if (ow != outW || oh != outH) {
-            GLES20.glTexImage2D(
-                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, ow, oh, 0,
-                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
-            )
-            outW = ow; outH = oh
-        }
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
-        GLES20.glViewport(0, 0, ow, oh)
-        GLES20.glUseProgram(program)
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (blurEnabled) blurTexB else bgTex)
-        GLES20.glUniform1i(locBackdrop, 0)
-        val sc = frame.scrimColor
-        GLES20.glUniform4f(
-            locScrim,
-            Color.red(sc) / 255f, Color.green(sc) / 255f, Color.blue(sc) / 255f,
-            Color.alpha(sc) / 255f,
-        )
-        GLES20.glUniform2f(locScreenSize, frame.screenWidth.toFloat(), frame.screenHeight.toFloat())
-        GLES20.glUniform2f(locBackdropSize, bw.toFloat(), bh.toFloat())
-        GLES20.glUniform2f(locCvOrigin, req.cvOriginX, req.cvOriginY)
-        GLES20.glUniform2f(locBboxLocal, req.bboxLocalX, req.bboxLocalY)
-        GLES20.glUniform1f(locOutW, ow.toFloat())
-        GLES20.glUniform1f(locOutH, oh.toFloat())
         val scaleX = ow / req.bboxWidth
         val scaleY = oh / req.bboxHeight
-        GLES20.glUniform2f(locOutScale, scaleX, scaleY)
-        GLES20.glUniform1f(locRefract, req.look.refract / 100f)
-        GLES20.glUniform1f(locRim, req.look.rim / 100f)
-        GLES20.glUniform1f(locMag, req.look.mag / 100f)
-        GLES20.glUniform1f(locChroma, req.look.chroma / 100f)
-        GLES20.glUniform1i(locCount, req.tiles.size)
-        for (i in req.tiles.indices) {
-            val t = req.tiles[i]
-            tileUniform[i * 4] = t.screenX
-            tileUniform[i * 4 + 1] = t.screenY
-            tileUniform[i * 4 + 2] = t.width
-            tileUniform[i * 4 + 3] = t.height
-            val lim = min(t.width, t.height) * 0.5f
-            radiusUniform[i * 2] = min(t.radius, lim)
-            radiusUniform[i * 2 + 1] = min(t.radiusBottom, lim)
-            opacityUniform[i] = t.alpha
+        QSGlassCounters.trace("NevisGlass/RefractSubmit") {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, outTex)
+            if (ow != outW || oh != outH) {
+                GLES20.glTexImage2D(
+                    GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, ow, oh, 0,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null,
+                )
+                outW = ow; outH = oh
+            }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glViewport(0, 0, ow, oh)
+            GLES20.glUseProgram(program)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, if (blurEnabled) blurTexB else bgTex)
+            GLES20.glUniform1i(locBackdrop, 0)
+            val sc = frame.scrimColor
+            GLES20.glUniform4f(
+                locScrim,
+                Color.red(sc) / 255f, Color.green(sc) / 255f, Color.blue(sc) / 255f,
+                Color.alpha(sc) / 255f,
+            )
+            GLES20.glUniform2f(locScreenSize, frame.screenWidth.toFloat(), frame.screenHeight.toFloat())
+            GLES20.glUniform2f(locBackdropSize, bw.toFloat(), bh.toFloat())
+            GLES20.glUniform2f(locCvOrigin, req.cvOriginX, req.cvOriginY)
+            GLES20.glUniform2f(locBboxLocal, req.bboxLocalX, req.bboxLocalY)
+            GLES20.glUniform1f(locOutW, ow.toFloat())
+            GLES20.glUniform1f(locOutH, oh.toFloat())
+            GLES20.glUniform2f(locOutScale, scaleX, scaleY)
+            GLES20.glUniform1f(locRefract, req.look.refract / 100f)
+            GLES20.glUniform1f(locRim, req.look.rim / 100f)
+            GLES20.glUniform1f(locMag, req.look.mag / 100f)
+            GLES20.glUniform1f(locChroma, req.look.chroma / 100f)
+            GLES20.glUniform1i(locCount, req.tiles.size)
+            for (i in req.tiles.indices) {
+                val t = req.tiles[i]
+                tileUniform[i * 4] = t.screenX
+                tileUniform[i * 4 + 1] = t.screenY
+                tileUniform[i * 4 + 2] = t.width
+                tileUniform[i * 4 + 3] = t.height
+                val lim = min(t.width, t.height) * 0.5f
+                radiusUniform[i * 2] = min(t.radius, lim)
+                radiusUniform[i * 2 + 1] = min(t.radiusBottom, lim)
+                opacityUniform[i] = t.alpha
+            }
+            GLES20.glUniform4fv(locTiles, req.tiles.size, tileUniform, 0)
+            GLES20.glUniform2fv(locRadii, req.tiles.size, radiusUniform, 0)
+            GLES20.glUniform1fv(locOpacity, req.tiles.size, opacityUniform, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
-        GLES20.glUniform4fv(locTiles, req.tiles.size, tileUniform, 0)
-        GLES20.glUniform2fv(locRadii, req.tiles.size, radiusUniform, 0)
-        GLES20.glUniform1fv(locOpacity, req.tiles.size, opacityUniform, 0)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
 
         val needed = ow * oh * 4
         var read = readBuf
@@ -731,9 +812,11 @@ object QSLiquidGlassGpu {
             read = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
             readBuf = read
         }
-        read.position(0)
-        GLES20.glReadPixels(0, 0, ow, oh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, read)
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        QSGlassCounters.trace("NevisGlass/ReadPixels") {
+            read.position(0)
+            GLES20.glReadPixels(0, 0, ow, oh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, read)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        }
         // glGetError 会强制 GPU pipeline flush；仅每 60 帧抽查一次
         if (slotSeq % 60L == 0L) {
             val err = GLES20.glGetError()
@@ -745,16 +828,18 @@ object QSLiquidGlassGpu {
 
         // shader 输出 BGRA，小端 Int32 即 ARGB_8888；
         // 直接从 IntBuffer 按行倒序读入目标数组，省去中间 raw 数组与整图 arraycopy 翻转
-        read.position(0)
-        val n = ow * oh
-        val bmp = nextSlot(ow, oh)
-        val outPx = flipInts?.let { if (it.size >= n) it else IntArray(n).also { arr -> flipInts = arr } }
-            ?: IntArray(n).also { flipInts = it }
-        val ib = read.asIntBuffer()
-        for (y in 0 until oh) {
-            ib.get(outPx, (oh - 1 - y) * ow, ow)
+        val bmp = QSGlassCounters.trace("NevisGlass/BitmapWrite") {
+            read.position(0)
+            val n = ow * oh
+            val slot = nextSlot(ow, oh)
+            val outPx = flipInts?.let { if (it.size >= n) it else IntArray(n).also { arr -> flipInts = arr } }
+                ?: IntArray(n).also { flipInts = it }
+            // shader 的 outPx.y = gl_FragCoord.y - 1.0 与顺序读回像素等价：
+            // 一次 IntBuffer.get 替代 oh 次按行倒序 get，减少 CPU 读回开销
+            read.asIntBuffer().get(outPx, 0, n)
+            slot.setPixels(outPx, 0, ow, 0, 0, ow, oh)
+            slot
         }
-        bmp.setPixels(outPx, 0, ow, 0, 0, ow, oh)
         return Result(bmp, req.bboxLocalX, req.bboxLocalY, req.bboxWidth, req.bboxHeight,
             scaleX, req.tiles.size, android.os.SystemClock.uptimeMillis() - startMs)
     }
@@ -768,7 +853,12 @@ object QSLiquidGlassGpu {
                     if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
                     if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
                     EGL14.eglReleaseThread()
-                    EGL14.eglTerminate(display)
+                    // 绝不可 eglTerminate(display)：display 来自 EGL_DEFAULT_DISPLAY，
+                    // 与 SystemUI 的 HWUI RenderThread 共用同一个 EGLDisplay。
+                    // terminate 会把整个进程的 EGL 状态销毁，RenderThread 下一次
+                    // eglMakeCurrent 触发 PowerVR 驱动
+                    // "FORTIFY: pthread_mutex_lock called on a destroyed mutex" SIGABRT
+                    //（tombstone_10/11/12 三起 SystemUI RenderThread 崩溃即此类）。
                 }
             }
             display = EGL14.EGL_NO_DISPLAY
@@ -776,8 +866,9 @@ object QSLiquidGlassGpu {
             surface = EGL14.EGL_NO_SURFACE
             initialized = false
             initError = ""
-            uploadedFrameAt = -1L
+            uploadedFrameId = -1L
             blurredSig = Long.MIN_VALUE
+            bgTexW = 0; bgTexH = 0
             blurTexW = 0; blurTexH = 0
             publishedSig = Long.MIN_VALUE
             publishedResult = null

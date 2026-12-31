@@ -58,9 +58,6 @@ private fun LockScreenPage(
     val doubleTap by config.lockDoubleTapClockSleep
     val pixelClock by config.pixelClock
     val pixelClockStyle by config.pixelClockStyle
-    // 时钟淡出动画：开关 + 倍率（0~100 = 0x~1x，无「跟随系统」档）。
-    val pixelClockFadeOut by config.pixelClockFadeOut
-    val pixelClockFadeOutScale by config.pixelClockFadeOutScale
     // 0.2.47 新增：隐藏 PIN 密码盘下方的「紧急呼叫」按钮容器。
     val hideEmergencyCallButton by config.hideEmergencyCallButton
     val scrimOpacity by config.lockscreenScrimOpacity
@@ -117,26 +114,6 @@ private fun LockScreenPage(
                     selectedIndex = pixelClockStyle,
                     onSelect = { config.setPixelClockStyle(it) },
                     modifier = Modifier.fillMaxWidth(),
-                )
-            }
-            // ★ 时钟淡出动画：默认关闭，开启后展开倍率滑块（0x~1x，无「跟随系统」档）。
-            entry(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, visible = pixelClock) {
-                SwitchWidget(
-                    title = stringResource(R.string.pixel_clock_fade_out),
-                    description = stringResource(R.string.pixel_clock_fade_out_desc),
-                    checked = pixelClockFadeOut,
-                    onCheckedChange = { config.setPixelClockFadeOut(it) },
-                    reserveIconSpace = false,
-                )
-            }
-            entry(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, visible = pixelClock && pixelClockFadeOut) {
-                SliderWidget(
-                    title = stringResource(R.string.pixel_clock_fade_out_scale),
-                    description = stringResource(R.string.pixel_clock_fade_out_scale_desc),
-                    value = pixelClockFadeOutScale.toFloat(),
-                    valueRange = 0f..100f,
-                    valueText = String.format(java.util.Locale.US, "%.2fx", pixelClockFadeOutScale / 100f),
-                    onValueChange = { config.setPixelClockFadeOutScale(it.toInt()) },
                 )
             }
             // ★ 原 0.2.47 的「隐藏紧急呼叫按钮」不在本组，见下方 group_unlock 首项。

@@ -24,7 +24,7 @@ import java.lang.reflect.Proxy
  *  - getView()        → mSmallClockFrame（wrap_content 小条）
  *  - getBigClockView()→ mBigClockContainer（全屏 fill_parent）
  * 且 setHasVisibleNotifications 会把大钟容器淡出（alpha→darkAmount），本质是「显隐切换」，
- * 并非位移。用户要求的是 COE 式「田字格大钟 → 左上单行小钟」的**形变位移**，
+ * 并非位移。这里实现的是「田字格大钟 → 左上单行小钟」的**形变位移**，
  * Android 11 没有这套原生机制，故完全由 [PixelClockView] 单 View 自己实现：
  *  - [PixelClockView] 挂全屏容器（getBigClockView），有足够尺寸画田字格；
  *  - hook updateBigClockAlpha 在开关开启时吞掉系统淡出，让形变 View 始终可见；
@@ -50,7 +50,7 @@ object PixelClockHooks {
     private const val CLS_CLOCK_PLUGIN = "com.android.systemui.plugins.ClockPlugin"
     private const val CLS_CLOCK_SWITCH = "com.android.keyguard.KeyguardClockSwitch"
     private const val METHOD_SET_CLOCK_PLUGIN = "setClockPlugin"
-    /** 通知可见性变化：COE 据此在 LARGE（田字格）/ COMPACT（左上单行）场景间形变。 */
+    /** 通知可见性变化：据此在 LARGE（田字格）/ COMPACT（左上单行）场景间形变。 */
     private const val METHOD_SET_HAS_NOTIFICATIONS = "setHasVisibleNotifications"
     /** 系统淡出大钟容器的方法；开关开启时吞掉，改为由形变 View 自己控制。 */
     private const val METHOD_UPDATE_BIG_CLOCK_ALPHA = "updateBigClockAlpha"
@@ -120,7 +120,7 @@ object PixelClockHooks {
     /**
      * ★ AOD 充电信息 title 防烧屏位移★
      * ROM 状态区「正在充电 / 电量」文字由 KeyguardIndicationTextView 承载
-     * （KeyguardIndicationController.mTextView）。COE 的 batteryView 与时钟共用 burnInX/Y，
+     * （KeyguardIndicationController.mTextView）。充电信息与时钟共用同一份 burnInX/Y，
      * 故这里缓存该 TextView，把时钟每分钟轮换的防烧屏偏移同步施加到它——仅 pixel 时钟开启时生效。
      * switchIndication(CharSequence) 是其文字更新必经入口（每次显示充电信息都会调用）。
      */
@@ -895,13 +895,13 @@ object PixelClockHooks {
 
     /**
      * AOD 通知图标位置对齐（用户诉求：AOD 界面上由通知横幅变成的几个通知图标，
-     * 位置对齐 COE）。用户已明确选择「只挪原生图标位置」——不自绘图标、不 suppress 原生容器，
+     * 与自绘日期行对齐）。采用「只挪原生图标位置」方案——不自绘图标、不 suppress 原生容器，
      * 仅用 translationX/Y 平移原生 mNotificationIcons。
      *
      * 目标 ROM(AOSP11) 链路：KeyguardStatusView.setDarkAmount(float) 是 AOD 明暗入口，
      * 每次 doze 进度变化都会调用；在此缓存状态视图并在 AOD 态（amount>0.5）把
-     * mNotificationIcons 平移到「自绘日期行下方、左端对齐日期行起点」——正是 COE
-     * applyAodContentTarget 的图标行语义。两容器父级不同，统一走屏幕坐标换算。
+     * mNotificationIcons 平移到「自绘日期行下方、左端对齐日期行起点」，与日期行形成统一的图标行。
+     * 两容器父级不同，统一走屏幕坐标换算。
      *
      * ★ 零绝对 dp：gap 取图标自身高度的相对比例；X 直接对齐日期锚点，不写死任何 px/dp。
      * ★ 非 AOD（amount<=0.5）恢复原生 translation，避免污染亮屏锁屏/通知中心。
@@ -1066,7 +1066,7 @@ object PixelClockHooks {
                 // 目标 ROM 的 mNotificationIcons 是全宽(fill_parent)容器，ROM 通过 child.translationX
                 // 把图标错开/居中排布；旧代码只把「容器左上角」对齐日期锚点，图标实际会落在
                 // 「日期X + 容器内居中偏移」≈ 屏幕中间偏右 —— 正是用户看到的现象。
-                // 以图标 child 左端为基准，才能让图标本身左端对齐日期行（COE 图标行 START 语义）。
+                // 以图标 child 左端为基准，才能让图标本身左端对齐日期行（图标行 START 语义）。
                 var baseX = loc[0].toFloat() - view.translationX // 无可见 child 时退化为容器左端
                 val group = view as? android.view.ViewGroup
                 if (group != null) for (i in 0 until group.childCount) {
@@ -1081,7 +1081,7 @@ object PixelClockHooks {
                     }
                 }
                 // 目标左端 X = 日期行左端；目标顶部 Y = 日期行 ink 底部 + gap。
-                // gap 由图标自身高度推导（COE 图标行位于信息行下方一小段），纯相对无绝对 dp。
+                // gap 由图标自身高度推导（图标行位于信息行下方一小段），纯相对无绝对 dp。
                 val gap = (view.height * 0.12f).coerceAtLeast(1f)
                 val targetLeftX = anchor[0].toFloat()
                 val targetTopY = anchor[1] + gap.toInt()
@@ -1164,7 +1164,7 @@ object PixelClockHooks {
                 }
                 v.translationY = startY
 
-                // 向下位移：相对图标自身高度取一小段（COE 里图标向下滑出让位给通知横幅）。
+                // 向下位移：相对图标自身高度取一小段（AOD 图标向下滑出让位给通知横幅）。
                 val downDelta = (v.height.toFloat() * AOD_ICON_EXIT_DOWN_RATIO)
                     .coerceAtLeast(1f)
                 val targetY = startY + downDelta
@@ -1209,7 +1209,7 @@ object PixelClockHooks {
     /**
      * AOD 充电信息 title 的防烧屏位移：hook KeyguardIndicationTextView#switchIndication，
      * 在文字更新时缓存 TextView 实例（WeakReference 避免泄漏），并立即施加当前位移。
-     * 与 COE 一致：充电 title 与时钟共用同一份 burnIn 偏移。仅在 pixel 时钟开启时生效。
+     * 充电 title 与时钟共用同一份 burnIn 偏移。仅在 pixel 时钟开启时生效。
      */
     private fun installChargeTitleHook(module: YukiModule, cl: ClassLoader) {
         val cls = runCatching { cl.loadClass(CLS_INDICATION_TEXT_VIEW) }.getOrNull() ?: run {
@@ -1444,8 +1444,8 @@ object PixelClockHooks {
             readInt(module, NevisConfig.KEY_CUSTOM_SEED, NevisConfig.DEFAULT_SEED),
         )
         // ★ AOD 防烧屏同步★：时钟每分钟轮换位移时，把同一偏移施加到 ROM 状态区
-        // 充电信息 title（KeyguardIndicationTextView）——COE 的 batteryView 正是与时钟
-        // 共用 burnInX/Y。回调运行在主线程（timeTick/setDarkAmount 均在 UI 线程）。
+        // 充电信息 title（KeyguardIndicationTextView）与时钟共用 burnInX/Y。
+        // 回调运行在主线程（timeTick/setDarkAmount 均在 UI 线程）。
         clock.setBurnInOffsetListener { dx, dy ->
             applyChargeTitleBurnIn(dx, dy)
             // ★ AOD 防烧屏：通知图标也跟随同一位移★
@@ -1872,16 +1872,6 @@ object PixelClockHooks {
      * （解锁后通知中心彻底隐藏，杜绝时钟透出）。零参数依赖，供 alpha hook / 场景回调复用。
      */
     private fun setBigClockContainerVisible(clockSwitch: Any?, show: Boolean) {
-        // ★ 时钟淡出动画保护★（状态机归 LockScreenHooks）：解锁瞬间 ROM 会把大钟容器
-        // 直接 GONE / alpha=0，淡出动画来不及播放。期间暂缓可见性与 alpha 改动，
-        // 等淡出结束再提交隐藏。
-        if (com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.LockScreenHooks.isClockFadeOutRunning()) {
-            if (!show) {
-                com.Nevkythera.OnyxUIEnhance.Nevis.xposed.systemui.LockScreenHooks
-                    .deferBigClockHide { setBigClockContainerVisible(clockSwitch, false) }
-            }
-            return
-        }
         runCatching {
             val f = clockSwitch?.javaClass?.getDeclaredField("mBigClockContainer")
             f?.isAccessible = true
@@ -1894,13 +1884,6 @@ object PixelClockHooks {
                 container.visibility = View.GONE
             }
         }
-    }
-
-    /** 供 LockScreenHooks 时钟淡出恢复路径调用：锁屏/下拉态时还原大钟容器可见性与 alpha。 */
-    fun restoreBigClockContainer() {
-        val csw = liveClockSwitch ?: return
-        val s = statusBarState(csw)
-        if (s == 1 || s == 2) setBigClockContainerVisible(csw, true)
     }
 
     /**
@@ -2150,7 +2133,7 @@ object PixelClockHooks {
                 // AOSP 传入的 palette 来自 SysuiColorExtractor.getColors(TYPE_KEYGUARD)
                 // 的 GradientColors.getColorPalette()——即从壁纸提取的莫奈色板（多色深浅）。
                 // 之前只取 palette[0] 再混 WHITE → 中性灰白；现把整个色板交给 View
-                // 做 COE 式「深浅错落染色」（firstColor/secondColor 交替）。
+                // 做「深浅错落染色」（firstColor/secondColor 交替）。
                 val supportsDarkText = (args?.getOrNull(0) as? Boolean) ?: false
                 val palette = args?.getOrNull(1) as? IntArray
                 if (palette != null && palette.isNotEmpty()) {

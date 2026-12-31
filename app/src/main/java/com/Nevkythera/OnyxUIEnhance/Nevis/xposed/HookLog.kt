@@ -43,6 +43,9 @@ object HookLog {
         return prefs.getBoolean(KEY_VERBOSE, DEF_VERBOSE)
     }
 
+    /** 供诊断日志在构造字符串之前预判开关，避免关闭时无谓拼接。 */
+    fun isVerbose(module: YukiModule): Boolean = verbose(module)
+
     /** INFO：诊断级，仅在「详细日志」开启时输出。 */
     /**
      * ★ 198：所有 HookLog 输出统一追加 ` v=<versionCode>`。

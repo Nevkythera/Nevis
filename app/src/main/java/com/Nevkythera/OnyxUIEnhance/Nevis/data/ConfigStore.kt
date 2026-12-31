@@ -213,23 +213,13 @@ class NevisConfig {
      */
     var lockDoubleTapClockSleep: Boolean = false
     /**
-     * Pixel 风格锁屏时钟（复刻 COE LARGE / SMALL 两版，可变字体 + 按屏宽自适应）。
+     * Pixel 风格锁屏时钟（大钟 / 紧凑小钟单 View 形变，可变字体 + 按屏宽自适应）。
      * 开启后仅在 ROM 时钟样式为「默认」时，用动态代理 ClockPlugin 注入自绘时钟；
      * 非默认样式一律放行系统原时钟。作用于 SystemUI。
      */
     var pixelClock: Boolean = false
     /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
     var pixelClockStyle: Int = 0
-    /**
-     * 时钟淡出动画：解锁消亡时给全体锁屏控件叠加一段 alpha 淡出，替代 ROM 的硬切销毁。
-     * 默认关闭；仅当 [pixelClock] 开启时生效。作用于 SystemUI。
-     */
-    var pixelClockFadeOut: Boolean = false
-    /**
-     * 时钟淡出动画倍率（0~100 百分整数，0=0.00x 立即消失，100=1.00x 原速）。
-     * 以原 ROM 动画时长（约 300ms）为基准：时长 = 基准 × 倍率。无「跟随系统」档。
-     */
-    var pixelClockFadeOutScale: Int = 100
     /**
      * 解锁界面（密码 / PIN / 图案）背景不透明度调节总开关：开启后接管解锁界面背景，
      * 并显示「不透明度」拖拽条。作用于 SystemUI。
@@ -424,6 +414,8 @@ class NevisConfig {
     var fixFullscreenCollapseBars: Boolean = false
     /** 隐藏 PIN 密码盘下方的「紧急呼叫」按钮容器（SystemUI）。 */
     var hideEmergencyCallButton: Boolean = false
+    /** 隐藏桌面 Dock 栏上方的抽屉箭头指示器（Launcher）。 */
+    var hideDrawerArrowIndicator: Boolean = false
     /** 应用详情页底部显示版本与 SDK 信息，长按可复制（Settings）。 */
     var appDetailInfo: Boolean = false
     /** 设置首页显示「Nevis设置」跳转入口（Settings），原包默认开启。 */
@@ -960,14 +952,10 @@ class NevisConfig {
             "nevis_slider:2x2,nevis_media:2x2,wifi,cell,bt,flashlight,sound,dnd,rotation,airplane,hotspot,battery,screenrecord,cast"
         /** 锁屏双击时钟息屏开关。 */
         const val KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP = "lock_double_tap_clock_sleep"
-        /** Pixel 风格锁屏时钟（复刻 COE 两版）总开关。 */
+        /** Pixel 风格锁屏时钟总开关。 */
         const val KEY_PIXEL_CLOCK = "pixel_clock"
         /** Pixel 风格锁屏时钟视觉风格：0=简洁可变字体数字，1=数字重叠双色渐变。 */
         const val KEY_PIXEL_CLOCK_STYLE = "pixel_clock_style"
-        /** 时钟淡出动画总开关（解锁消亡时给全体锁屏控件叠加 alpha 淡出）。 */
-        const val KEY_PIXEL_CLOCK_FADE_OUT = "pixel_clock_fade_out"
-        /** 时钟淡出动画倍率（0~100；0=立即消失，100=1.00x 原速）。 */
-        const val KEY_PIXEL_CLOCK_FADE_OUT_SCALE = "pixel_clock_fade_out_scale"
         /** 解锁界面背景不透明度总开关。 */
         const val KEY_UNLOCK_BG_OPACITY_ENABLED = "unlock_bg_opacity_enabled"
         /** 解锁界面背景不透明度（0~100）。 */
@@ -1459,6 +1447,8 @@ class NevisConfig {
         const val KEY_DESKCLOCK_COMPACT_UI = "deskclock_compact_ui"
         const val KEY_QS_APP_WINDOW_SINK = "qs_app_window_sink"
         const val KEY_QS_APP_WINDOW_SINK_FACTOR = "qs_app_window_sink_factor"
+        /** 隐藏桌面 Dock 栏上方的抽屉箭头指示器（Launcher）。 */
+        const val KEY_HIDE_DRAWER_ARROW_INDICATOR = "hide_drawer_arrow_indicator"
 
         // ---- OnyxUI 修复：五项独立开关，默认全关，单项直控 hook 门控 ----
         const val KEY_W527_STATUS_BAR_TAP_GUARD = "w527_status_bar_tap_guard"
@@ -1500,9 +1490,6 @@ class NevisConfig {
             KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP to setOf(ScopeTarget.SYSTEM_UI),
             // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关（作用于 SystemUI，重启生效）。
             KEY_PIXEL_CLOCK to setOf(ScopeTarget.SYSTEM_UI),
-            // 时钟淡出动画：作用于 SystemUI；开关与倍率经 committed + 广播即时生效。
-            KEY_PIXEL_CLOCK_FADE_OUT to setOf(ScopeTarget.SYSTEM_UI),
-            KEY_PIXEL_CLOCK_FADE_OUT_SCALE to setOf(ScopeTarget.SYSTEM_UI),
             // 媒体信息开关：走 committed + 广播即时生效，由 PixelClockHooks 动态显隐，无需重启。
             // 视觉风格刻意不登记 SCOPE_TAGS：切换走 committed + 广播即时生效，
             // 由 PixelClockHooks.onStyleChanged 让存活 View 直接换绘制分支，无需重启 SystemUI。
@@ -1548,6 +1535,8 @@ class NevisConfig {
             KEY_DESKCLOCK_COMPACT_UI to setOf(ScopeTarget.DESKCLOCK),
             KEY_QS_APP_WINDOW_SINK to setOf(ScopeTarget.SYSTEM_UI, ScopeTarget.SYSTEM_SERVER),
             KEY_QS_APP_WINDOW_SINK_FACTOR to setOf(ScopeTarget.SYSTEM_UI, ScopeTarget.SYSTEM_SERVER),
+            // ★ 新卡片三处注册①：隐藏抽屉箭头指示器（生效于桌面进程，需重启桌面）。
+            KEY_HIDE_DRAWER_ARROW_INDICATOR to setOf(ScopeTarget.LAUNCHER),
             // 禁用 FLAG_SECURE：AOSP hook 跑在 system_server 与 SystemUI，需这两个作用域重启后生效。
             KEY_DISABLE_FLAG_SECURE to setOf(ScopeTarget.SYSTEM_SERVER, ScopeTarget.SYSTEM_UI),
             // ---- 状态栏功能组（「系统界面 → 状态栏」页，先于「修复」组）----
@@ -1656,9 +1645,6 @@ class NevisConfig {
             // ★ 新卡片三处注册①：Pixel 风格锁屏时钟总开关 + 视觉风格显示名。
             KEY_PIXEL_CLOCK to R.string.pixel_clock,
             KEY_PIXEL_CLOCK_STYLE to R.string.pixel_clock_style,
-            // 时钟淡出动画显示名。
-            KEY_PIXEL_CLOCK_FADE_OUT to R.string.pixel_clock_fade_out,
-            KEY_PIXEL_CLOCK_FADE_OUT_SCALE to R.string.pixel_clock_fade_out_scale,
             KEY_UNLOCK_BG_OPACITY_ENABLED to R.string.unlock_bg_opacity_enabled,
             KEY_UNLOCK_BG_OPACITY to R.string.unlock_bg_opacity,
             KEY_UNLOCK_BG_BLUR to R.string.unlock_bg_blur,
@@ -1720,6 +1706,7 @@ class NevisConfig {
             KEY_DESKCLOCK_COMPACT_UI to R.string.deskclock_compact_ui,
             KEY_QS_APP_WINDOW_SINK to R.string.qs_app_window_sink,
             KEY_QS_APP_WINDOW_SINK_FACTOR to R.string.qs_app_window_sink_factor,
+            KEY_HIDE_DRAWER_ARROW_INDICATOR to R.string.hide_drawer_arrow_indicator,
             // 禁用 FLAG_SECURE：具体改动清单里的显示名（与 SCOPE_TAGS 配套）
             KEY_DISABLE_FLAG_SECURE to R.string.disable_flag_secure,
             // ---- 状态栏功能组：具体改动清单里的显示名 ----
@@ -1806,8 +1793,6 @@ class NevisConfig {
             lockDoubleTapClockSleep = repo.getBoolean(KEY_LOCK_DOUBLE_TAP_CLOCK_SLEEP, false)
             pixelClock = repo.getBoolean(KEY_PIXEL_CLOCK, false)
             pixelClockStyle = repo.getInt(KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1)
-            pixelClockFadeOut = repo.getBoolean(KEY_PIXEL_CLOCK_FADE_OUT, false)
-            pixelClockFadeOutScale = repo.getInt(KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100)
             unlockBgOpacityEnabled = repo.getBoolean(KEY_UNLOCK_BG_OPACITY_ENABLED, false)
             unlockBgOpacity = repo.getInt(KEY_UNLOCK_BG_OPACITY, 100)
             unlockBgBlur = repo.getBoolean(KEY_UNLOCK_BG_BLUR, false)
@@ -1863,6 +1848,7 @@ class NevisConfig {
             // 0.2.47 新增：默认值与合法区间均按原包 fromPrefs 还原
             fixFullscreenCollapseBars = repo.getBoolean(KEY_FIX_FULLSCREEN_COLLAPSE_BARS, false)
             hideEmergencyCallButton = repo.getBoolean(KEY_HIDE_EMERGENCY_CALL_BUTTON, false)
+            hideDrawerArrowIndicator = repo.getBoolean(KEY_HIDE_DRAWER_ARROW_INDICATOR, false)
             appDetailInfo = repo.getBoolean(KEY_APP_DETAIL_INFO, false)
             showNevisSettingsEntry = repo.getBoolean(KEY_SHOW_NEVIS_SETTINGS_ENTRY, true)
             deskclockCompactUi = repo.getBoolean(KEY_DESKCLOCK_COMPACT_UI, false)
@@ -2142,12 +2128,6 @@ class ConfigStore(private val repo: XposedRepo) {
     /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
     val pixelClockStyle: MutableState<Int> =
         mutableStateOf(readI(NevisConfig.KEY_PIXEL_CLOCK_STYLE, 0).coerceIn(0, 1))
-    /** 时钟淡出动画总开关。作用于 SystemUI 作用域。 */
-    val pixelClockFadeOut: MutableState<Boolean> =
-        mutableStateOf(readB(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, false))
-    /** 时钟淡出动画倍率（0~100，100=1.00x）。作用于 SystemUI 作用域。 */
-    val pixelClockFadeOutScale: MutableState<Int> =
-        mutableStateOf(readI(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, 100).coerceIn(0, 100))
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     val unlockBgOpacityEnabled: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, false))
@@ -2268,6 +2248,8 @@ class ConfigStore(private val repo: XposedRepo) {
         mutableStateOf(readB(NevisConfig.KEY_FIX_FULLSCREEN_COLLAPSE_BARS, false))
     val hideEmergencyCallButton: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_HIDE_EMERGENCY_CALL_BUTTON, false))
+    val hideDrawerArrowIndicator: MutableState<Boolean> =
+        mutableStateOf(readB(NevisConfig.KEY_HIDE_DRAWER_ARROW_INDICATOR, false))
     val appDetailInfo: MutableState<Boolean> =
         mutableStateOf(readB(NevisConfig.KEY_APP_DETAIL_INFO, false))
     val showNevisSettingsEntry: MutableState<Boolean> =
@@ -2739,12 +2721,6 @@ class ConfigStore(private val repo: XposedRepo) {
     /** Pixel 风格锁屏时钟视觉风格（0=简洁，1=数字重叠）。作用于 SystemUI 作用域。 */
     fun setPixelClockStyle(v: Int) =
         update(NevisConfig.KEY_PIXEL_CLOCK_STYLE, v.coerceIn(0, 1)) { pixelClockStyle.value = v.coerceIn(0, 1) }
-    /** 时钟淡出动画总开关。作用于 SystemUI 作用域。 */
-    fun setPixelClockFadeOut(v: Boolean) =
-        update(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, v) { pixelClockFadeOut.value = v }
-    /** 时钟淡出动画倍率（0~100，100=1.00x）。作用于 SystemUI 作用域。 */
-    fun setPixelClockFadeOutScale(v: Int) =
-        update(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, v.coerceIn(0, 100)) { pixelClockFadeOutScale.value = v.coerceIn(0, 100) }
     /** 解锁界面背景不透明度总开关。作用于 SystemUI 作用域。 */
     fun setUnlockBgOpacityEnabled(v: Boolean) =
         update(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, v) { unlockBgOpacityEnabled.value = v }
@@ -2952,6 +2928,8 @@ class ConfigStore(private val repo: XposedRepo) {
         update(NevisConfig.KEY_FIX_FULLSCREEN_COLLAPSE_BARS, v) { fixFullscreenCollapseBars.value = v }
     fun setHideEmergencyCallButton(v: Boolean) =
         update(NevisConfig.KEY_HIDE_EMERGENCY_CALL_BUTTON, v) { hideEmergencyCallButton.value = v }
+    fun setHideDrawerArrowIndicator(v: Boolean) =
+        update(NevisConfig.KEY_HIDE_DRAWER_ARROW_INDICATOR, v) { hideDrawerArrowIndicator.value = v }
     fun setAppDetailInfo(v: Boolean) =
         update(NevisConfig.KEY_APP_DETAIL_INFO, v) { appDetailInfo.value = v }
     fun setShowNevisSettingsEntry(v: Boolean) =

@@ -31,9 +31,9 @@ import java.util.WeakHashMap
  * 合成类（`$$ExternalSyntheticLambda5` / `TileAdapter$5` / 字段 `f$0` / `this$0`）
  * 沿用原 ROM 实证名称，逐组 try/catch 隔离，任一缺失只记日志不影响其它修复。
  */
-object W527FixesHooks {
+object OnyxUIFixesHooks {
 
-    private const val TAG = "Nevis.W527"
+    private const val TAG = "Nevis.OnyxUI Fix"
 
     private const val CLS_PANEL_BAR = "com.android.systemui.statusbar.phone.PanelBar"
     private const val CLS_PHONE_STATUS_BAR = "com.android.systemui.statusbar.phone.PhoneStatusBarView"
@@ -238,7 +238,7 @@ object W527FixesHooks {
         val callback5 = cl.loadClass("$CLS_TILE_ADAPTER\$5")
         val editor = cl.loadClass(CLS_QS_CUSTOMIZER)
         val recycler = cl.loadClass("androidx.recyclerview.widget.RecyclerView")
-        val holder = cl.loadClass("$recycler\$ViewHolder")
+        val holder = cl.loadClass("${recycler.name}\$ViewHolder")
         val this0 = field(callback5, "this\$0")
         val editorAdapter = field(editor, "mTileAdapter")
         val hostField = field(adapter, "mHost")
@@ -564,7 +564,10 @@ object W527FixesHooks {
                 }
                 if (sample.fallback) {
                     runCatching {
-                        update.invoke(mStats.get(chain.thisObject), arrayOf<Any?>(null))
+                        // 注意：不能写 invoke(obj, arrayOf<Any?>(null)) —— Kotlin 会把整个
+                        // 数组当成单个 vararg 实参，反射收到的是 Object[]{null} 而不是 null，
+                        // 与形参 ModemActivityInfo 类型不匹配 → IllegalArgumentException。
+                        update.invoke(mStats.get(chain.thisObject), *arrayOf<Any?>(null))
                     }.onFailure { HookLog.w(module, TAG, "event=w527_radio result=stats_fallback_fail err=$it") }
                 }
                 ret

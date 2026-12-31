@@ -485,6 +485,10 @@ fun BaseWidget(
     // 根容器用 Box：常规图标仍走 Row 的 leading 槽；iconOverlayAligned 时头像作为
     // Box 的兄弟层独立绘制，不参与 Row 宽度测量，避免挤压文案或被父槽 clamp。
     Box(
+        // 水平居左、垂直居中：外部卡片若用 heightIn(min = ...) 钉高（如功能页四个作用域入口
+        // 的 66dp），Box 会高于内容行；默认 TopStart 会让图标/文字/箭头贴顶，
+        // CenterStart 使整行相对卡片垂直居中且文字仍从左侧起始。
+        contentAlignment = Alignment.CenterStart,
         modifier = modifier
             .fillMaxWidth()
             // clipWithShape 走 Canvas 绘制阶段裁剪（非 Modifier.clip 的 RenderNode 裁剪），

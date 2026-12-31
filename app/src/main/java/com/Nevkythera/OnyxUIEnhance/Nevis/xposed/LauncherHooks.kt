@@ -106,8 +106,11 @@ object LauncherHooks {
         // 图标增强三开关（铺满非自适应图标 / 图标主色作背景 / 退出图标贴合背景）。
         runCatching { LauncherIconEnhanceHooks.install(module, cl) }
             .onFailure { HookLog.e(module, TAG, "event=icon_enhance_install result=fail err=$it") }
+        // 隐藏桌面 Dock 栏上方的抽屉箭头指示器（ScrimView.mDragHandle）。
+        runCatching { LauncherDrawerArrowHooks.install(module, cl) }
+            .onFailure { HookLog.e(module, TAG, "event=drawer_arrow_install result=fail err=$it") }
         HookLog.i(module, TAG,
-            "event=launcher_install_summary swipe_kill=ok icon_anim=ok exit_anim=ok icon_enhance=ok mode=detach_driven")
+            "event=launcher_install_summary swipe_kill=ok icon_anim=ok exit_anim=ok icon_enhance=ok drawer_arrow=ok mode=detach_driven")
     }
 
     private fun hookGetDepth(module: YukiModule, cls: Class<*>) {

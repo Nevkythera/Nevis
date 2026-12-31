@@ -1063,8 +1063,6 @@ private val SETTING_SEARCH_INDEX = listOf(
     // ★ 新卡片三处注册②：Pixel 风格锁屏时钟总开关 + 视觉风格（LockScreenActivity；SystemUI）
     SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK, R.string.pixel_clock, R.string.pixel_clock_desc),
     SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_STYLE, R.string.pixel_clock_style, R.string.pixel_clock_style_desc),
-    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT, R.string.pixel_clock_fade_out, R.string.pixel_clock_fade_out_desc),
-    SearchSettingItem(NevisConfig.KEY_PIXEL_CLOCK_FADE_OUT_SCALE, R.string.pixel_clock_fade_out_scale, R.string.pixel_clock_fade_out_scale_desc),
     SearchSettingItem(NevisConfig.KEY_LOCKSCREEN_SCRIM_OPACITY, R.string.lockscreen_scrim_opacity, R.string.lockscreen_scrim_opacity_desc),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY_ENABLED, R.string.unlock_bg_opacity_enabled, null),
     SearchSettingItem(NevisConfig.KEY_UNLOCK_BG_OPACITY, R.string.unlock_bg_opacity, null),
@@ -1080,6 +1078,8 @@ private val SETTING_SEARCH_INDEX = listOf(
     SearchSettingItem(NevisConfig.KEY_HIDE_EMERGENCY_CALL_BUTTON, R.string.hide_emergency_call_button, R.string.hide_emergency_call_button_desc),
     SearchSettingItem(NevisConfig.KEY_APP_DETAIL_INFO, R.string.app_detail_info, R.string.app_detail_info_desc),
     SearchSettingItem(NevisConfig.KEY_SHOW_NEVIS_SETTINGS_ENTRY, R.string.show_nevis_settings_entry, R.string.show_nevis_settings_entry_desc),
+    // ★ 新卡片三处注册②：模块设置页「其它」组 · 隐藏抽屉箭头指示器（Launcher）
+    SearchSettingItem(NevisConfig.KEY_HIDE_DRAWER_ARROW_INDICATOR, R.string.hide_drawer_arrow_indicator, R.string.hide_drawer_arrow_indicator_desc),
     SearchSettingItem(NevisConfig.KEY_DESKCLOCK_COMPACT_UI, R.string.deskclock_compact_ui, R.string.deskclock_compact_ui_desc),
     // ---- 过渡动画两个功能：子设置项已与配置层解耦（页面内草稿），不注册搜索栏；
     //      仅两个总门控 + 独立功能开关保留索引。----

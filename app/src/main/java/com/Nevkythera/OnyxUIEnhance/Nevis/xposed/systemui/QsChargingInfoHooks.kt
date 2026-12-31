@@ -105,6 +105,42 @@ object QsChargingInfoHooks {
     private val handler = Handler(Looper.getMainLooper())
 
     /**
+     * 深色模式判定：优先读 SystemUI 自身 context 的 configuration（与通知中心实际主题同源），
+     * 取不到时回退系统资源。true = 深色模式（深底白字）；false = 浅色模式（浅底深字反色）。
+     */
+    private fun isNightMode(context: Context? = null): Boolean {
+        val uiMode = context?.resources?.configuration?.uiMode
+            ?: android.content.res.Resources.getSystem().configuration.uiMode
+        return (uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /** 浅色模式反色后的深色文字（Material 浅色 onSurface，保证浅底可读）。 */
+    private fun textColorFor(darkBackground: Boolean): Int =
+        if (darkBackground) Color.WHITE else Color.rgb(0x1C, 0x1B, 0x1F)
+
+    /** 仅用于诊断的当前模块引用（日志探针用）。 */
+    @Volatile private var moduleRef: YukiModule? = null
+
+    /**
+     * 应用深浅色，并在状态真正变化时输出一条诊断日志（受详细日志门控）：
+     * `event=qs_charge_theme dark=... night=... sysNight=...`
+     */
+    private fun applyTheme(module: YukiModule?, view: ChargingInfoView) {
+        val dark = isNightMode(view.context)
+        val changed = view.setDarkBackground(dark)
+        if (!changed && view.themeLogged) return
+        view.themeLogged = true
+        module?.let { m ->
+            val cfgNight = view.context.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK
+            val sysNight = isNightMode(null)
+            HookLog.i(m, TAG,
+                "event=qs_charge_theme dark=$dark night=$cfgNight sysNight=$sysNight")
+        }
+    }
+
+    /**
      * 自绘充电信息 View：更新文字只 `invalidate()`（重绘），**不触发 requestLayout**，
      * 从根源上避免 setText 的布局冒泡打断通知栈松手回落动画。宽高由外层
      * FrameLayout.LayoutParams 精确指定，本 View 不参与父容器的 measure 决策变化。
@@ -116,16 +152,33 @@ object QsChargingInfoHooks {
         }
         @Suppress("DEPRECATION")
         private val scaledDensity = context.resources.displayMetrics.scaledDensity
+        /** 通知中心背景是否为深色：深色用白字，浅色反色为深字。 */
+        private var darkBackground = QsChargingInfoHooks.isNightMode(context)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = QsChargingInfoHooks.textColorFor(darkBackground)
             textSize = 10f * scaledDensity
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
-            // 彻底去掉文字阴影：旧值在白字下方渲染成黑色叠层，现只保留纯白文字。
+            // 彻底去掉文字阴影：旧值在白字下方渲染成黑色叠层，现只保留纯色文字。
         }
         private var infoText = ""
         /** 当前文字不透明度 [0,1]，由下拉进度逐帧驱动；默认 1（全不透明）。 */
         private var contentAlpha = 1f
+        /** 首次主题日志是否已输出（日志探针去重，避免每帧刷屏）。 */
+        internal var themeLogged = false
+
+        /**
+         * 按系统深浅色切换文字颜色：深色背景白字，浅色背景深字。
+         * 返回是否发生了实际变化（供日志探针去重）。
+         */
+        fun setDarkBackground(dark: Boolean): Boolean {
+            if (dark == darkBackground) return false
+            darkBackground = dark
+            paint.color = QsChargingInfoHooks.textColorFor(dark)
+            paint.alpha = (255f * contentAlpha).toInt().coerceIn(0, 255)
+            invalidate()
+            return true
+        }
 
         fun setInfoText(t: String) {
             if (t == infoText) return
@@ -204,6 +257,8 @@ object QsChargingInfoHooks {
             }
             // 面板运动期间同样刷新（用户要求数值实时）。updateText 内做文字去重，
             // 内容未变不 invalidate；自绘 View 只重绘不触发布局，不会打断回落动画。
+            // 每秒顺带校准深浅色（展开态切换系统深浅色也能及时反色，变化才 invalidate）。
+            applyTheme(moduleRef, view)
             updateText(view)
             // 低频校准充电态（替代原先每帧 registerReceiver(null, ...) 的 Binder 调用）
             runCatching {
@@ -215,6 +270,7 @@ object QsChargingInfoHooks {
     }
 
     fun install(module: YukiModule, cl: ClassLoader) {
+        moduleRef = module
         // 解析 BatteryHealth.normalizeCurrentToUa 反射句柄（ROM 私有类，失败则 fallback）。
         runCatching {
             val bh = cl.loadClass("com.android.internal.util.crdroid.BatteryHealth")
@@ -311,6 +367,8 @@ object QsChargingInfoHooks {
             return
         }
         val view = ensureView(module, fab) ?: return
+        // 通知中心深浅色反色：浅色背景用深字，深色背景用白字。
+        applyTheme(module, view)
         // 显示/隐藏只改 paint.alpha + invalidate，绝不写 visibility / layoutParams：
         // 后者会触发 NotificationsQuickSettingsContainer 的 requestLayout，重置通知中心动画。
         // 仅在首次挂载时写一次文字（此刻面板已静止在展开态）；稳态刷新交给 refreshRunnable。

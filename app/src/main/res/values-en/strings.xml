@@ -455,7 +455,7 @@
 
     <!-- COUI press effect (COUI theme only) -->
     <string name="coui_md_ripple">MD Ripple press effect</string>
-    <string name="coui_md_ripple_desc">Off uses COUI native press feedback (state layer); on switches to MD3/Android Ripple. COUI theme only</string>
+    <string name="coui_md_ripple_desc">Show a ripple effect on press</string>
 
     <!-- ===== Nevis: seed diagnostics ===== -->
     <string name="setting_seed_origin">Current seed source</string>
@@ -559,7 +559,7 @@
     <string name="pixel_clock">Pixel-style lock screen clock</string>
     <string name="pixel_clock_desc">Replaces the lock screen clock with a Pixel-style variable-font clock for all clock styles; scales to screen width for high-dpi devices</string>
     <string name="pixel_clock_style">Clock visual style</string>
-    <string name="pixel_clock_style_desc">Both styles recreated from COE: simple variable-font digits / overlapping dual-tone gradient digits</string>
+    <string name="pixel_clock_style_desc">Two visual styles: simple variable-font digits / overlapping dual-tone gradient digits</string>
     <string name="pixel_clock_style_simple">Simple digits</string>
     <string name="pixel_clock_style_overlap">Overlap gradient</string>
     <string name="lockscreen_scrim_opacity">Scrim opacity</string>
@@ -1257,5 +1257,26 @@
     <string name="shade_anim_type_ease_out">Ease-out (coming soon)</string>
     <string name="shade_anim_type_custom">Custom curve (coming soon)</string>
     <string name="shade_anim_skeleton_hint">HyperOS: top-right scale-up, row-by-row icon reveal; others coming soon.</string>
+
+    <!-- "Other" card group at the bottom of the module settings page -->
+    <string name="hide_drawer_arrow_indicator">Hide app drawer arrow</string>
+    <string name="hide_drawer_arrow_indicator_desc">Hide the arrow indicator above the Dock that opens the app drawer</string>
+
+    <!-- Preferences page (previously only in default values) -->
+    <string name="app_name">Nevis</string>
+    <string name="entry_preferences">Preferences</string>
+    <string name="entry_preferences_desc">Language, theme, color extraction, display size and other app settings</string>
+    <string name="group_pref_general">General</string>
+    <string name="group_pref_display">Display</string>
+    <string name="group_pref_theme">Theme</string>
+    <string name="group_pref_debug">Debug</string>
+    <string name="ui_theme">Interface style</string>
+    <string name="ui_theme_desc">M3E uses Material 3 Expressive; COUI uses the ColorOS 17 style (shared with NevaX). Switching rebuilds the interface</string>
+    <string name="ui_theme_m3e">M3E</string>
+    <string name="ui_theme_coui">COUI</string>
+
+    <!-- Credits -->
+    <string name="nevis_qs_glass_credit">Thanks to AILIFE and the CloX project for the liquid glass algorithm</string>
+    <string name="onyxui_fixes_credit">Thanks to QQ group members (&quot;...&quot;, Q:748404042) for providing some hook methods</string>
 
 </resources>

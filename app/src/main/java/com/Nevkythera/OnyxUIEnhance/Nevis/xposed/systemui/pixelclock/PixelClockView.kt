@@ -24,25 +24,24 @@ import java.util.Calendar
 /**
  * Pixel 风格可变字体锁屏时钟（纯自绘 View，运行于 SystemUI 进程）。
  *
- * 严格复刻 COE PixelClockHostView / NumOverlapClockView 的形变位移与堆叠渲染机制
- * （见反编译 one.dot.couiexpressive.hooks.systemui，分析见 COE_LOCKSCREEN_CLOCK_ANALYSIS.md）。
+ * 通过单 View 字形目标插值与 DST_OUT 编织挖空，实现形变位移与堆叠渲染。
  *
  * ## 核心：一套字形 + 形变位移（不是显隐切换，不是双时钟）
  * 无论有无通知，画的都是同一组 4 位数字 + 冒号字形，每个字形持有一个
  * [GlyphTarget]（x/y/scale/alpha）。场景切换时用 ValueAnimator(0..1) 在
- * 两套目标之间补间——这正是 COE applyTarget() 的 translationX/Y + scaleX/Y + alpha 动画。
+ * 两套目标之间补间，逐字形插值 translationX/Y + scaleX/Y + alpha。
  * 由于 Android 11 无原生大小双时钟，本类把「田字格大钟 → 左上单行小钟」完整做在
  * 这一个 View 内，不依赖系统的 mBigClockContainer 淡出机制。
  *
  * ## 场景（Scene）
  *  - [Scene.LARGE]（progress=0，无通知）：HH / MM 上下两行田字格，居中偏上；
  *  - [Scene.COMPACT]（progress=1，有通知）：HH:MM 单行，移到左上，给下方通知让位；
- *  - AOD（darkAmount>0.5）：字号与字重按 COE aod 预设修正，并有防烧屏偏移。
+ *  - AOD（darkAmount>0.5）：字号与字重按 AOD 预设修正，并有防烧屏偏移。
  * 场景由 [setHasNotifications] 驱动，切换触发 550ms 形变动画。
  *
  * ## 视觉风格（Style）
- *  - [Style.SIMPLE]  ：Google Sans Flex 可变字体实心字（COE large/compact 字形）；
- *  - [Style.OVERLAP] ：COE NumOverlapClockView 超粗圆润数字 + DST_OUT 编织挖空叠压。
+ *  - [Style.SIMPLE]  ：Google Sans Flex 可变字体实心字（展开 / 紧凑两档字形）；
+ *  - [Style.OVERLAP] ：超粗圆润数字 + DST_OUT 编织挖空叠压。
  *
  * ## 尺寸自适应（★ 用户硬约束：零绝对值 ★）
  * 所有尺寸一律 = View 实测宽/高 × 无量纲比例；字宽/字高由 Paint.getTextBounds /
@@ -58,10 +57,10 @@ class PixelClockView private constructor(
     enum class Style { SIMPLE, OVERLAP }
     private enum class Scene { LARGE, COMPACT }
 
-    /** 单个字形的补间目标：位置(x,y)、缩放(scale)、透明度(alpha)。对应 COE GlyphTarget。 */
+    /** 单个字形的补间目标：位置(x,y)、缩放(scale)、透明度(alpha)。单字形补间目标。 */
     private data class GlyphTarget(val x: Float, val y: Float, val scale: Float, val alpha: Float)
 
-    /** 可变字体 5 路轴预设，数值对齐 COE ClockFontStyles。 */
+    /** 可变字体 5 路轴预设。 */
     private data class Variation(
         val wght: Int, val wdth: Int, val rond: Int, val grad: Int, val opsz: Int
     ) {
@@ -81,7 +80,7 @@ class PixelClockView private constructor(
          * 所有尺寸 = View 实测宽/高 × 无量纲比例；字宽/字高由 getTextBounds /
          * FontMetrics 运行时实测。不含任何 dp/px 常数、不含设计 dpi、不含基准宽度。
          */
-        private const val TEXT_RATIO = 0.42f                // COE setClockBaseSize(width×0.42) —— 仅作基准上限，实际字号由双约束反推
+        private const val TEXT_RATIO = 0.42f                // 字号基准比例（仅作上限参考，实际字号由宽/高双约束反推）
         /**
          * ★ SIMPLE 展开态字号 = 宽/高双约束反推（★ 对齐已写好的 OVERLAP 堆叠样式 ★）★
          * 用户反馈 SIMPLE 田字格「位置和大小错位」，要求对齐堆叠样式。两套样式同为
@@ -94,28 +93,28 @@ class PixelClockView private constructor(
         private const val LARGE_TWO_ROW_HEIGHT_FRACTION = 0.56f // 两行含行距占屏高：对齐 STACK_ROW_HEIGHT_FRACTION
 
         /**
-         * 堆叠时钟（OVERLAP）全相对布局。比例来自 COE NumOverlapClockView#prepareFrame：
+         * 堆叠时钟（OVERLAP）全相对布局。几何比例按单字 ink 宽高推导：
          *   fMax2/fMax3 = 单字 ink 宽/高 + 2×density（density = 字号 × STACK_DENSITY_RATIO）
          *   f3 = 1.8×fMax2   行宽
          *   f4 = 1.85×fMax3  行高
          *   f5 = 0.8×fMax2   第二列右移
          *   f6 = 0.85×fMax3  第二行下移
-         * 字号不再用 COE 的绝对 largeFontSize(150/170/200)，而由「一行占屏宽比例」与
+         * 字号由「一行占屏宽比例」与
          * 「两行占屏高比例」反推，再取较小者 —— 既自适应，也不会像绝对字号那样忽大忽小。
          *   wUnit = getTextBounds("8") @ textSize=100 / 100  （运行时实测，无量纲）
          *   tsByWidth  = width  × 0.92 / (1.8  × (wUnit + 2×d))
          *   tsByHeight = height × 0.56 / (1.85 × (hUnit + 2×d))
          *   ts = min(tsByWidth, tsByHeight)
          */
-        private const val STACK_ROW_WIDTH_RATIO = 1.8f      // COE f3 = 1.8 × fMax2
-        private const val STACK_ROW_HEIGHT_RATIO = 1.85f    // COE f4 = 1.85 × fMax3
-        // COE 原生偏移 f5=0.8×fMax2 / f6=0.85×fMax3 —— 重叠仅 20%/15%，
+        private const val STACK_ROW_WIDTH_RATIO = 1.8f      // 行宽 = 1.8 × fMax2
+        private const val STACK_ROW_HEIGHT_RATIO = 1.85f    // 行高 = 1.85 × fMax3
+        // 列/行偏移 0.8×fMax2 / 0.85×fMax3 —— 重叠仅 20%/15%，
         // 这是 DST_OUT 编织切断能露出背景缝隙的关键：重叠太多(如 0.62/0.66)会把超粗字形
         // 糊成一团、挖空缝随即被后画字形重填，视觉上「裁切消失」且成了规整田字。
-        private const val STACK_SHIFT_X_RATIO = 0.8f        // COE f5：右列右移 0.8×字宽
-        private const val STACK_SHIFT_Y_RATIO = 0.85f       // COE f6：下排下移 0.85×字高
+        private const val STACK_SHIFT_X_RATIO = 0.8f        // 右列右移 0.8×字宽
+        private const val STACK_SHIFT_Y_RATIO = 0.85f       // 下排下移 0.85×字高
         private const val STACK_SKEW_Y_RATIO = 0.14f        // 右列额外下移，形成「左边偏上、右边偏下」错落（用户诉求）
-        // COE setCutWidth(fMax2*0.1)。展开态(LARGE)按用户要求对齐 COE 的窄缝 0.10；
+        // 挖空笔宽 fMax2*0.1。展开态(LARGE)采用窄缝 0.10；
         // 折叠态(COMPACT)数字用全宽 advance 排列、彼此几乎不交叠，挖空笔太窄就够不着
         // 相邻字形边缘 → 切不出编织缝、视觉上"不堆叠"。故折叠态单独放宽到 0.16 恢复叠压感。
         // 两者按形变进度插值，展开态/折叠态各自成立，互不牺牲。
@@ -131,7 +130,7 @@ class PixelClockView private constructor(
         // 仅作用于折叠态相邻数字的排布步进，冒号仍全宽以保留两侧裁切缝。
         private const val STACK_COMPACT_ADVANCE_RATIO = 0.82f
         private const val OVERLAP_COMPACT_LEFT_RATIO = 0.08f // OVERLAP compact 单行起点（靠左上，不再偏右）
-        // COE compactAdvance(3) = widths[3]×0.75：收紧【分十位】压向冒号/分个位，冒号取全宽。
+        // 紧凑态分十位步进 = widths[3]×0.75：收紧【分十位】压向冒号/分个位，冒号取全宽。
         // 此前误把 0.75 用在冒号上 → 冒号被压窄、与分十位脱离，DST_OUT 挖空笔够不着，冒号无裁切缝。
         private const val STACK_COMPACT_TENS_ADVANCE_RATIO = 0.75f
         // 通知态：冒号及其右侧字符（i=2/3/4）相对左半部分左移的比例（相对单字 ink 宽 fMax2）。
@@ -142,10 +141,10 @@ class PixelClockView private constructor(
         private const val STACK_TOP_FRACTION = 0.13f        // 大钟顶部起点比例
 
         /**
-         * COE 字形缩放（GlyphTarget.scale，作用于 textSize=width*0.42 之上）：
+         * 字形缩放（GlyphTarget.scale，作用于基准字号之上）：
          * LARGE 亮屏 = 1.0 / AOD = 0.9；COMPACT 亮屏 = 0.3809524 / AOD = 0.4047619。
          * ★ 关键：0.82 不是字号系数，而是 LARGE 两行之间的「行距系数」
-         *   （COE calculateGlyphTargets: f7 = f2 * 0.82 * f6）。此前误用为字号，导致大钟偏小 18%。
+         *   （行距 = 字号 × 0.82 × 行位移）。此前误用为字号，导致大钟偏小 18%。
          */
         private const val LARGE_GLYPH_SCALE = 1.0f
         private const val LARGE_AOD_SCALE = 0.90f
@@ -154,8 +153,8 @@ class PixelClockView private constructor(
         private const val COMPACT_AOD_SCALE = 0.4047619f
 
         /**
-         * 顶部/字距比例（对齐 calculateGlyphTargets 的结构，仅保留无量纲部分）。
-         * COE 原用 dp(-10)/dp(8)/dp(32) 等绝对偏移；这里全部折算为「相对宽度的无量纲比例」
+         * 顶部/字距比例（仅保留无量纲部分）。
+         * 原始绝对 dp 偏移全部折算为「相对宽度的无量纲比例」
          * （数值即 原dp值/设计基准宽，但仅作为比例使用，乘实测 width 得偏移，跨 dpi 一致）。
          */
         /** 大钟顶部起点：对齐 OVERLAP 堆叠的 STACK_TOP_FRACTION=0.13（此前 0.242 偏下导致位置错位）。 */
@@ -186,16 +185,16 @@ class PixelClockView private constructor(
         private const val COMPACT_CHAR_GAP_RATIO = 0.04f
 
         /**
-         * ★ AOD 过渡「物理位移+缩放」★（对齐 COE applyTarget 的 translation+scale 动画）。
-         * COE AOD_LARGE_CLOCK_Y_OFFSET_DP=-24 折算成相对 View 高度的无量纲比例；
+         * ★ AOD 过渡「物理位移+缩放」★（逐字形 translation + scale 动画）。
+         * AOD 展开态上移量折算成相对 View 高度的无量纲比例；
          * LARGE 态 AOD 整体上移该比例，配合 0.9 缩放形成连贯物理位移。
          * 全部相对量，零绝对 dp/px。
          */
         private const val AOD_LARGE_Y_OFFSET_RATIO = 0.025f
         /**
-         * ★ COE AOD 四角炸开（NumOverlapClockView.prepareFrame dozing 分支）★
-         * COE: f8 = fMax3 × 0.25（垂直）、f9 = fMax2 × 0.10（水平）；
-         * 时十(0)上移 f8、时个(1)右移 f9、分十(3)左移 f9、分个(4)下移 f8（冒号不动）。
+         * ★ AOD 四角炸开（dozing 分支）★
+         * 垂直偏移 = fMax3 × 0.25、水平偏移 = fMax2 × 0.10；
+         * 时十(0)上移垂直偏移、时个(1)右移水平偏移、分十(3)左移水平偏移、分个(4)下移垂直偏移（冒号不动）。
          * 逐数字方向各异，无法用外层统一 geo 表达，故在坐标层按 dozeGeom 逐帧插值——
          * 与外层缩放/位移同源、同步、首帧尾帧零跳变。仅 LARGE(stacked) 态生效。
          */
@@ -205,7 +204,7 @@ class PixelClockView private constructor(
         private const val DOZE_PIVOT_Y_LARGE = 0.30f
         private const val DOZE_PIVOT_Y_COMPACT = 0.15f
 
-        /** COE ClockMotion 插值器 PathInterpolator(0.4,0,0.2,1) 的两段贝塞尔近似。 */
+        /** 时钟形变插值器 PathInterpolator(0.4,0,0.2,1) 的两段贝塞尔近似。 */
         private val CLOCK_INTERPOLATOR: Interpolator = PathInterpolator(
             android.graphics.Path().apply {
                 moveTo(0f, 0f)
@@ -213,7 +212,7 @@ class PixelClockView private constructor(
                 cubicTo(0.208333f, 0.82f, 0.25f, 1f, 1f, 1f)
             }
         )
-        /** COE PixelClockHostView.TRANSITION_DURATION = 550ms。 */
+        /** 场景形变动画时长 550ms。 */
         private const val MORPH_DURATION_MS = 550L
 
         /**
@@ -265,13 +264,13 @@ class PixelClockView private constructor(
         /** 字形顶部对齐 y 时，ink 底部约为 y + 字高×该比例（无量纲，供日期定位到时钟下方）。 */
         private const val GLYPH_INK_BOTTOM_RATIO = 1.05f
 
-        /** COE NumOverlapClockView.DOZE_MOVE_DURATION：AOD↔亮屏 doze 几何补间时长（750ms）。 */
+        /** AOD↔亮屏 doze 几何补间时长（750ms）。 */
         private const val DOZE_MOVE_DURATION_MS = 750L
-        /** COE layoutFace：doze 描边/实心交叉淡化在前 300ms 线性走完（min(1, 750*f/300)）。 */
+        /** doze 描边/实心交叉淡化在前 300ms 线性走完（min(1, 750*f/300)）。 */
         private const val DOZE_FADE_DURATION_MS = 300L
 
-        /** COE 五套字体预设（ROND=80 圆润度，AOD 降 wght 弱化烧屏）。
-         *  AOD wght 原为 COE 的 100（极细弱化烧屏），用户真机反馈过细，故加粗到 280；
+        /** 五套字体预设（ROND=80 圆润度，AOD 降 wght 弱化烧屏）。
+         *  AOD wght 最初取 100（极细弱化烧屏），真机反馈过细，故加粗到 280；
          *  仍显著低于亮屏 LARGE=450/COMPACT=500，保留 AOD 弱化语义与「细→粗」过渡方向感。 */
         private val BASE = Variation(450, 100, 80, 0, 144)
         private val LARGE = Variation(450, 102, 80, 0, 144)
@@ -300,12 +299,12 @@ class PixelClockView private constructor(
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.LEFT
-        // COE 时钟恒为实心字：无论系统 setStyle 传 FILL 还是 STROKE。
+        // 时钟恒为实心字：无论系统 setStyle 传 FILL 还是 STROKE。
         style = Paint.Style.FILL
     }
 
     /**
-     * COE NumOverlapClockView 的 mask 笔（构造于第 346-348 行）：无抗锯齿 + DST_OUT。
+     * AOD 空心描边的 mask 笔：无抗锯齿 + DST_OUT。
      * 仅用于 AOD 描边层之上的「挖空层」saveLayer：把描边字内部挖空 → 只剩空心描边。
      * 亮屏层不用它（亮屏同源抗锯齿 paint，避免白块伪影）。
      */
@@ -314,14 +313,14 @@ class PixelClockView private constructor(
     private var style: Style = initialStyle
     private var darkAmount = 0f
     /**
-     * COE Frame 的两路补间量（layoutFace$lambda 第 439-455 行）：
+     * AOD 过渡的两路补间量：
      *  - [dozeGeom]：位置/字号/裁切等几何量，用 ClockMotion 插值器全程 750ms 补间（f）；
      *  - [dozeFade]：描边层/实心层的交叉淡化 alpha，前 300ms 线性走完（f2 = min(1,750*f/300)）。
      * 此前只有一路 dozeProgress 且几何量用 darkAmount>0.5 布尔突变，导致过渡生硬。
      */
-    /** COE 几何补间量 f：0=纯亮屏，1=纯 AOD，ClockMotion 插值、750ms。 */
+    /** 几何补间量：0=纯亮屏，1=纯 AOD，时钟插值器、750ms。 */
     private var dozeGeom = 0f
-    /** COE 淡化补间量 f2：描边↔实心 alpha，前 300ms 线性。 */
+    /** 淡化补间量：描边↔实心 alpha，前 300ms 线性。 */
     private var dozeFade = 0f
     private var dozeAnimator: ValueAnimator? = null
 
@@ -334,7 +333,7 @@ class PixelClockView private constructor(
      *
      * 改为：过渡开始时把「纯亮屏稳态」与「纯 AOD 稳态」各栅格化一次到离屏 Bitmap（GPU 纹理），
      * 动画期 onDraw 只做两次 drawBitmap 交叉淡化（纯 GPU 合成），主线程零 drawText。
-     * 忠实复刻 COE PixelClockHostView 两套 Frame crossfade 的过渡语义。
+     * 采用两套 Frame crossfade 的过渡语义。
      */
     private var dozeLitTex: Bitmap? = null
     private var dozeAodTex: Bitmap? = null
@@ -342,21 +341,21 @@ class PixelClockView private constructor(
     private var dozeTexKey = ""
     /** 供 drawBitmap 交叉淡化用的 paint（每帧只改 alpha，走 GPU）。 */
     private val dozeTexPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    /** 正在栅格化稳态纹理：此时必须让 drawOverlap 走完整 COE 路径而非轻量过渡路径。 */
+    /** 正在栅格化稳态纹理：此时必须让 drawOverlap 走完整编织路径而非轻量过渡路径。 */
     private var rasterizingTexture = false
 
     private var baseColor = Color.WHITE
     /**
      * 壁纸莫奈色板（AOSP SysuiColorExtractor TYPE_KEYGUARD 的 5 色渐变）。
-     * COE 从壁纸主色派生 firstColor/secondColor 交替染四个数字形成深浅错落；
-     * 我们直接用系统色板中不同明度的两个色做同样效果，避免混入 WHITE 变中性灰。
+     * 从系统色板中取不同明度的两档色作为 firstColor/secondColor，交替染四个数字形成深浅错落，
+     * 避免混入 WHITE 变中性灰。
      */
     private var clockPalette: IntArray = intArrayOf(Color.WHITE)
     private var supportsDarkText = false
-    /** COE firstColor/secondColor/strokeColor：从壁纸种子派生的深浅两档字色 + 描边色。 */
+    /** firstColor/secondColor/strokeColor：从壁纸种子派生的深浅两档字色 + 描边色。 */
     private var clockFirstColor = Color.WHITE
     private var clockSecondColor = Color.WHITE
-    /** COE strokeColor = clockColor(seed, tone90)：AOD 描边层专用色。 */
+    /** strokeColor = clockColor(seed, tone90)：AOD 描边层专用色。 */
     private var clockStrokeColor = Color.WHITE
     /** 莫奈种子（跟随系统主题色，QS 同款）：派生深浅两档字色。变量名沿用历史，非壁纸色。 */
     private var wallpaperSeed = MonetColors.DEFAULT_SEED
@@ -407,7 +406,7 @@ class PixelClockView private constructor(
     /**
      * 自绘日期行的锚点（相对本 View 坐标）：[左端 X, ink 底部 Y]。
      * 供 Hook 层把原生 AOD 通知图标容器（mNotificationIcons）对齐到日期行下方——
-     * 对齐 COE applyAodContentTarget 的「图标行左端对齐信息行起点、位于其下方」语义。
+     * 对齐「图标行左端对齐信息行起点、位于其下方」的排布语义。
      */
     @Volatile private var dateAnchorX = 0f
     @Volatile private var dateAnchorBottom = 0f
@@ -488,14 +487,14 @@ class PixelClockView private constructor(
         paint.typeface = tf
         applyVariation(currentVariation)
         paint.textSize = baseTextSize()
-        // COE：创建即从壁纸取莫奈种子并派生错落深色（不再是中性灰白）。
+        // 创建即从壁纸取莫奈种子并派生错落深色（不再是中性灰白）。
         applyMonetColors()
     }
 
     /**
-     * 对齐 COE FontUtils.buildCustomFont：在 Builder 上直接 setFontVariationSettings，
+     * 通过 Builder 直接 setFontVariationSettings，
      * 生成自带轴参数的 Typeface。仅靠 Paint.setFontVariationSettings 在部分 ROM 上不生效，
-     * 会退回默认字重，看起来「根本不是 COE 那套圆润可变字体」。
+     * 会退回默认字重，看起来「根本不是预期的圆润可变字体」。
      */
     private fun loadTypeface(): Typeface = try {
         val nevisCtx = context.createPackageContext(NEVIS_PKG, 2)
@@ -507,7 +506,7 @@ class PixelClockView private constructor(
         Typeface.DEFAULT_BOLD
     }
 
-    /** 对齐 COE FontUtils.numberOverlapFont：超粗字重 wght≈1000、wdth≈108。 */
+    /** 堆叠字体预设：超粗字重 wght≈1000、wdth≈108。 */
     private fun numeralsTypeface(): Typeface = try {
         cachedNumerals ?: context.createPackageContext(NEVIS_PKG, 2).let { ctx ->
             Typeface.Builder(ctx.assets, NUMERALS_FONT_PATH)
@@ -528,7 +527,7 @@ class PixelClockView private constructor(
 
     private fun targetVariation(): Variation = variationFor(darkAmount > 0.5f)
 
-    /** COE onMeasure: setClockBaseSize(width * 0.42)。宽度一律取 View 实测值。 */
+    /** 基准字号按实测宽度 × 0.42 计算，宽度一律取 View 实测值。 */
     private fun baseTextSize(): Float {
         val w = if (width > 0) width.toFloat()
                 else if (measuredWidth > 0) measuredWidth.toFloat()
@@ -540,8 +539,8 @@ class PixelClockView private constructor(
         runCatching { paint.setFontVariationSettings(v.settings()) }
     }
 
-    // ---- 字形度量缓存（严格对齐 COE NumOverlapClockView.onDraw 第 806-816 行）----
-    // COE 用 drawingBoundsFont/drawingBoundsSize 做 key，仅当字体或字号变化时重测
+    // ---- 字形度量缓存 ----
+    // 以 drawingBoundsFont/drawingBoundsSize 为 key，仅当字体或字号变化时重测
     // getTextBounds；此前我们每帧重测 ~17 次（textSize=100 的 3 项 + METRIC_DIGITS 10 个
     // + 5 个可见字形），这在 AOD↔亮屏过渡每帧重绘时是可观开销。
     // 缓存 11 个字形（0-9 + 冒号）在「当前 textSize」下的 raw ink box，key=(typeface, textSize)。
@@ -589,7 +588,7 @@ class PixelClockView private constructor(
     private fun glyphIndex(c: Char): Int = if (c == ':') 10 else (c - '0').coerceIn(0, 9)
 
     /**
-     * 形变到目标字体预设：对齐 COE DigitalClockFontMorph——
+     * 形变到目标字体预设——
      * 5 路轴各自 16 帧线性插值 + ValueAnimator(0..1, 550ms, ClockInterpolator)。
      */
     @Synchronized
@@ -598,7 +597,7 @@ class PixelClockView private constructor(
         morphAnimator?.cancel()
         morphAnimator = null
         targetVariationSnapshot = target
-        // ★ 卡顿根治★：OVERLAP（COE 堆叠时钟）的数字恒用 numeralsTypeface 固定轴，
+        // ★ 卡顿根治★：OVERLAP（堆叠时钟）的数字恒用 numeralsTypeface 固定轴，
         // drawOverlap 全程不读 currentVariation（见 770 行显式设 wght=1000/wdth=108）。
         // 此前 setDarkAmount 跨 0.5 阈值仍启动本 550ms 逐帧动画：每帧 applyVariation →
         // paint.setFontVariationSettings → Minikin 全量重新 shaping + glyph 缓存失效、
@@ -689,7 +688,7 @@ class PixelClockView private constructor(
         val anim = dozeAnimator
         // ★ AOD 四角炸开与纹理 crossfade 互斥★：
         //   crossfade 要求 lit/aod 两纹理「几何相同、只颜色不同」，炸开却让 aod 态四角位移
-        //   （逐数字方向各异），两纹理几何不同 → crossfade 会重影。COE 原生就是逐帧
+        //   （逐数字方向各异），两纹理几何不同 → crossfade 会重影。堆叠时钟本身就是逐帧
         //   Frame.interpolate 实现炸开过渡的，故 OVERLAP 风格过渡改走下方逐帧轻量路径
         //   （过渡期保留 DST_OUT 挖空，AOD 细线条不退回实心色块），炸开随 dozeGeom 平滑无跳变。
         //   SIMPLE 风格无逐数字炸开，两纹理几何相同，继续用 crossfade 的零 drawText 优化。
@@ -698,7 +697,7 @@ class PixelClockView private constructor(
         ) {
             val fade = dozeFade.coerceIn(0f, 1f)
             val g = dozeGeom.coerceIn(0f, 1f)
-            // ★ 连贯物理位移+缩放（对齐 COE applyTarget 的 translation+scale）★
+            // ★ 连贯物理位移+缩放（逐字形 translation + scale）★
             // 两张纹理现在都按【同一基准几何（dz=0）】栅格化，只有实心彩色 / 空心描边色不同。
             // 因此对两张施加【完全相同】的 canvas 变换 geo(g)：同一个缩放、同一个位移，
             // 视觉上就是「一个时钟连续缩放+位移」，颜色从实心渐变到空心描边——无重影、无景深。
@@ -747,7 +746,7 @@ class PixelClockView private constructor(
      * 返回 [scale, dx, dy]。这是 AOD↔亮屏过渡的【唯一几何来源】——动画期纹理变换与稳态
      * 逐帧绘制共用它，保证首尾零跳变。
      *
-     * 严格对齐 COE applyTarget：同一批字形整体 scale + translation，走 ClockMotion 插值器。
+     * 同一批字形整体 scale + translation，走时钟形变插值器。
      *  - scale：LARGE 1→0.9（AOD_LARGE_SCALE）、COMPACT 1→0.405 比例；此前 Nevis 只按 scene
      *    插值字号、dz 从不缩放字形，导致 dozeGeoAt 假设的缩放与纹理内容对不上 = 景深重影根因。
      *  - dx/dy：LARGE AOD 垂直上移（折算相对高度）；COMPACT 用现有 AOD offset 差。
@@ -761,7 +760,7 @@ class PixelClockView private constructor(
             1f, COMPACT_AOD_SCALE / COMPACT_GLYPH_SCALE, dz
         )
         val scale = lerp(largeRatio, compactRatio, p)
-        // 位移：LARGE 态 AOD 垂直上移（COE AOD_CLOCK_Y_OFFSET 折算）；COMPACT 态用 offset 差。
+        // 位移：LARGE 态 AOD 垂直上移（相对 View 高度折算）；COMPACT 态用 offset 差。
         val dyLarge = -height * AOD_LARGE_Y_OFFSET_RATIO * dz
         val dyCompact = width * (COMPACT_AOD_TOP_OFFSET_RATIO - COMPACT_TOP_OFFSET_RATIO) * dz
         val dy = lerp(dyLarge, dyCompact, p)
@@ -788,7 +787,7 @@ class PixelClockView private constructor(
     /**
      * 绘制完整一帧（时钟 + 日期）。供正常 onDraw 与 GPU 纹理栅格化复用。
      * 栅格化时通过临时改写 dozeGeom/dozeFade 为稳态值 + [rasterizingTexture] 标志，
-     * 让 drawOverlap 走完整 COE 编织路径（而非轻量过渡路径），生成与稳态逐帧一致的图像。
+     * 让 drawOverlap 走完整编织路径（而非轻量过渡路径），生成与稳态逐帧一致的图像。
      */
     private fun drawClockFrame(canvas: Canvas, text: String) {
         // ★ 稳态也施加与动画末帧相同的 doze 位姿★：动画期纹理套 geo(g)，末帧 g=dozeGeom；
@@ -989,7 +988,7 @@ class PixelClockView private constructor(
 
         // 记录日期行锚点（左端 X、ink 底部 Y，相对本 View 坐标），供 Hook 层把原生
         // AOD 通知图标容器（mNotificationIcons）对齐到日期行下方、左端对齐——
-        // 对齐 COE applyAodContentTarget 的「图标行左端对齐信息行起点、位于其下方」语义。
+        // 对齐「图标行左端对齐信息行起点、位于其下方」的排布语义。
         // drawText 的 y 参数是基线，ink 底部 = 基线 + descent；datePaint 为 LEFT 对齐，dateX 即左端。
         // ★ 锚点须随外层 doze pose 一起变换★：AOD 稳态时钟整体缩放+位移，视觉日期位置随之
         // 改变；若锚点仍用变换前逻辑坐标，AOD 通知图标会对齐到旧位置（回归）。栅格化时画布
@@ -1026,7 +1025,7 @@ class PixelClockView private constructor(
     }
 
     /**
-     * 风格①（COE large/compact）：一套 4 字形 + 冒号，在 LARGE 田字格与
+     * 风格①（简洁数字）：一套 4 字形 + 冒号，在 LARGE 田字格与
      * COMPACT 左上单行两套 [GlyphTarget] 之间按 [sceneProgress] 补间绘制。
      */
     private fun drawMorphGlyphs(canvas: Canvas, text: String): Float {
@@ -1044,9 +1043,9 @@ class PixelClockView private constructor(
 
         // ---- LARGE（田字格，无通知）目标 ----
         var largeScale = lerp(LARGE_GLYPH_SCALE, LARGE_AOD_SCALE, dz)
-        // ★ 宽/高双约束反推字号★（对齐 OVERLAP 的相对大小，形态仍保持 COE 标准田字格）：
+        // ★ 宽/高双约束反推字号★（对齐 OVERLAP 的相对大小，形态仍保持标准田字格）：
         // 以 textSize=100 实测单字墨迹宽/高（无量纲 unit），反推满足「一行两数字占屏宽比例」
-        // 与「两行含行距占屏高比例」的字号，取较小者折算为 largeScale 上限；COE 基准(=1) 封顶。
+        // 与「两行含行距占屏高比例」的字号，取较小者折算为 largeScale 上限；基准(=1) 封顶。
         // 修复此前固定 width×0.42 在 fill_parent 全屏容器下数字撑满屏、底部出屏的问题。
         // ★ 固定用 LARGE 粗体轴测量★：栅格化 lit/aod 两态纹理分别切粗/细轴，
         // 若上限随 currentVariation 变化，两态收紧比例不一致会让 crossfade 形变跳动。
@@ -1075,9 +1074,9 @@ class PixelClockView private constructor(
         // 注：dz 恒 0（AOD 缩放由外层 applyDozePose 统一施加），此处 largeScale 即亮屏占比口径，
         // 不再用 LARGE_GLYPH_SCALE=1.0 封顶——否则会把双约束反推的字号重新压回 base 大小。
         applyVariation(currentVariation)   // 恢复当前帧真实字形轴
-        // COE fDp2 = ((1-f6)*1.82*base)/2 + height×LARGE_TOP_RATIO + offset；亮屏 f6=1 时首项为 0。
+        // 顶边 = ((1-f6)*1.82*base)/2 + height×LARGE_TOP_RATIO + offset；亮屏 f6=1 时首项为 0。
         // 该补偿只由 AOD 缩放(dz)决定、与 largeScale 无关（外层 doze pose 统一施加缩放），
-        // dz=0 亮屏时恒为 0，与 COE 亮屏语义一致。
+        // dz=0 亮屏时恒为 0，与亮屏排布一致。
         val aodScaleOnly = lerp(LARGE_GLYPH_SCALE, LARGE_AOD_SCALE, dz)
         val aodCenterComp = (1f - aodScaleOnly) * 1.82f * base / 2f
         val largeTop = aodCenterComp + height * LARGE_TOP_RATIO +
@@ -1220,15 +1219,15 @@ class PixelClockView private constructor(
     }
 
     /**
-     * 风格②（COE NumOverlapClockView）「堆叠时钟」：5 字形 H H : M M。
+     * 风格②「堆叠时钟」：5 字形 H H : M M。
      *
-     * 严格复刻 COE 三大机制（详见 COE_LOCKSCREEN_CLOCK_ANALYSIS.md）：
+     * 核心由三大机制构成：
      *  ① 字号由「占屏宽/屏高比例 + 运行时实测字宽字高」反推（纯相对，无绝对基准）；
      *  ② ROUND 粗描边 + 超粗 numberOverlapFont，数字圆润厚重；
      *  ③ saveLayer + DST_OUT 挖空：先画底层字，再用 mask 笔把上层邻居字形描一遍，
      *     切断下层重叠笔画形成编织叠压（OVERLAPS={{1,3,3},{4,3},{},{4},{}}）。
      *
-     * ★ 关键（此前一直错在这）：COE 的 compact 场景【字号与 stacked 相同】，只是把
+     * ★ 关键（此前一直错在这）：compact 场景【字号与 stacked 相同】，只是把
      *   2×2 错位叠压【重排成单行 HH:MM】并移到左上给通知让位——绝不是把字号缩到 0.38×。
      *   此前缩小字号导致数字太小、圆孔 DST_OUT 挖空看不见。
      */
@@ -1243,7 +1242,7 @@ class PixelClockView private constructor(
         val by = burnInY
 
         // numerals 字体自带 wght=1000/wdth=108；paint 残留 variation(wght 450) 会覆盖，
-        // 故显式对齐（COE numberOverlapFont 的轴）。
+        // 故显式对齐堆叠字体的可变轴。
         val numTypeface = numeralsTypeface()
         paint.typeface = numTypeface
         // numerals 轴固定 wght=1000/wdth=108：必须每帧显式写入 paint（残留的 morph 轴会覆盖），
@@ -1255,7 +1254,7 @@ class PixelClockView private constructor(
         paint.strokeCap = Paint.Cap.ROUND
 
         // ---- 运行时实测单位字宽/字高（textSize=100 作参考，无量纲）----
-        // COE 缓存：unit 度量仅依赖 numerals typeface，typeface 不变则零 getTextBounds。
+        // 缓存：unit 度量仅依赖 numerals typeface，typeface 不变则零 getTextBounds。
         ensureUnitMetrics(numTypeface)
         val wUnit = unitW
         val hUnit = unitH
@@ -1268,8 +1267,8 @@ class PixelClockView private constructor(
         val tsByHeight = height * STACK_ROW_HEIGHT_FRACTION /
             (STACK_ROW_HEIGHT_RATIO * (hUnit + 2f * d))
         val tsLarge = minOf(tsByWidth, tsByHeight).coerceAtLeast(1f)
-        // compact 字号与大钟几乎相同（COE 语义），仅受「单行 HH:MM 占屏宽上限」约束。
-        // COE compactAdvance：每段步进 = ink + 2×density；分十位(i=3)×0.75 收紧，其余全宽。
+        // compact 字号与大钟几乎相同，仅受「单行 HH:MM 占屏宽上限」约束。
+        // 紧凑态步进：每段 = ink + 2×density；分十位(i=3)×0.75 收紧，其余全宽。
         // 总宽 ≈ 4×数字 + 冒号 - 0.25×数字（收紧量）→ 3.75wUnit + cUnit + 9.5d。
         val tsCompactByWidth = width * STACK_COMPACT_WIDTH_FRACTION /
             (3.75f * wUnit + cUnit + 9.5f * d)
@@ -1278,8 +1277,8 @@ class PixelClockView private constructor(
         if (ts <= 0f) return height.toFloat()
         paint.textSize = ts
 
-        // ---- COE prepareFrame 度量：fMax2/fMax3 = ink + 2×density ----
-        // COE 缓存：11 个字形 (0-9 + ':') 在当前 (tf, ts) 下的 ink box 只测一次；
+        // ---- 几何度量：fMax2/fMax3 = ink + 2×density ----
+        // 缓存：11 个字形 (0-9 + ':') 在当前 (tf, ts) 下的 ink box 只测一次；
         // AOD 过渡期 ts 固定 → 全程命中，零 getTextBounds；形变动画中 ts 逐帧变才重测。
         ensureGlyphBounds(numTypeface, ts)
         val density = ts * d
@@ -1296,7 +1295,7 @@ class PixelClockView private constructor(
         // 才能切断相邻字形笔画、恢复编织叠压（上一版统一 0.10 导致折叠态不堆叠）。
         val cutWidth = fMax2 * lerp(STACK_CUT_RATIO_LARGE, STACK_CUT_RATIO_COMPACT, p)
 
-        // ---- 大钟 stacked 目标：2×2 错位叠压（COE prepareFrame stacked 分支） ----
+        // ---- 大钟 stacked 目标：2×2 错位叠压 ----
         val rowW = STACK_ROW_WIDTH_RATIO * fMax2
         val rowH = STACK_ROW_HEIGHT_RATIO * fMax3
         val shiftX = STACK_SHIFT_X_RATIO * fMax2
@@ -1306,12 +1305,12 @@ class PixelClockView private constructor(
         val anchorX = largeCx - rowW / 2f
         // 右列（时个位 idx1、分个位 idx4）额外下沉 skewY → 左列偏上、右列偏下的错落。
         val skewY = STACK_SKEW_Y_RATIO * fMax3
-        // ★★ COE AOD 四角炸开（prepareFrame dozing 分支）★★
-        // COE: dozing 时 f8 = fMax3×0.25、f9 = fMax2×0.10，四角向外错位：
+        // ★★ AOD 四角炸开（dozing 分支）★★
+        // dozing 时垂直 = fMax3×0.25、水平 = fMax2×0.10，四角向外错位：
         //   时十(0) y-=f8（上）、时个(1) x+=f9（右）、分十(3) x-=f9（左）、分个(4) y+=f8（下）。
         // burst = dozeGeom（ClockMotion 插值的 0→1），与外层 geo 缩放/位移同一插值量，
         // 故炸开与缩放/淡化严格同步、首帧尾帧零跳变。只加到 LARGE 目标 sx/sy，
-        // 经 sceneProgress 的 lerp 到 COMPACT 目标（lx/ly，不炸开）时自动衰减——对齐 COE
+        // 经 sceneProgress 的 lerp 到 COMPACT 目标（lx/ly，不炸开）时自动衰减——与
         // 「仅 stacked 态炸开」语义。
         // 位移全部相对 fMax2/fMax3（纯相对、零绝对 dp），跨 dpi 一致。
         val burst = dozeGeom.coerceIn(0f, 1f)
@@ -1333,23 +1332,23 @@ class PixelClockView private constructor(
         )
         val sa = floatArrayOf(1f, 1f, 0f, 1f, 1f)  // 大钟隐藏冒号
 
-        // ---- 小钟 compact 目标：左上单行 HH:MM（COE compactAdvance） ----
+        // ---- 小钟 compact 目标：左上单行 HH:MM ----
         // 起点用 OVERLAP 专用靠左比例（不再 0.25×宽导致偏右），字号已由 STACK_COMPACT_WIDTH_FRACTION 收紧。
         val compactLeft = width * OVERLAP_COMPACT_LEFT_RATIO +
             width * lerp(COMPACT_LEFT_OFFSET_RATIO, COMPACT_AOD_LEFT_OFFSET_RATIO, dz) + bx
         val compactTop = height * COMPACT_TOP_RATIO +
             width * lerp(COMPACT_TOP_OFFSET_RATIO, COMPACT_AOD_TOP_OFFSET_RATIO, dz) + by
         // 折叠态整体收紧比例：p=0(展开)→1.0 不影响大钟田字格；p=1(折叠)→收紧比例。
-        // 用户反馈通知态"不够紧凑"：在 COE 分十位收紧基础上，对全部数字再统一收紧，
+        // 用户反馈通知态"不够紧凑"：在分十位收紧基础上，对全部数字再统一收紧，
         // 使相邻字形交叠、编织缝更明显，回到图二那种紧凑交叠小钟。冒号(i==2)不收紧，
         // 保留全宽以维持两侧 DST_OUT 裁切缝。
         val compactTight = lerp(1f, STACK_COMPACT_ADVANCE_RATIO, p)
         val advance = FloatArray(5) { i ->
             val ink = (rects[i]?.width()?.toFloat() ?: (if (i == 2) cUnit else wUnit) * ts)
-            // COE prepareFrame: widths[i] = 2×density + ink；
-            // COE compactAdvance: 分十位(i=3)×0.75 收紧压向冒号，其余（含冒号）取全宽。
+            // 步进度量: widths[i] = 2×density + ink；
+            // 紧凑步进: 分十位(i=3)×0.75 收紧压向冒号，其余（含冒号）取全宽。
             // 此前把 0.75 误用在冒号 → 冒号被压窄、与分十位拉开，DST_OUT 挖空笔够不着，
-            // 冒号两侧无重叠、无裁切缝。冒号改回全宽 + 分十位收紧后恢复 COE 编织关系。
+            // 冒号两侧无重叠、无裁切缝。冒号改回全宽 + 分十位收紧后恢复编织关系。
             val w = ink + 2f * density
             when (i) {
                 2 -> w                                          // 冒号全宽，保留裁切缝
@@ -1376,7 +1375,7 @@ class PixelClockView private constructor(
         val alphaArr = FloatArray(5) { lerp(sa[it], la[it], p) }
         val cxArr = FloatArray(5) { lerp(sx[it], lx[it], p) }
         val cyArr = FloatArray(5) { lerp(sy[it], ly[it], p) }
-        // COE onDraw：textX = centerX - rect.exactCenterX(); baseline = centerY - rect.exactCenterY()
+        // 字形居中：textX = centerX - rect.exactCenterX(); baseline = centerY - rect.exactCenterY()
         val textX = FloatArray(5)
         val baselineArr = FloatArray(5)
         for (i in 0..4) {
@@ -1385,13 +1384,13 @@ class PixelClockView private constructor(
             baselineArr[i] = cyArr[i] - r.exactCenterY()
         }
 
-        // ---- COE 错落深浅染色（NumOverlapClockView.drawDigits 第414行）----
-        // COE: 四数字依次 firstColor / secondColor / blend(first,second,alternate) /
+        // ---- 错落深浅染色 ----
+        // 四数字依次 firstColor / secondColor / blend(first,second,alternate) /
         //      blend(second,first,alternate) → 深浅错落。first/second 由壁纸种子按 tone 派生。
-        // COE prepareFrame: target.alternate = stacked ? 1 : 0 ——
+        // 目标 alternate = stacked ? 1 : 0 ——
         //   展开态(LARGE, p=0) alternate=1 → 第3位取 second、第4位取 first（强错落）；
         //   通知态(COMPACT, p=1) alternate=0 → 第3位取 first、第4位取 second。
-        // 此前固定 0.5 是两者中间的「半混合色」，与 COE 都不符，故按形变进度插值。
+        // 此前固定 0.5 是两者中间的「半混合色」，与目标语义不符，故按形变进度插值。
         val first = clockFirstColor
         val second = clockSecondColor
         val alternate = lerp(1f, 0f, p)
@@ -1425,9 +1424,9 @@ class PixelClockView private constructor(
         layer.inset(inset, inset)
         if (layer.isEmpty) return inkBottom
 
-        // COE OVERLAPS = {{1,3,3},{4,3},{},{4},{}}：画字形 i 后，把压在它上面的邻居
+        // OVERLAPS = {{1,3,3},{4,3},{},{4},{}}：画字形 i 后，把压在它上面的邻居
         // 用挖空笔再描一遍，切断下层重叠笔画 → 编织叠压（数字圆孔/交叉处清晰可见）。
-        // ★ 通知态冒号裁切（两侧对称）★：COE 原版 overlaps[2]={}（冒号不参与编织），但用户要求：
+        // ★ 通知态冒号裁切（两侧对称）★：默认 overlaps[2]={}（冒号不参与编织），但用户要求：
         //  - 冒号被【右侧紧邻的分十位 i=3】裁切 → overlaps[2]={3}：画冒号后用分十位挖空冒号右侧；
         //  - 冒号【左边的时个位 i=1】被冒号裁切 → overlaps[1] 加入 i=2：画时个位后用冒号挖空其右缘，
         //    配合 lx[2..4] 的左移让冒号压到时个位上 → 形成"左边数字被冒号切断"的缝。
@@ -1438,16 +1437,16 @@ class PixelClockView private constructor(
             intArrayOf(1, 3, 3), intArrayOf(4, 3, 2), intArrayOf(3), intArrayOf(4), intArrayOf()
         )
 
-        // ================= COE onDraw（第 838-850 行）doze 双层绘制 =================
-        // COE drawDigits 第 412/414/418/422-424 行参数语义：
+        // ================= doze 双层绘制 =================
+        // doze 双层绘制参数语义：
         //   z（dozing 层）、z2（第二遍 stroke 层）：
         //   - style  = (!z || z2) ? FILL : FILL_AND_STROKE   → 仅「AOD 第一遍」描边
         //   - color  = z2 ? WHITE : z ? strokeColor : 彩色
         //   - doze   = z2 ? 1 : (z ? doze : 1-doze)           → 亮屏层(1-doze)、AOD层(doze)
         //   - 挖空笔 = cutWidth + (z2 ? border : 0)
         // 亮屏只有一层彩色实心；AOD = 描边层 + DST_OUT 挖空层（挖出空心描边）。
-        // dozeFade（COE 第二路 f2）由 ValueAnimator 在前 300ms 补间 → 两层交叉淡化即过渡动画；
-        // 几何位移另走 dozeGeom（COE 第一路 f，ClockMotion 全程 750ms）。
+        // dozeFade 由 ValueAnimator 在前 300ms 补间 → 两层交叉淡化即过渡动画；
+        // 几何位移另走 dozeGeom（时钟插值器全程 750ms）。
         fun drawDigits(z: Boolean, z2: Boolean, doze: Float, simple: Boolean) {
             for (i in 0..4) {
                 val a = alphaArr[i]
@@ -1455,8 +1454,8 @@ class PixelClockView private constructor(
                 paint.blendMode = null
                 paint.style = if (!z || z2) Paint.Style.FILL else Paint.Style.FILL_AND_STROKE
                 paint.strokeWidth = density
-                // COE drawDigits: z2→WHITE(挖空源)、z→strokeColor(AOD 空心描边)、亮屏→彩色。
-                // 此前 z 层用 blend(baseColor, WHITE, .85) 是偏白灰，不是 COE 的 tone90 描边色。
+                // z2→WHITE(挖空源)、z→strokeColor(AOD 空心描边)、亮屏→彩色。
+                // 此前 z 层用 blend(baseColor, WHITE, .85) 是偏白灰，不是 tone90 描边色。
                 paint.color = if (z2) Color.WHITE
                               else if (z) clockStrokeColor
                               else colorFor(i)
@@ -1465,7 +1464,7 @@ class PixelClockView private constructor(
                 canvas.drawText(digits, i, 1, textX[i], baselineArr[i], paint)
 
                 // simple=true 为历史轻量过渡开关（会跳过 DST_OUT 挖空令 AOD 细线条
-                // 退回实心色块），现已不再启用；AOD→亮屏过渡同样走完整 COE 编织路径。
+                // 退回实心色块），现已不再启用；AOD→亮屏过渡同样走完整编织路径。
                 if (simple) continue
                 paint.blendMode = BlendMode.DST_OUT
                 paint.style = Paint.Style.FILL_AND_STROKE
@@ -1480,11 +1479,11 @@ class PixelClockView private constructor(
             paint.blendMode = null
         }
 
-        // COE drawDigits 的 doze 淡化用第二路 f2（前 300ms 线性），几何仍用第一路 dozeGeom。
+        // doze 淡化用第二路（前 300ms 线性），几何仍用第一路 dozeGeom。
         val doze = dozeFade
         // ★ AOD→亮屏过渡保留挖空★：此前 transitioning 分支用 simple=true 跳过所有
         // DST_OUT 挖空笔与 saveLayer(aodMaskPaint)，结果 AOD 下被裁切成的细线条在
-        // 过渡瞬间被取消裁剪、恢复成整块实心色块。现过渡期与稳态统一走完整 COE
+        // 过渡瞬间被取消裁剪、恢复成整块实心色块。现过渡期与稳态统一走完整
         // 编织路径：AOD 层始终是「描边实心 + DST_OUT 内部挖空」的空心线条，
         // 再与亮屏实心层交叉淡化，线条→实心的变化连续且不冒出色块。
         // 层贡献 epsilon 阈值：贡献 <1% 的层直接跳过，稳态单层、仅真正交叉期双层。
@@ -1524,15 +1523,15 @@ class PixelClockView private constructor(
     }
 
     /**
-     * COE clockColor(seed, tone) 的等价实现（NumOverlapClockView#updatePalette 第 633-651 行）：
+     * 从壁纸种子派生字色（clockColor(seed, tone)）：
      * 取壁纸种子色的**色相**，在 CIELCh 里按 HCT tone 定明度、保留适度彩度，
      * 生成深浅两档字色——Material You / 莫奈色相的错落深染。
      *
-     * ★ 严格对齐 COE 的 tone 常量（此前用 30/45、80/92 且深浅顺序颠倒，故配色不对）：
-     *   - COE `z = !hasDarkTextHint`：亮壁纸(darkText=true)→z=false → first=27, second=15（深字）；
+     * ★ 字色 tone 常量（此前用 30/45、80/92 且深浅顺序颠倒，故配色不对）：
+     *   - `z = !hasDarkTextHint`：亮壁纸(darkText=true)→z=false → first=27, second=15（深字）；
      *     暗壁纸(darkText=false)→z=true → first=96, second=84（浅字/AOD）。
-     *   - strokeColor = clockColor(seed, 90)（COE 固定 tone 90，用于 AOD 空心描边）。
-     * 注意 COE first 恒为「较亮/较深视场景」那一档：深字时 first(27) 比 second(15) 亮，
+     *   - strokeColor = clockColor(seed, 90)（固定 tone 90，用于 AOD 空心描边）。
+     * 注意 first 恒为「较亮/较深视场景」那一档：深字时 first(27) 比 second(15) 亮，
      * 浅字时 first(96) 比 second(84) 亮——first 始终比 second 高 12 tone。
      */
     private fun deriveClockColors(seed: Int, darkText: Boolean) {
@@ -1540,11 +1539,11 @@ class PixelClockView private constructor(
         val firstTone: Double
         val secondTone: Double
         if (darkText) {
-            // 亮壁纸深字：COE first=27 / second=15。
+            // 亮壁纸深字：first=27 / second=15。
             firstTone = 27.0
             secondTone = 15.0
         } else {
-            // 暗壁纸浅字：COE first=96 / second=84。
+            // 暗壁纸浅字：first=96 / second=84。
             firstTone = 96.0
             secondTone = 84.0
         }
@@ -1553,7 +1552,7 @@ class PixelClockView private constructor(
         val c2 = 30.0.coerceAtMost(MonetColors.maxChromaAt(secondTone, hue))
         clockFirstColor = MonetColors.lchToArgb(firstTone, c1, hue)
         clockSecondColor = MonetColors.lchToArgb(secondTone, c2, hue)
-        // COE strokeColor = clockColor(seed, 90)。
+        // strokeColor = clockColor(seed, 90)。
         val cs = 20.0.coerceAtMost(MonetColors.maxChromaAt(90.0, hue))
         clockStrokeColor = MonetColors.lchToArgb(90.0, cs, hue)
         baseColor = clockSecondColor
@@ -1671,7 +1670,7 @@ class PixelClockView private constructor(
         // paint.alpha 交叉淡化完整实现（z 层 = doze、亮屏层 = 1-doze），View alpha 纯属
         // 重复且代价高昂，故彻底移除，View 恒为不透明。
 
-        // COE NumOverlapClockView.layoutFace（第 695-744 行）+ layoutFace$lambda（第 439-455 行）：
+        // AOD 几何与淡化双路补间：
         // dozing 变化时启动 ValueAnimator(0..1, LinearInterpolator, DOZE_MOVE_DURATION=750ms)，
         // 每帧 animatedFraction 经【两路】插值再写入 current.interpolate(start, target, f, f2)：
         //   f  (几何：x/y/fontSize/cutWidth/border/colon/alternate) = ClockMotion(frac) 全程 750ms；
@@ -1701,9 +1700,9 @@ class PixelClockView private constructor(
                 interpolator = android.view.animation.LinearInterpolator()
                 addUpdateListener { anim ->
                     val frac = anim.animatedValue as Float
-                    // f：几何量，ClockMotion 路径插值器，全程 750ms 平滑（COE 第一路）。
+                    // f：几何量，时钟路径插值器，全程 750ms 平滑（第一路）。
                     dozeGeom = lerp(fromGeom, targetDoze, CLOCK_INTERPOLATOR.getInterpolation(frac))
-                    // f2：淡化量，前 300ms 线性走完（COE 第二路 min(1,750*frac/300)）。
+                    // f2：淡化量，前 300ms 线性走完（第二路 min(1,750*frac/300)）。
                     val fadeFrac = (DOZE_MOVE_DURATION_MS.toFloat() * frac / DOZE_FADE_DURATION_MS)
                         .coerceAtMost(1f)
                     dozeFade = lerp(fromFade, targetDoze, fadeFrac)
@@ -1781,7 +1780,7 @@ class PixelClockView private constructor(
     fun currentBurnInY(): Float = burnInY
 
     /**
-     * 每分钟由系统 ClockPlugin#onTimeTick 驱动（对齐 COE：updateBurnInOffset(now/60000)）。
+     * 每分钟由系统 ClockPlugin#onTimeTick 驱动（按 updateBurnInOffset(now/60000) 轮换防烧屏偏移）。
      * 仅 AOD 稳态轮换位移方向；非 AOD 归零。位移量 = 一个描边宽度（纯相对、随实测字号自适应）。
      */
     fun timeTick() {

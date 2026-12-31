@@ -67,6 +67,8 @@ object GlassLayerBridgeHooks {
     private var wmsExcludeSurfaceControls: List<Any> = emptyList()
 
     private var shadeViewRef: WeakReference<View>? = null
+    @Volatile private var uiContext: Context? = null
+    private val lastRefreshAt = java.util.concurrent.atomic.AtomicLong(0L)
     private var exemptionsApplied = false
     private var lastShadeState = ""
     private var lastCaptureFail = ""
@@ -289,6 +291,7 @@ object GlassLayerBridgeHooks {
                     }
                 }
                 ctx.registerReceiver(receiver, IntentFilter(ACTION_REPLY_DISPLAY_SC))
+                uiContext = ctx
                 ctx.sendBroadcast(Intent(ACTION_REQUEST_DISPLAY_SC).setPackage(SYSTEM_SERVER_PACKAGE))
                 module.log(Log.INFO, TAG, "event=glass_bridge_install result=ok where=systemui")
             },
@@ -419,7 +422,8 @@ object GlassLayerBridgeHooks {
                 runCatching { hbCls.getMethod("close").invoke(hb) }
             }
         }
-        return runCatching {
+        var stageAtFail = "init"
+        val primary = runCatching {
             val exclude = Array.newInstance(scCls, excludes.size)
             for (i in excludes.indices) Array.set(exclude, i, excludes[i])
             val sgb = invokeCapture(exclude)
@@ -433,6 +437,7 @@ object GlassLayerBridgeHooks {
             lastCaptureFail = ""
             out
         }.onFailure {
+            stageAtFail = stage
             val extra = if (!diagNoExcludeDone) {
                 diagNoExcludeDone = true
                 val empty = Array.newInstance(scCls, 0)
@@ -447,6 +452,59 @@ object GlassLayerBridgeHooks {
                 NevisLog.w(TAG, line)
             }
         }.getOrNull()
+        if (primary != null) return primary
+
+        // 抓帧失败补救：capture 阶段失败几乎都是 excludes 里混入了刚在窗口重建/折叠瞬间
+        // 被释放的 SurfaceControl（Java 字段仍非 0，但 SurfaceFlinger 侧已失效），
+        // 导致 native 返回 null 或抛 "Exclude layer is null"。此时：
+        // 1) 用更小的排除候选集再试（仅本地 Shade SC / 仅 WMS 列表），排除掉坏项；
+        // 2) 无论重试结果如何都触发一次节流刷新，重新向 system_server 拉取最新窗口 SC 列表。
+        if (stageAtFail == "capture") {
+            val retries = ArrayList<List<Any>>(2)
+            if (localShade != null && wmsExcludes.isNotEmpty()) {
+                // 两套来源都有时才有「换一套」的意义；只剩一套还失败说明该套本身失效，直接刷新
+                retries.add(listOf(localShade))
+                retries.add(wmsExcludes)
+            }
+            for (subset in retries) {
+                val r = runCatching {
+                    val arr = Array.newInstance(scCls, subset.size)
+                    for (i in subset.indices) Array.set(arr, i, subset[i])
+                    val sgb = invokeCapture(arr)
+                        ?: throw IllegalStateException("captureLayersExcluding=null")
+                    val hw = toBitmap(sgb)
+                    stage = "copy"
+                    val out = hw.copy(Bitmap.Config.ARGB_8888, false)
+                    if (out == null || out.width < 2 || out.height < 2) {
+                        throw IllegalStateException("copy invalid ${out?.width}x${out?.height}")
+                    }
+                    out
+                }.getOrNull()
+                if (r != null) {
+                    lastCaptureFail = ""
+                    return r
+                }
+            }
+        }
+        refreshExcludes()
+        return null
+    }
+
+    /**
+     * 重新解析本地 Shade SC 并节流地请求 system_server 重新下发 DisplayContent / WMS 窗口 SC。
+     * 窗口折叠、解锁导致的 SurfaceControl 重建会让旧排除集失效，下一帧靠这次刷新恢复抓帧。
+     */
+    fun refreshExcludes(throttleMs: Long = 300L) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val prev = lastRefreshAt.get()
+        if (now - prev < throttleMs) return
+        if (!lastRefreshAt.compareAndSet(prev, now)) return
+        resetShade()
+        runCatching {
+            uiContext?.sendBroadcast(
+                Intent(ACTION_REQUEST_DISPLAY_SC).setPackage(SYSTEM_SERVER_PACKAGE),
+            )
+        }
     }
 
     /** Shade 层重建（窗口 recreate）时清空缓存，下一次抓帧重新解析。 */

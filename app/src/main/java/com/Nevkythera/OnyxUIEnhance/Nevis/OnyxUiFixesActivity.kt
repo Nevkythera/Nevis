@@ -1,13 +1,18 @@
 package com.Nevkythera.OnyxUIEnhance.Nevis
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ConfigStore
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.ScopeTarget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.FeatureSubPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.FixEntry
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NoteText
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SwitchWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.entry
@@ -121,6 +126,9 @@ fun OnyxUiFixesScreen(
                         }
                     }
                 }
+                // 页面最底部：部分 hook 方法来源致谢小字。
+                Spacer(Modifier.height(8.dp))
+                NoteText(stringResource(R.string.onyxui_fixes_credit))
             },
         )
     }

@@ -78,12 +78,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -138,6 +142,7 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.ui.screens.FeatureSubPage
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.theme.NevisScaffold
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.ChoiceWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.HighlightSwitchCard
+import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.NoteText
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.PreviewIconButton
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SliderWidget
 import com.Nevkythera.OnyxUIEnhance.Nevis.ui.widget.SplicedColumnGroup
@@ -803,6 +808,7 @@ private fun QSStylePage(
             Spacer(Modifier.height(12.dp))
 
             // ===== 磁贴背景：默认 / 液态玻璃（切到液态玻璃后展开 clox droplet 参数）=====
+            val isLiquid = tileBgStyle == NevisConfig.QS_TILE_BG_LIQUID
             SplicedColumnGroup(
                 title = stringResource(R.string.group_nevis_qs_tile_bg),
                 highlightKey = highlightKey,
@@ -825,7 +831,6 @@ private fun QSStylePage(
                     )
                 }
                 // 常驻 entry + visible：由 SplicedColumnGroup 驱动 COUI / M3E 两分支的展开收起动画
-                val isLiquid = tileBgStyle == NevisConfig.QS_TILE_BG_LIQUID
                 entry(NevisConfig.KEY_QS_GLASS_BLUR, visible = isLiquid) {
                     SwitchWidget(
                         title = stringResource(R.string.nevis_qs_glass_blur),
@@ -994,6 +999,11 @@ private fun QSStylePage(
                         }
                     }
                 }
+            }
+            // 选择「液态玻璃」后，在展开参数卡片的最下方展示算法致谢小字。
+            if (isLiquid) {
+                Spacer(Modifier.height(4.dp))
+                NoteText(stringResource(R.string.nevis_qs_glass_credit))
             }
 
             Spacer(Modifier.height(12.dp))
@@ -1311,6 +1321,35 @@ object NevisQsShadeAnim {
 }
 
 /**
+ * 液态玻璃专用 DrawModifierNode：帧/几何变化只调用 [invalidateDraw] 标脏本绘制节点，
+ * **不写 Compose State**，避免下拉/收起动画期间每帧触发整棵 QS 面板重组（22+ 磁贴
+ * 重测重绘风暴）。玻璃与磁贴同在该 ComposeView 的同一帧 Draw 中提交，根除慢一拍分离。
+ */
+private class GlassDrawNode : DrawModifierNode, Modifier.Node() {
+    var drawBlock: (DrawScope.() -> Unit)? = null
+    /** 玻璃层在 ComposeView 根内的原点，布局回调直接写入并失效 Draw，不触发重组。 */
+    var layerOriginX: Float = 0f
+    var layerOriginY: Float = 0f
+
+    override fun ContentDrawScope.draw() {
+        drawBlock?.invoke(this)
+        drawContent()
+    }
+}
+
+private data class GlassDrawElement(
+    val node: GlassDrawNode,
+    val block: DrawScope.() -> Unit,
+) : ModifierNodeElement<GlassDrawNode>() {
+    /** 复用 remember 持有的同一节点，保留布局回调写入的 layerOrigin，避免重组丢原点。 */
+    override fun create(): GlassDrawNode = node.also { it.drawBlock = block }
+    override fun update(node: GlassDrawNode) { node.drawBlock = block }
+}
+
+private fun Modifier.glassDraw(node: GlassDrawNode, block: DrawScope.() -> Unit): Modifier =
+    this then GlassDrawElement(node, block)
+
+/**
  * 自绘 QS 样式渲染入口（样式分发点；后续新增样式在此按样式 ID 分发到对应 Composable）。
  *
  * NevisQS 样式布局：亮度条 + 固定 4 列磁贴网格 + 进度驱动的逐层浮现下沉 + 编辑态增删拖拽。
@@ -1526,17 +1565,26 @@ fun QSStylePanel(
 
     val cardShape = if (colors == null) Modifier.clip(RoundedCornerShape(16.dp)) else Modifier
     val bgColor = colors?.container ?: pc?.container ?: Color.Transparent
-    // Compose 兄弟层液态玻璃：新帧或磁贴几何变化只递增 Draw 阶段读取的 tick，零重组。
+    // Compose 兄弟层液态玻璃：新帧或磁贴几何变化只调用 GlassDrawNode.invalidateDraw()
+    // 标脏本绘制节点，不写 Compose State，避免下拉/收起动画期间每帧触发整棵 QS 面板重组。
     // 所有玻璃磁贴与磁贴内容共用本 ComposeView 的同一帧 Canvas，编辑态缩放 / 逐层动画 /
     // 滚动位移自动同步，无需独立全屏蒙版 View 与跨 View 坐标换算。
     val glassOwner = LocalView.current
-    val glassFrameTick = remember { mutableIntStateOf(0) }
+    val glassDrawNode = remember { GlassDrawNode() }
     DisposableEffect(glassOwner) {
-        val listener = { glassFrameTick.intValue = glassFrameTick.intValue + 1 }
+        val listener = {
+            if (glassDrawNode.isAttached) {
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    glassDrawNode.invalidateDraw()
+                } else {
+                    // capture 在 worker 线程 publish 时也会回调，切回主线程再失效 Draw 节点
+                    glassOwner.post { if (glassDrawNode.isAttached) glassDrawNode.invalidateDraw() }
+                }
+            }
+        }
         QSLiquidGlassBackdrop.addFrameListener(listener)
         onDispose { QSLiquidGlassBackdrop.removeFrameListener(listener) }
     }
-    var glassLayerOrigin by remember { mutableStateOf(Offset.Zero) }
     // 宿主模式动画由外层 View 硬件层驱动，省掉一个整屏合成层
     val hostMotion = if (expansionState != null) Modifier else Modifier.graphicsLayer {
         alpha = p
@@ -1580,16 +1628,15 @@ fun QSStylePanel(
     )
     val expandLayerDuration = (NevisQsShadeAnim.EXPAND_MS - maxLayer * expandStagger)
         .coerceAtLeast(1f)
-    // 仅用于动画期间暂停 bounds 上报的布尔门控（避免 boundsInRoot 带 graphicsLayer
-    // 变换形成自反馈）；不参与任何视觉变换判定，重组滞后一帧不影响显示同步。
+    // 只有逐层动画真正在播（0 < r < 1）时才挂 graphicsLayer：
+    // 默认 type（null）与动画端点（0f/1f）完全不挂层，避免 18+ 个空/静止 RenderNode
+    // 常驻参与 shade 0→1 的逐帧合成。derivedStateOf 只在布尔结果翻转时重组，不随帧重组。
     val useRevealLayers by remember(revealState) {
         derivedStateOf { revealState?.value?.let { it > 0f && it < 1f } == true }
     }
     // reveal 变换的唯一公式：磁贴 graphicsLayer 与玻璃层 Draw 阶段共用同一份计算，
     // 保证动画期间每个磁贴的玻璃严格跟随缩放/位移/淡入，且不写任何 Compose State（零重组）。
     val revealScratch = remember { FloatArray(4) }
-    /** 玻璃层 Draw 独占 scratch，避免与磁贴 graphicsLayer lambda 交错覆盖同一数组。 */
-    val revealGlassScratch = remember { FloatArray(4) }
     val revealXform: (String, Int, FloatArray) -> Unit = { key, layer, out ->
         val state = revealState
         if (editing || state == null) {
@@ -1640,17 +1687,18 @@ fun QSStylePanel(
             gt.translationX = 0f; gt.translationY = 0f
             gt.contentAlpha = 1f
         } else {
-            revealXform(key, layer, revealGlassScratch)
-            gt.scaleX = revealGlassScratch[0]; gt.scaleY = revealGlassScratch[0]
-            gt.translationX = revealGlassScratch[1]; gt.translationY = revealGlassScratch[2]
-            gt.contentAlpha = revealGlassScratch[3]
+            revealXform(key, layer, revealScratch)
+            gt.scaleX = revealScratch[0]; gt.scaleY = revealScratch[0]
+            gt.translationX = revealScratch[1]; gt.translationY = revealScratch[2]
+            gt.contentAlpha = revealScratch[3]
         }
     }
     val revealTile: (String, Int) -> Modifier = { key, layer ->
         val state = revealState
         // 常驻轻量 graphicsLayer（静止态为 identity、clip=false，HWUI 不分配离屏层），
         // 与玻璃层 revealInto 使用完全相同的原始 revealState 判定与 revealXform 公式：
-        // 不再经 derivedStateOf 决定是否挂层，消除动画首/尾帧因重组滞后造成的磁贴与模糊层分离。
+        // 绝不经 useRevealLayers(derivedStateOf) 决定是否挂层，derivedStateOf 的快照隔离
+        // 会让磁贴图形层在动画首/尾帧比玻璃层早一帧挂上或撤掉（下拉慢一拍、收起快一拍）。
         // 编辑态关闭逐层动画偏移，保证拖拽落点与磁贴实际位置一致。
         if (editing || state == null) Modifier else Modifier.graphicsLayer {
             clip = false
@@ -1725,29 +1773,36 @@ fun QSStylePanel(
             .background(bgColor)
             .onGloballyPositioned { coords ->
                 val o = coords.positionInRoot()
-                if (glassLayerOrigin != o) glassLayerOrigin = o
+                if (glassDrawNode.layerOriginX != o.x || glassDrawNode.layerOriginY != o.y) {
+                    glassDrawNode.layerOriginX = o.x
+                    glassDrawNode.layerOriginY = o.y
+                    if (glassDrawNode.isAttached) glassDrawNode.invalidateDraw()
+                }
             }
-            .drawBehind {
-                // 在 Draw 阶段订阅帧/几何 tick：只重绘玻璃兄弟层，零重组
-                glassFrameTick.intValue
-                // ★ 无条件订阅 reveal 进度：不能包在 useRevealLayers(derivedStateOf) 条件内，
-                //   否则动画首帧/边界帧父 DrawNode 未注册对原始 State 的依赖，
-                //   磁贴 graphicsLayer 已动而玻璃层沿用上一帧显示列表（慢一拍分离）。
-                //   动画每帧另由 QSLiquidGlassBackdrop.notifyRevealFrame() 显式推进 tick。
+            // 帧/几何变化由 GlassDrawNode.invalidateDraw() 标脏，不写 Compose State；
+            // 动画 State 则在 Draw 阶段直接订阅，由 Compose 自身在同一帧标脏本 DrawNode。
+            .glassDraw(glassDrawNode) {
+                // ★ 必须无条件读取原始 revealState / revealExpanding，不能放进条件分支：
+                //   QSLiquidGlassComposeLayer.draw() 在无背景帧时会提前返回，若只在其中
+                //   间接读 State，父 DrawNode 就未注册依赖，只能等手动 invalidateDraw，
+                //   与磁贴 graphicsLayer 的 State 失效不在同一帧 → 分离（下拉慢、收起快）。
                 revealState?.value
                 revealExpanding?.value
-                // 只计算整层折射图集；真正绘制下沉到各磁贴的 graphicsLayer 内部，
-                // 使玻璃与磁贴共用同一 RenderNode 变换与 alpha，动画期间物理不可分离。
-                QSLiquidGlassComposeLayer.prepare(
-                    composeView = glassOwner,
-                    layerOriginX = glassLayerOrigin.x,
-                    layerOriginY = glassLayerOrigin.y,
-                    canvasWidth = size.width,
-                    canvasHeight = size.height,
-                    look = glassLook,
-                    density = density,
-                    liquidEnabled = tileBgStyle == NevisConfig.QS_TILE_BG_LIQUID,
-                )
+                drawIntoCanvas { canvas ->
+                    QSLiquidGlassComposeLayer.draw(
+                        c = canvas.nativeCanvas,
+                        composeView = glassOwner,
+                        layerOriginX = glassDrawNode.layerOriginX,
+                        layerOriginY = glassDrawNode.layerOriginY,
+                        canvasWidth = size.width,
+                        canvasHeight = size.height,
+                        look = glassLook,
+                        density = density,
+                        // HyperOS 逐层 reveal 动画期间，每个 GlassTile 在 Draw 阶段通过
+                        // revealInto 精确套用同帧 graphicsLayer 缩放/位移/淡入，玻璃随磁贴同步
+                        liquidEnabled = tileBgStyle == NevisConfig.QS_TILE_BG_LIQUID,
+                    )
+                }
             }
             .then(hostMotion)
             .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -3733,8 +3788,7 @@ private fun NevisQsTile(
             tilePaint.strokeWidth = (1f + p) * density
             tilePaint.color = lerpColor(outline, accent, p).toArgb()
         } else {
-            // 玻璃折射在磁贴自身 graphicsLayer 内部绘制，与色块/图标物理同层；
-            // 原色块按自身不透明度直接盖在玻璃上方
+            // 玻璃折射由 Compose 兄弟层与磁贴同帧同 Canvas 绘出；原色块按自身不透明度直接盖在上方
             val glassOk = isGlass && QSLiquidGlassBackdrop.frame != null
             if (glassTile.active != isGlass) {
                 glassTile.active = isGlass
@@ -3743,11 +3797,6 @@ private fun NevisQsTile(
             if (glassOk && kotlin.math.abs(glassTile.radius - radiusPx) > 0.5f) {
                 glassTile.radius = radiusPx
                 QSLiquidGlassBackdrop.notifyGeometryChanged()
-            }
-            if (glassOk) {
-                drawIntoCanvas { canvas ->
-                    QSLiquidGlassComposeLayer.drawTile(canvas.nativeCanvas, glassTile, density)
-                }
             }
             tilePaint.style = android.graphics.Paint.Style.FILL
             tilePaint.color = lerpColor(inactiveBg, accent, p)
@@ -4407,13 +4456,25 @@ private fun AmalorVerticalSlider(
         val bottomH = by + h - bottomStart
         val topActive = topH >= 2f && currentInactiveAlpha > 0f
         val botActive = bottomH >= 2f && currentActiveAlpha > 0f
+        // ★ reveal 层挂在整张 2×2 滑块卡上，枢轴是卡中心；
+        //   玻璃图元只是卡内的一段轨道，必须显式告诉 drawTile 枢轴相对图元左上角的偏移，
+        //   否则动画缩放时玻璃按「轨道段中心」做逆变换，与主色块按「卡中心」缩放不一致，
+        //   表现为模糊层被异常裁切/错位。
+        val pivotX = cx - left
+        val cardCenterY = by + h * 0.5f
+        val pivotYTop = cardCenterY - by
+        val pivotYBot = cardCenterY - bottomStart
         val changed = inactiveGlass.x != left || inactiveGlass.y != by ||
             inactiveGlass.width != trackW || inactiveGlass.height != topH ||
             inactiveGlass.active != topActive || activeGlass.y != bottomStart ||
-            activeGlass.height != bottomH || activeGlass.active != botActive
+            activeGlass.height != bottomH || activeGlass.active != botActive ||
+            inactiveGlass.pivotOffsetX != pivotX || activeGlass.pivotOffsetX != pivotX ||
+            inactiveGlass.pivotOffsetY != pivotYTop ||
+            activeGlass.pivotOffsetY != pivotYBot
         inactiveGlass.apply {
             x = left; y = by; width = trackW; height = topH
             radius = corner; radiusBottom = inner
+            pivotOffsetX = pivotX; pivotOffsetY = pivotYTop
             active = topActive
             revealUpdate = {
                 updateGlassSegments()
@@ -4423,6 +4484,7 @@ private fun AmalorVerticalSlider(
         activeGlass.apply {
             x = left; y = bottomStart; width = trackW; height = bottomH
             radius = inner; radiusBottom = corner
+            pivotOffsetX = pivotX; pivotOffsetY = pivotYBot
             active = botActive
             revealUpdate = {
                 updateGlassSegments()
@@ -4584,13 +4646,6 @@ private fun AmalorVerticalSlider(
             }
             // 与玻璃层 Draw 阶段同步刷新上下两段轨道图元，拖动/按下/zero 重组时帧帧对齐
             if (updateGlassSegments()) QSLiquidGlassBackdrop.notifyGeometryChanged()
-            // 两段轨道的玻璃在滑块自身 graphicsLayer 内部绘制，与轨道色块物理同层
-            if (currentGlassEnabled && QSLiquidGlassBackdrop.frame != null) {
-                drawIntoCanvas { canvas ->
-                    QSLiquidGlassComposeLayer.drawTile(canvas.nativeCanvas, inactiveGlass, density)
-                    QSLiquidGlassComposeLayer.drawTile(canvas.nativeCanvas, activeGlass, density)
-                }
-            }
             // 上段未激活（关闭态）/ 下段激活（启用态）：不透明度跟随磁贴总体设置
             segment(top, centerY - halfHandle - gap, corner, 2f * unit,
                 track.copy(alpha = inactiveAlpha))
@@ -4891,14 +4946,6 @@ private fun QSStyleMediaSlot(
                     if (mediaGlass && kotlin.math.abs(mediaGlassTile.radius - radiusPx) > 0.5f) {
                         mediaGlassTile.radius = radiusPx
                         QSLiquidGlassBackdrop.notifyGeometryChanged()
-                    }
-                    // 玻璃与色块同处媒体卡自身 graphicsLayer 内部，动画期间物理同步
-                    if (mediaGlass && QSLiquidGlassBackdrop.frame != null) {
-                        drawIntoCanvas { canvas ->
-                            QSLiquidGlassComposeLayer.drawTile(
-                                canvas.nativeCanvas, mediaGlassTile, density,
-                            )
-                        }
                     }
                     // 原色块按自身不透明度直接盖在上方，不与玻璃纹理混色
                     if (bgAlpha > 0f) {
@@ -5301,7 +5348,7 @@ fun QSStyleMediaDetailOverlay(
 }
 
 /**
- * M3E 拖拽进度条，几何沿用 COE `MediaSeekBarHook` 并整体放大：
+ * M3E 拖拽进度条，沿用自定义几何并整体放大：
  * 6dp 分段轨道、6×26dp 圆角竖条 handle（按下收窄 38%）、两侧 5dp 间隔，
  * 无竖条旁的额外尾点；播放时以与轨道同粗的波浪**替代**已播放直线段（不再重叠细线），
  * 上方左为当前播放进度、右为歌曲总时长。
@@ -5565,7 +5612,7 @@ private fun QSStyleM3eSeekBar(
                     paint.strokeWidth = halfTrack * 2f
                     paint.strokeCap = android.graphics.Paint.Cap.ROUND
                     drawIntoCanvas { it.nativeCanvas.drawPath(wavePath, paint) }
-                    // 波浪左端圆帽（COE drawActiveTrackSegment 的端点圆）
+                    // 波浪左端圆帽（激活轨道的端点圆）
                     val firstY = cy + amp * kotlin.math.sin(shift * k)
                     drawCircle(color = accent, radius = halfTrack, center = Offset(0f, firstY))
                     paint.style = android.graphics.Paint.Style.FILL

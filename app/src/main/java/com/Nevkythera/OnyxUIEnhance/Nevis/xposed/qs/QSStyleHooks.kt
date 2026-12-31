@@ -93,6 +93,8 @@ import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleStatusIcon
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleStrings
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSStyleTileData
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassBackdrop
+import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassGpu
+import com.Nevkythera.OnyxUIEnhance.Nevis.QSGlassCounters
 import com.Nevkythera.OnyxUIEnhance.Nevis.QSLiquidGlassLook
 import com.Nevkythera.OnyxUIEnhance.Nevis.QsGlassBackdropView
 import com.Nevkythera.OnyxUIEnhance.Nevis.data.NevisConfig
@@ -1727,6 +1729,8 @@ object QSStyleHooks {
     private var lastGlassCaptureMs = 0L
     /** 液态玻璃抓帧连续失败次数；成功后清零，避免偶发失败导致整次下拉无采样。 */
     private var glassRetryCount = 0
+    /** 抓帧会话号：每次释放/配置变更递增，丢弃跨会话旧帧回调。 */
+    private var glassCaptureSession = 0L
     /** 最近一次面板触摸（DOWN/MOVE）时间戳；用于区分「展开初期的 progress≈0」与「已收起」。 */
     private var glassTouchMs = 0L
 
@@ -1803,22 +1807,90 @@ object QSStyleHooks {
         return color to light
     }
 
-    /** 从 Shade 内的 View 抓一帧 Shade 后方显示内容；手势触发与实时循环共用。 */
-    private fun captureGlassFrom(module: YukiModule, anchor: View) {
-        val ctx = anchor.context ?: return
+    // ---- 液态玻璃诊断：详细日志门控 + 进程级单调时间全局限流 ----
+    private val glassDiagLock = Any()
+    private var glassDiagBurst = 0
+    private var glassDiagLastMs = 0L
+    private var glassCounterSummaryMs = 0L
+
+    /**
+     * 正常诊断出口：先判「详细日志」开关，再按全局单调时间限流（首 3 条 + 每 1000ms 1 条），
+     * **不随背景帧 capturedAt 重置**；仅通过时才求值 [msg]，避免实时采样每帧拼接长字符串。
+     * 每 5 秒补一条低开销计数汇总，便于对照 Perfetto Trace 定位瓶颈。
+     */
+    private fun glassDiagInfo(module: YukiModule, msg: () -> String) {
+        if (!HookLog.isVerbose(module)) return
+        val now = android.os.SystemClock.uptimeMillis()
+        val emit = synchronized(glassDiagLock) {
+            val ok = glassDiagBurst < 3 || now - glassDiagLastMs >= 1000L
+            if (ok) { glassDiagBurst++; glassDiagLastMs = now }
+            ok
+        }
+        if (emit) HookLog.i(module, TAG, msg())
+        val summary = synchronized(glassDiagLock) {
+            if (now - glassCounterSummaryMs >= 5000L) {
+                glassCounterSummaryMs = now
+                true
+            } else false
+        }
+        if (summary) HookLog.i(module, TAG, "event=qs_glass_counters ${QSGlassCounters.format()}")
+    }
+
+    /**
+     * B 批单抓帧调度器：手势预抓、展开进度抓帧与实时采样循环全部收敛到这一个入口。
+     * @Synchronized 串行化主线程 Hook 与实时 worker 的节流/重试判断；
+     * [QSLiquidGlassBackdrop.capture] 内部再用原子标记兜底接纳，杜绝并发双抓与旧帧跨会话复用。
+     */
+    @Synchronized
+    private fun requestGlassCapture(
+        module: YukiModule,
+        reason: String,
+        anchor: View?,
+        progress: Float,
+        requireFrameNull: Boolean,
+    ): Boolean {
+        if (tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID) return false
+        if (QSLiquidGlassBackdrop.busy || glassRetryCount >= 24) return false
+        if (requireFrameNull && QSLiquidGlassBackdrop.frame != null) return false
         val look = glassLookState.value
+        val now = android.os.SystemClock.uptimeMillis()
+        val interval = QSLiquidGlassBackdrop.intervalForFps(look.sampleFps)
+        val dt = now - lastGlassCaptureMs
+        if (dt < interval) return false
+        val ctx = anchor?.context ?: hostContext() ?: return false
+        lastGlassCaptureMs = now
         glassRetryCount++
-        GlassLayerBridgeHooks.rememberShade(anchor)
+        val session = glassCaptureSession
+        glassDiagInfo(module) {
+            "event=qs_glass_diag_trigger reason=$reason progress=$progress " +
+                "dt=$dt interval=$interval frameNull=${QSLiquidGlassBackdrop.frame == null} " +
+                "retry=$glassRetryCount fps=${look.sampleFps} session=$session"
+        }
+        if (anchor != null) GlassLayerBridgeHooks.rememberShade(anchor)
+        val display = if (anchor != null) anchor.display else runCatching {
+            val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
+            dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        }.getOrNull()
         val (scrimColor, lightText) = glassCaptureTint(module, ctx, look)
         QSLiquidGlassBackdrop.capture(
-            display = anchor.display,
-            root = anchor.rootView,
+            display = display,
+            root = anchor?.rootView,
             scrimColor = scrimColor,
             lightText = lightText,
             look = look,
-            log = { HookLog.w(module, TAG, it) },
-            onResult = { ok -> if (ok) glassRetryCount = 0 },
+            log = { isError, msg ->
+                if (isError) HookLog.w(module, TAG, msg()) else glassDiagInfo(module, msg)
+            },
+            onResult = { ok ->
+                if (ok && session == glassCaptureSession) glassRetryCount = 0
+            },
         )
+        return true
+    }
+
+    /** 从 Shade 内的 View 抓一帧 Shade 后方显示内容；实时循环与展开进度抓帧共用。 */
+    private fun captureGlassFrom(module: YukiModule, anchor: View) {
+        requestGlassCapture(module, "realtime", anchor, -1f, false)
     }
 
     /**
@@ -1827,34 +1899,7 @@ object QSStyleHooks {
      * 避免等到 progress>0.5 再抓时 SurfaceControl.screenshot 已带上 shade scrim（实测平均亮度仅 22）。
      */
     private fun preCaptureGlass(module: YukiModule, reason: String, progress: Float) {
-        if (tileBgStyleState.value != NevisConfig.QS_TILE_BG_LIQUID) return
-        if (QSLiquidGlassBackdrop.busy || QSLiquidGlassBackdrop.frame != null) return
-        if (glassRetryCount >= 24) return
-        val look = glassLookState.value
-        val ctx = hostContext() ?: return
-        val display = runCatching {
-            val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
-            dm?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        }.getOrNull()
-        val now = android.os.SystemClock.uptimeMillis()
-        HookLog.w(
-            module, TAG,
-            "event=qs_glass_diag_trigger reason=$reason progress=$progress " +
-                "dt=${now - lastGlassCaptureMs} frameNull=${QSLiquidGlassBackdrop.frame == null} " +
-                "retry=$glassRetryCount fps=${look.sampleFps}",
-        )
-        lastGlassCaptureMs = now
-        glassRetryCount++
-        val (scrimColor, lightText) = glassCaptureTint(module, ctx, look)
-        QSLiquidGlassBackdrop.capture(
-            display = display,
-            root = null,
-            scrimColor = scrimColor,
-            lightText = lightText,
-            look = look,
-            log = { HookLog.w(module, TAG, it) },
-            onResult = { ok -> if (ok) glassRetryCount = 0 },
-        )
+        requestGlassCapture(module, reason, null, progress, true)
     }
     /** 上一帧展开高度 px，用于驱动液态玻璃弯曲弹簧。 */
     private val statusBarAlignState = mutableStateOf(NevisConfig.QS_STATUS_BAR_ALIGN_RIGHT)
@@ -2325,6 +2370,7 @@ object QSStyleHooks {
         glassLookState.value = look
         if (style != NevisConfig.QS_TILE_BG_LIQUID || changed) {
             runCatching { QSLiquidGlassBackdrop.release() }
+            glassCaptureSession++
             glassRetryCount = 0
             lastGlassCaptureMs = 0L
         }
@@ -4332,7 +4378,12 @@ object QSStyleHooks {
             val dy = -(1f - p) * 48f * cur.root.resources.displayMetrics.density
             // 值未变不重复写属性，避免逐帧 invalidate / requestLayout
             if (cur.root.alpha != p) cur.root.alpha = p
-            if (cur.root.translationY != dy) cur.root.translationY = dy
+            if (cur.root.translationY != dy) {
+                cur.root.translationY = dy
+                // 默认下拉/收起动画逐帧改宿主 translationY，必须同步失效玻璃 Draw：
+                // 否则 getLocationOnScreen 原点已变而玻璃沿用上一帧显示列表，表现为分离。
+                QSLiquidGlassBackdrop.notifyRevealFrame()
+            }
             val cx = cur.root.width / 2f
             val cy = cur.root.height / 2f
             if (cur.root.pivotX != cx || cur.root.pivotY != cy) {
@@ -4594,7 +4645,10 @@ object QSStyleHooks {
         // 磁贴内容的逐层淡入由 Compose revealTile 与玻璃 contentAlpha 同帧驱动。
         val hostAlpha = (r * 4f).coerceIn(0f, 1f)
         if (cur.root.alpha != hostAlpha) cur.root.alpha = hostAlpha
-        if (cur.root.translationY != 0f) cur.root.translationY = 0f
+        if (cur.root.translationY != 0f) {
+            cur.root.translationY = 0f
+            QSLiquidGlassBackdrop.notifyRevealFrame()
+        }
     }
 
     private fun readExpandedHeight(npc: Any): Float? {
@@ -4788,7 +4842,11 @@ object QSStyleHooks {
             }.also { statusBarRecomposerJob = it }
             // 液态玻璃已迁入 Compose 兄弟层（与磁贴同帧同 Canvas），不再挂载独立全屏蒙版 View；
             // 诊断日志仍走 HookLog 通道。glassBackdrop 保留用于热重载清理旧版本残留。
+            // 异常/WARN 恒输出；正常诊断走 lambda 延迟构造 + 详细日志门控 + 进程级全局限流
             QSLiquidGlassBackdrop.diagLog = { HookLog.w(module, TAG, it) }
+            QSLiquidGlassBackdrop.diagInfo = { glassDiagInfo(module, it) }
+            // B 批：面板挂载时异步预热 EGL/shader/FBO，消除首次下拉的冷启动长帧
+            QSLiquidGlassGpu.warmUp()
             val h = QsStyleHost(shadeRoot.context, false).apply {
                 setTag("nevis_qs_style_root")
                 setBackgroundColor(AColor.TRANSPARENT)
@@ -5649,20 +5707,11 @@ object QSStyleHooks {
                             val progress = if (maxPanelH != null && maxPanelH > 0f) {
                                 (exp / maxPanelH).coerceIn(0f, 1f)
                             } else -1f
-                            val now = android.os.SystemClock.uptimeMillis()
-                            val interval = QSLiquidGlassBackdrop.intervalForFps(look.sampleFps)
-                            if (progress > 0.5f && now - lastGlassCaptureMs >= interval) {
-                                HookLog.w(
-                                    module, TAG,
-                                    "event=qs_glass_diag_trigger exp=$exp maxPanelH=$maxPanelH progress=$progress " +
-                                        "dt=${now - lastGlassCaptureMs} interval=$interval fps=${look.sampleFps} " +
-                                        "frameNull=${QSLiquidGlassBackdrop.frame == null} retry=$glassRetryCount",
-                                )
+                            if (progress > 0.5f) {
                                 val anchor = overlays.values.firstOrNull()?.root
                                     ?: runCatching { fQsFrame?.get(chain.thisObject) as? View }.getOrNull()
                                 if (anchor != null) {
-                                    lastGlassCaptureMs = now
-                                    captureGlassFrom(module, anchor)
+                                    requestGlassCapture(module, "expanded", anchor, progress, !realtime)
                                 }
                             }
                         }
@@ -5697,6 +5746,7 @@ object QSStyleHooks {
                             glassOverlayVisible = false
                             glassAnchorRef = null
                             QSLiquidGlassBackdrop.release()
+                            glassCaptureSession++
                             lastGlassCaptureMs = 0L
                             glassRetryCount = 0
                         }

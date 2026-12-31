@@ -98,6 +98,8 @@ object NevisNav {
     }
 
     private fun routeForKey(key: String): Route = when {
+        // ★ 新卡片三处注册③：OnyxUI Home「其它」组的隐藏抽屉箭头指示器（需先于 launcher 等宽泛匹配）。
+        key == NevisConfig.KEY_HIDE_DRAWER_ARROW_INDICATOR -> Route.Launcher
         // ★ 新卡片三处注册③：OnyxUI 修复键必须排在 qs_ / fullscreen 之前，
         //   否则 w527_qs_bounce / fix_qs_swipe_exit / fix_fullscreen_collapse_bars 会被截到原页面。
         key.startsWith("w527_") ||

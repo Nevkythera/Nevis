@@ -60,6 +60,7 @@ fun LauncherScreen(config: ConfigStore, highlightKey: String? = null, onBack: ()
         val iconFillLegacyScale by config.iconFillLegacyScale
         val iconBgFromIconLegacyOnly by config.iconBgFromIconLegacyOnly
         val iconBgColorMode by config.iconBgColorMode
+        val hideDrawerArrowIndicator by config.hideDrawerArrowIndicator
 
         FeatureSubPage(
             scope = ScopeTarget.LAUNCHER,
@@ -222,6 +223,22 @@ fun LauncherScreen(config: ConfigStore, highlightKey: String? = null, onBack: ()
                             reserveLeadingSlot = false,
                             showArrow = true,
                             onClick = { nav.to(Route.LauncherAppList) },
+                        )
+                    }
+                }
+                // ★ 页面最下方的「其它」卡片组：隐藏桌面抽屉箭头指示器。
+                SplicedColumnGroup(
+                    title = stringResource(R.string.group_onyxui_other),
+                    highlightKey = highlightKey,
+                ) {
+                    entry(NevisConfig.KEY_HIDE_DRAWER_ARROW_INDICATOR) {
+                        SwitchWidget(
+                            title = stringResource(R.string.hide_drawer_arrow_indicator),
+                            description = stringResource(R.string.hide_drawer_arrow_indicator_desc),
+                            checked = hideDrawerArrowIndicator,
+                            onCheckedChange = { config.setHideDrawerArrowIndicator(it) },
+                            reserveIconSpace = false,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }

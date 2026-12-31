@@ -453,7 +453,7 @@
 
     <!-- COUI 按压动效（仅 COUI 主题显示） -->
     <string name="coui_md_ripple">MD Ripple 按压动效</string>
-    <string name="coui_md_ripple_desc">关闭时使用 COUI 原生按压反馈（状态层）；开启后改用 MD3/Android Ripple 涟漪。仅 COUI 主题生效</string>
+    <string name="coui_md_ripple_desc">开启按压时的涟漪扩散效果</string>
 
     <!-- ===== Nevis 新增：取色诊断 ===== -->
     <string name="setting_seed_origin">当前取色来源</string>
@@ -552,7 +552,7 @@
     <string name="pixel_clock">Pixel风格锁屏时钟</string>
     <string name="pixel_clock_desc">替换锁屏时钟为Pixel风格可变字体时钟，作用于所有时钟样式，按屏幕宽度自适应，适配高dpi设备</string>
     <string name="pixel_clock_style">时钟视觉风格</string>
-    <string name="pixel_clock_style_desc">两版风格均复刻自COE：简洁可变字体数字 / 数字重叠双色渐变</string>
+    <string name="pixel_clock_style_desc">提供简洁可变字体数字与数字重叠双色渐变两种视觉风格</string>
     <string name="pixel_clock_style_simple">简洁数字</string>
     <string name="pixel_clock_style_overlap">重叠渐变</string>
     <string name="lockscreen_scrim_opacity">遮罩不透明度</string>
@@ -1233,5 +1233,13 @@
     <string name="shade_anim_type_ease_out">缓出（待接入）</string>
     <string name="shade_anim_type_custom">自定义曲线（待接入）</string>
     <string name="shade_anim_skeleton_hint">HyperOS 样式：右上角锚点放大，图标逐层渐显；其余类型待接入。</string>
+
+    <!-- 模块相关设置页底部「其它」卡片组：桌面抽屉箭头指示器 -->
+    <string name="hide_drawer_arrow_indicator">隐藏抽屉箭头指示器</string>
+    <string name="hide_drawer_arrow_indicator_desc">隐藏桌面 Dock 栏上方用于打开应用抽屉的箭头指示器</string>
+
+    <!-- 致谢小字 -->
+    <string name="nevis_qs_glass_credit">感谢 AILIFE 的 CloX 项目内的液态玻璃算法</string>
+    <string name="onyxui_fixes_credit">感谢QQ群友“……”（Q:748404042）提供的部分hook方法</string>
 
 </resources>
